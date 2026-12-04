@@ -2,16 +2,17 @@
 
 """CLI entry point for LuxUPT.
 
-For normal operation, use uvicorn directly:
-    uvicorn web.main:app --host 0.0.0.0 --port 8080
+The web server is `python -m app.web` (the container's start, entrypoint.sh).
 
-This module provides CLI commands for testing and maintenance:
-    python main.py test      - Test camera connectivity
-    python main.py validate  - Validate system capacity
-    python main.py create    - Create time-lapses now
-    python main.py fetch     - Run fetch service only
-    python main.py timelapse - Run timelapse service only
-    python main.py help      - Show help
+This module provides CLI commands for testing and maintenance (run as a module, so `app.*`
+imports resolve; an unknown command exits 2):
+    python -m app.main test              - Test camera connectivity
+    python -m app.main create            - Create time-lapses now
+    python -m app.main fetch             - Run fetch service only
+    python -m app.main timelapse         - Run timelapse service only
+    python -m app.main web               - Run the web server
+    python -m app.main set-protect-creds - Store Protect credentials
+    python -m app.main help              - Show help
 """
 
 import asyncio
@@ -36,13 +37,13 @@ async def main() -> None:
     # Must have a command
     if len(sys.argv) < 2:
         show_help()
-        logger.info(
-            "For normal operation, run: uvicorn web.main:app --host 0.0.0.0 --port 8080"
-        )
+        logger.info("For normal operation, run the web server: python -m app.web")
         return
 
     command = sys.argv[1].lower()
-    await handle_cli_command(command)
+    if not await handle_cli_command(command):
+        # An unknown mode is an error: exit non-zero, never 0 as if it had run.
+        sys.exit(2)
 
 
 if __name__ == "__main__":

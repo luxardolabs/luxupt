@@ -167,8 +167,8 @@ async def handle_cli_command(command: str) -> bool:
     """
     Handle CLI command.
 
-    Returns True if a command was handled (and main should exit),
-    False if no command matched (continue to normal startup).
+    Returns True if a command was handled, False if no command matched: main then exits 2,
+    so a script that runs a mistyped mode sees it fail.
     """
     if command == "test":
         print_banner()
@@ -229,6 +229,6 @@ async def handle_cli_command(command: str) -> bool:
     else:
         logger.error(
             "Unknown command",
-            extra={"command": command, "hint": "Use 'python main.py help'"},
+            extra={"command": command, "hint": "Use 'python -m app.main help'"},
         )
-        return True
+        return False
