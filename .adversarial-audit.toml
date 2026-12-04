@@ -1,0 +1,5 @@
+# The app's scale, for weighing adversarial findings (ADR-009). LuxUPT is a self-hosted, one-site
+# timelapse app: the sign-in accounts of one install are a handful its admin creates
+# (app/crud/user_crud.py), and one person changes a given record at a time.
+[profile]
+scale = { users = 5, concurrent_writers = 1 }
