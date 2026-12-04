@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap-crud asset v9 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-crud`.
+# luxarch:admin-bootstrap-crud asset v10 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-crud`.
 """The user-table half of the admin bootstrap. `luxarch --emit admin-bootstrap-crud`.
 
 Drop this in at `app/crud/admin_bootstrap_crud.py`. It is the ONLY module of the bootstrap that
@@ -41,16 +41,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # isort: split
 # --- EDIT THIS: your user model. The fleet home is app/models/user_model.py, class User. The
 # datetime import is the default `_end_sessions` body's: delete it if you replace that body.
-from app.models import user_model
-from app.models.user_model import new_session_version
-
-# Bound here, not imported: the core annotates sign_in's return as `admin_bootstrap_crud.User`, and
-# the fleet's mypy does not re-export a name a module only imports.
-User = user_model.User
+from app.models.user_model import User, new_session_version
 
 # Any constant works. It names the PostgreSQL advisory lock that serialises first-boot creation, so
 # two workers (or two replicas) starting on an empty database cannot both create a first admin.
 _FIRST_BOOT_LOCK = 7_310_412_908_311_525_401
+
+# The user row this module reads and writes, under a name the module binds itself: the core's
+# signatures name it here (an imported `User` is not re-exported under strict typing).
+UserRow = User
 
 
 # --- EDIT THIS: a login as the lookup below compares it: the exact text by default. The sign-in

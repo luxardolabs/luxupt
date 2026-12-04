@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.381.0",
+  "guard_version": "0.382.0",
   "repo": "/repo",
   "targets": [
     {
@@ -2889,14 +2889,14 @@
       },
       {
         "rule": "repo.exceptions_reviewed",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.380.0",
-        "violations": 6,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "Run `luxarch --review-exceptions` (one block: every overdue row with its evidence) and, for rows with no date, `luxarch --stamp-exceptions` (a patch with each row's real age from git). For each overdue one: re-check it against the code at HEAD; if the code is now the form, drop the row; if not, rewrite its evidence to what is true now, cite the commit you checked (its sha), and set `reviewed = <today>`. A deferral's reason names its tracker issue. A review or a dropped row is the owner's prompt; a stamp is not. See --playbook exceptions-review.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3201,14 +3201,14 @@
       },
       {
         "rule": "repo.prod_deploy_wired",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.378.0",
-        "violations": 4,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "Paste `luxarch --emit prod-deploy` below the image block and delete the hand-written prod-sync / prod-deploy (and prod-ps / prod-logs / prod-health) targets; set PROD_JUMP / PROD_NODE / PROD_DIR in the gitignored Makefile.local and PROD_URL above the asset. Where the asset cannot serve this repo, escalate to the luxarch maintainer and leave this red lit. See --doc FLEET-BUILD-DEPLOY-STANDARD, \"Prod deploy\".",
+        "fix": "",
         "example": ""
       },
       {
@@ -3263,7 +3263,7 @@
         "rule": "repo.migrations_run_at_deploy",
         "status": "FAIL",
         "since": "0.378.0",
-        "violations": 3,
+        "violations": 2,
         "crashed": false,
         "deferred": false,
         "inert": false,
@@ -3369,20 +3369,20 @@
       }
     ],
     "summary": {
-      "PASS": 75,
-      "FAIL": 3,
+      "PASS": 77,
+      "FAIL": 1,
       "XFAIL": 0,
       "XPASS": 0,
       "INERT": 6
     }
   },
   "summary": {
-    "PASS": 225,
-    "FAIL": 4,
+    "PASS": 227,
+    "FAIL": 2,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 50
   },
-  "commit": "73b28e30ab04ef13bb0c62b240283d0885f40831",
-  "generated_at": "2026-12-04T15:05:24Z"
+  "commit": "03394ccf3aa2788358177095e7b252b552a55564",
+  "generated_at": "2026-12-04T22:01:11Z"
 }

@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap`.
+# luxarch:admin-bootstrap asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap`.
 """How the first admin comes to exist, and how a locked-out owner gets back in.
 
 `luxarch --emit admin-bootstrap`. Drop this in at `app/services/core/admin_bootstrap_core_service.py`.
@@ -707,7 +707,7 @@ class AdminBootstrapCoreService:
 
     async def sign_in(
         self, db: AsyncSession, login: str, password: str
-    ) -> admin_bootstrap_crud.User | None:
+    ) -> admin_bootstrap_crud.UserRow | None:
         """THE sign-in (FLEET-ADMIN-BOOTSTRAP-STANDARD): the user whose `login` and `password` match,
         or None. The login handler calls it before any other database work of the request and
         issues the session only on the user it returns, in the same request transaction, then sends
