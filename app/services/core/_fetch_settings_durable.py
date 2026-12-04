@@ -8,6 +8,7 @@ through ``SettingsCoreService.save_fetch_settings_durable``. Declared in
 ``[allowlist].non_request_files`` as a transaction owner.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from app.crud.fetch_settings_crud import fetch_settings_crud
@@ -15,10 +16,18 @@ from app.db.database import get_db_context
 from app.models.fetch_settings_model import FetchSettings
 
 
-async def save_fetch_settings_durable(settings: dict[str, Any]) -> FetchSettings:
+async def save_fetch_settings_durable(
+    settings: dict[str, Any],
+    check: Callable[[FetchSettings, dict[str, Any]], None],
+) -> FetchSettings:
     """Save fetch settings and commit in an owned transaction, so a separate reader
-    (the FetchService worker) sees the new values. Returns the saved row."""
+    (the FetchService worker) sees the new values. Returns the saved row.
+
+    `check(current, settings)` runs on the stored row in the same transaction, before the write,
+    and raises to refuse the save: the stored values it judges are the ones the write replaces.
+    """
     async with get_db_context() as db:
+        check(await fetch_settings_crud.get_settings(db), settings)
         saved = await fetch_settings_crud.update_settings(db, obj_in=settings)
         await db.commit()
     return saved

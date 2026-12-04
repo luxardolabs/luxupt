@@ -1,6 +1,7 @@
 """Settings service for unified settings management."""
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +25,54 @@ from app.services.core._protect_calls_durable import (
     read_protect_credentials,
     read_scheduler_settings,
 )
+
+
+class ProtectHostChangeError(ValueError):
+    """A save would send a stored Protect secret to a host it was not saved for.
+
+    The message is safe to show: it names the secret by kind, never by value.
+    """
+
+
+def _host(url: str | None) -> str:
+    """The host (and port) a URL connects to, lower-cased; "" when there is none."""
+    return urlsplit(url or "").netloc.lower()
+
+
+def _refuse_stored_secrets_on_a_new_host(
+    current: FetchSettings, settings: dict[str, Any]
+) -> None:
+    """Refuse a save that points the Protect connection at a new host while a stored secret would
+    follow it there (the owner's ruling on LUXUPT-144).
+
+    The stored API key and password are never shown on the page, so a stolen admin session could
+    otherwise read them back by saving a host it controls: the camera sync after the save sends
+    the key, and the connection test sends the password. A new host is accepted only when each
+    stored secret is retyped or removed in the same save. A secret set by the environment cannot
+    be retyped here, so a host change is refused outright while one is; the environment's own
+    base URL, when set, is the host in effect, and a stored one is then never used.
+    """
+    if "base_url" not in settings or config.UNIFI_PROTECT_BASE_URL:
+        return
+    new_host = _host(settings["base_url"])
+    if not new_host or new_host == _host(current.base_url):
+        return
+    if config.UNIFI_PROTECT_API_KEY or config.UNIFI_PROTECT_PASSWORD:
+        raise ProtectHostChangeError(
+            "The Protect API key or password is set by the environment, so the connection "
+            "cannot move to a new host here. Change the host in the environment instead."
+        )
+    kept = [
+        name
+        for name, field in (("API key", "api_key"), ("password", "password"))
+        if getattr(current, field) and field not in settings
+    ]
+    if kept:
+        raise ProtectHostChangeError(
+            f"Moving the Protect connection to a new host needs the stored {' and '.join(kept)} "
+            "retyped or removed in the same save: a stored secret is never sent to a host it "
+            "was not saved for."
+        )
 
 
 class SettingsCoreService:
@@ -116,7 +165,11 @@ class SettingsCoreService:
         (a separate session) reads them before sync_cameras() runs (§5e cross-process read).
         Delegates to the owned-session helper; does NOT use this service's handed session.
         Returns the API config in effect after the save (get_effective_api_config's shape)."""
-        return _effective_api_config(await _save_fetch_settings_durable(settings))
+        return _effective_api_config(
+            await _save_fetch_settings_durable(
+                settings, _refuse_stored_secrets_on_a_new_host
+            )
+        )
 
     # Scheduler settings methods
 

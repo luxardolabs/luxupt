@@ -22,7 +22,10 @@ from app.schemas.settings_form_schema import CameraSettingsForm, FetchSettingsFo
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.capture_core_service import CaptureCoreService
 from app.services.core.capture_stats_core_service import CaptureStatsCoreService
-from app.services.core.settings_core_service import SettingsCoreService
+from app.services.core.settings_core_service import (
+    ProtectHostChangeError,
+    SettingsCoreService,
+)
 from app.services.views._camera_options import (
     build_camera_card_urls,
     build_camera_options,
@@ -657,6 +660,9 @@ class CamerasViewService:
             else:
                 return True, "Settings saved, but connection failed.", synced
 
+        except ProtectHostChangeError as e:
+            # Refused before the write: nothing was saved and nothing was sent.
+            return False, str(e), None
         except Exception as e:
             logger.exception(
                 "Error updating fetch settings", extra={"error_type": type(e).__name__}
