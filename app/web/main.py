@@ -395,11 +395,12 @@ async def liveness_check() -> LivenessReport:
     return await health_service.get_liveness()
 
 
-async def readiness_check(request: Request, response: Response) -> ReadinessReport:
+async def readiness_check(response: Response) -> ReadinessReport:
     """Readiness: what the container healthcheck probes (503 when not ready).
 
-    The database is asked first, through the emitted db-wait asset, bounded under the probe's own
-    timeout (fw.compose_app_healthcheck_ready); then the camera manager.
+    It asks the database only, through the emitted db-wait asset, bounded under the probe's own
+    timeout (fw.compose_app_healthcheck_ready). It never asks Protect: the cameras' state is
+    /health's to report.
     """
     ready = await database_ready(async_session)
     if not ready.ok:
@@ -407,8 +408,7 @@ async def readiness_check(request: Request, response: Response) -> ReadinessRepo
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=ready.detail
         )
-    camera_manager = getattr(request.app.state, "camera_manager", None)
-    health_service = HealthCoreService(camera_manager=camera_manager)
+    health_service = HealthCoreService()
 
     async with get_db_context() as db:
         readiness = await health_service.get_readiness(db)

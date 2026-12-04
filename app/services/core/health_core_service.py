@@ -216,14 +216,12 @@ class HealthCoreService:
         )
 
     async def get_readiness(self, db: AsyncSession) -> ReadinessReport:
-        """Readiness check (is the application ready to serve traffic).
+        """Readiness: whether the app can serve its pages, which needs the database and nothing else.
 
-        The cameras are asked before the database is pinged, for the reason get_health_status
-        gives; a database failure still answers first.
+        The container healthcheck probes this, so it never asks Protect: a console that is not
+        configured yet, rebooting or unreachable leaves every page working, and the cameras' state
+        is /health's (get_health_status) to report.
         """
-        camera_check = await self.check_camera_manager()
-
-        # Check database connectivity
         db_check = await self.check_database(db)
 
         if db_check["status"] == HealthStatus.UNHEALTHY:
@@ -231,15 +229,6 @@ class HealthCoreService:
                 status=HealthStatus.UNHEALTHY,
                 timestamp=datetime.now(UTC).isoformat(),
                 message="Database not available",
-            )
-
-        # Camera manager being degraded (no cameras) shouldn't block readiness
-        # but being unhealthy (error) should
-        if camera_check["status"] == HealthStatus.UNHEALTHY:
-            return ReadinessReport(
-                status=HealthStatus.UNHEALTHY,
-                timestamp=datetime.now(UTC).isoformat(),
-                message="Camera manager error",
             )
 
         return ReadinessReport(

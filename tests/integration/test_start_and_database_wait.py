@@ -43,6 +43,27 @@ def test_the_start_runs_one_uvicorn_process_on_the_fleet_logging(
     assert run["log_config"] is None
 
 
+def test_the_start_refuses_a_healthcheck_port_the_app_does_not_listen_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[object] = []
+    monkeypatch.setattr(web_start, "configure_logging", lambda **_kw: None)
+    monkeypatch.setattr(web_start.uvicorn, "run", lambda *a, **kw: ran.append(a))
+    monkeypatch.setattr(web_start.config, "WEB_PORT", 9000)
+    monkeypatch.setenv("PORT", "8080")
+
+    with pytest.raises(SystemExit) as refused:
+        web_start.main()
+
+    assert "set PORT to 9000" in str(refused.value.code)
+    assert ran == []
+
+
+def test_a_matching_or_unset_probe_port_is_no_mismatch() -> None:
+    assert web_start.probe_port_mismatch({"PORT": "9000"}, 9000) is None
+    assert web_start.probe_port_mismatch({}, 9000) is None
+
+
 async def test_the_database_wait_returns_on_a_database_that_answers() -> None:
     await wait_for_database(async_session, deadline=5.0)
 

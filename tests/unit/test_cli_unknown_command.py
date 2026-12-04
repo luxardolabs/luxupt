@@ -1,7 +1,5 @@
-"""An unknown CLI mode is an error the shell sees: `python -m app.main <typo>` exits 2.
-
-It used to log "Unknown command" and exit 0, so a documented mode that did not exist (`validate`)
-looked like it had run.
+"""An unknown CLI mode is an error the shell sees: `python -m app.main <typo>` exits 2, so a script
+that runs a mode that does not exist fails instead of looking as if it had run.
 """
 
 import pytest

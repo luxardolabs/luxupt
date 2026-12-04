@@ -1,10 +1,10 @@
 """A Protect settings save never sends a stored secret to a host it was not saved for.
 
-The stored API key and password are never shown on the settings panel, so before this a stolen
-admin session could read them back: save a new base_url with the secret fields blank, and the
-camera sync after the save sent the stored key to the new host (the connection test sent the
-password). Owner ruling on LUXUPT-144: a new host is refused unless each stored secret is retyped
-or removed in the same save, and refused outright while a secret comes from the environment.
+The stored API key and password are never shown on the settings panel, and the camera sync after a
+save sends the key to the saved host (the connection test sends the password). So a stolen admin
+session must not be able to read them back by saving a host it controls: a new host is refused
+unless each stored secret is retyped or removed in the same save, and refused outright while a
+secret comes from the environment.
 """
 
 import pytest

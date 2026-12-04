@@ -59,11 +59,24 @@ services:
       # every dev stack has it); production tiers them, each set in its env file: captures and
       # thumbnails on local NVMe (high-volume writes, random reads), videos on the NAS (archival).
       # Each must exist, owned by uid 1000, before the first start (`make prod-init` makes prod's):
-      # a folder docker creates for a bind mount is root's, and the app cannot write it.
+      # a folder docker creates for a bind mount is root's, and the app cannot write it, so compose
+      # refuses to start on a missing one (create_host_path: false) instead of creating it.
       - ${DATA_ROOT:?set DATA_ROOT in .env.<env>}:/app/luxupt/output:rw
-      - ${IMAGES_ROOT:-${DATA_ROOT}/images}:/app/luxupt/output/images:rw
-      - ${THUMBNAILS_ROOT:-${DATA_ROOT}/thumbnails}:/app/luxupt/output/thumbnails:rw
-      - ${VIDEOS_ROOT:-${DATA_ROOT}/videos}:/app/luxupt/output/videos:rw
+      - type: bind
+        source: ${IMAGES_ROOT:-${DATA_ROOT}/images}
+        target: /app/luxupt/output/images
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${THUMBNAILS_ROOT:-${DATA_ROOT}/thumbnails}
+        target: /app/luxupt/output/thumbnails
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${VIDEOS_ROOT:-${DATA_ROOT}/videos}
+        target: /app/luxupt/output/videos
+        bind:
+          create_host_path: false
 
     environment:
       TZ: ${TZ:-UTC}

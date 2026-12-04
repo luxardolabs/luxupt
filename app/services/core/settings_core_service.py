@@ -43,7 +43,7 @@ def _refuse_stored_secrets_on_a_new_host(
     current: FetchSettings, settings: dict[str, Any]
 ) -> None:
     """Refuse a save that points the Protect connection at a new host while a stored secret would
-    follow it there (the owner's ruling on LUXUPT-144).
+    follow it there.
 
     The stored API key and password are never shown on the page, so a stolen admin session could
     otherwise read them back by saving a host it controls: the camera sync after the save sends

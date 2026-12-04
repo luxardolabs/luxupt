@@ -1,12 +1,11 @@
-"""What the luxarch 0.381.0 bump changed in the request path.
+"""The sign-in, the readiness probe and the error log lines, as the request path runs them.
 
 - The login signs in through the admin-bootstrap core's `sign_in`, which refuses an account whose
   `is_active` is false (FLEET-ADMIN-BOOTSTRAP-STANDARD).
 - `/health/ready`, the container healthcheck's route, answers 503 when the database does not
   answer (fw.compose_app_healthcheck_ready), before it asks anything else.
-- A 500 on a router's root route logs that route's template, not "(no route)" (exception-handler
-  v6+, LUXUPT-164).
-- A refused /setup token logs nothing the client typed (admin-bootstrap v10+, LUXUPT-165).
+- A 500 on a router's root route logs that route's template, not "(no route)".
+- A refused /setup token logs nothing the client typed.
 """
 
 import logging
@@ -72,6 +71,26 @@ async def test_readiness_is_503_when_the_database_does_not_answer(
     resp = await client.get("/health/ready")
 
     assert resp.status_code == 503
+
+
+async def test_readiness_never_asks_protect(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A console not configured yet, rebooting or unreachable leaves every page working, so the
+    container healthcheck's route answers 200 without asking it."""
+    asked: list[str] = []
+
+    class _Unreachable:
+        async def get_cameras(self) -> list[object]:
+            asked.append("get_cameras")
+            raise RuntimeError("Protect is unreachable")
+
+    monkeypatch.setattr(app.state, "camera_manager", _Unreachable(), raising=False)
+
+    resp = await client.get("/health/ready")
+
+    assert resp.status_code == 200
+    assert asked == []
 
 
 async def test_readiness_is_200_when_the_database_answers(client: AsyncClient) -> None:

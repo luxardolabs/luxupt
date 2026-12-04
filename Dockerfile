@@ -119,6 +119,9 @@ COPY --from=builder /app/app ./app
 COPY --chmod=644 --from=css /build/app/static/css/app.css ./app/static/css/app.css
 COPY --chmod=755 entrypoint.sh ./
 # The fleet's one Python healthcheck probe (`luxarch --emit healthcheck`), at the path compose runs.
+# The folder is made first, 755: a COPY --chmod creates a missing parent with the file's mode, and
+# a 644 folder is one the runtime user cannot enter.
+RUN install -d -m 755 /app/scripts
 COPY --chmod=644 scripts/healthcheck.py /app/scripts/healthcheck.py
 
 # Create output directories

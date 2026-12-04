@@ -111,8 +111,8 @@ async def test_the_last_allowed_page_is_no_500(admin: AsyncClient, path: str) ->
 
 
 # Every user route takes its id typed to SQLite's integer range (StoredInt / IntFilter), so an id
-# past it is refused at the boundary: before ca07196 these answered 500, or 400 quoting the
-# driver's "Python int too large to convert to SQLite INTEGER".
+# past it is refused at the boundary, never a 500 or the driver's "Python int too large to convert
+# to SQLite INTEGER" in the page.
 USER_ID_ROUTES = [
     ("GET", f"/system/partials/user-form?user_id={TOO_BIG}"),
     ("GET", f"/system/partials/user-delete-confirm/{TOO_BIG}"),
