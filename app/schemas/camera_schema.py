@@ -52,8 +52,6 @@ class CameraUpdate(BaseModel):
     state: str | None = Field(default=None, max_length=32)
     last_seen_at: datetime | None = None
     last_capture_at: datetime | None = None
-    total_captures: int | None = None
-    failed_captures: int | None = None
 
     # Per-camera capture settings (user-editable)
     capture_method: CaptureMethod | None = None
@@ -74,8 +72,6 @@ class CameraRead(CameraBase):
     id: int
     last_seen_at: datetime | None = None
     last_capture_at: datetime | None = None
-    total_captures: int = 0
-    failed_captures: int = 0
     first_discovered_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

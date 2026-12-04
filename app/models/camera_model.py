@@ -51,9 +51,6 @@ class Camera(Base, TimestampMixin):
     last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     last_capture_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
-    total_captures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    failed_captures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-
     # Per-camera capture settings
     capture_method: Mapped[CaptureMethod] = mapped_column(
         str_enum(CaptureMethod), default=CaptureMethod.AUTO, nullable=False

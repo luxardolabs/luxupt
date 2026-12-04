@@ -151,12 +151,6 @@ class CameraCoreService:
             state=state,
         )
 
-    async def increment_captures(
-        self, camera_id: str, *, success: bool = True
-    ) -> Camera | None:
-        """Increment capture counts for a camera."""
-        return await camera_crud.increment_captures(self.db, camera_id, success=success)
-
     async def set_first_discovered(self, camera_id: str) -> Camera | None:
         """Set the first_discovered_at timestamp if not already set."""
         return await camera_crud.set_first_discovered(self.db, camera_id)

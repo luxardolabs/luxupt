@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.base_crud import CRUDBase
@@ -102,29 +102,6 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         if update_data:
             return await self.update(db, db_obj=camera, obj_in=update_data)
         return camera
-
-    async def increment_captures(
-        self,
-        db: AsyncSession,
-        camera_id: str,
-        *,
-        success: bool = True,
-    ) -> Camera | None:
-        """Count one capture in a single statement, so concurrent captures never lose a count."""
-        # The returned row replaces the session's loaded copy, so pending edits go to the database first.
-        await db.flush()
-        result = await db.execute(
-            update(Camera)
-            .where(Camera.camera_id == camera_id)
-            .values(
-                total_captures=Camera.total_captures + 1,
-                failed_captures=Camera.failed_captures + (0 if success else 1),
-                last_capture_at=datetime.now(UTC),
-            )
-            .returning(Camera)
-            .execution_options(populate_existing=True)
-        )
-        return result.scalar_one_or_none()
 
     async def get_camera_stats(
         self,
