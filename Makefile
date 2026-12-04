@@ -4244,6 +4244,259 @@ gh-release: ## Publish the GitHub Release for v$(VERSION) from its release notes
 	$(if $(strip $(PUBLIC_REGISTRY)),$(call image_block_each,gh_release_public_check,;); )$(gh_release_publish)$(ib_unchanged)
 # luxarch:gh-release end - DO NOT edit this marker line: the image block's runtime guard reads its range.
 
+# ── Prod deploy settings (above the emitted block; its own lines are `?=` defaults) ─────────────
+# Prod pulls the public copy `make release-public` puts on GHCR. The hosts (PROD_NODE, PROD_DIR),
+# the env file and the public URL name the internal domain, so they live in Makefile.local.
+PROD_IMAGE        := $(PUBLIC_REGISTRY)/$(IMAGE_NAME)
+PROD_PROFILES     := nginx
+# /health/live answers 200 with the running `version` whatever the Protect controller is doing;
+# /health is rightly 503 while it is down, and that is not "the release is not live".
+PROD_VERSION_PATH := /health/live
+# alembic.ini is under app/, not at the build context (see DEV_MIGRATE).
+PROD_MIGRATE      := alembic -c app/alembic.ini upgrade head
+
+# luxarch:prod-deploy asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit prod-deploy`.
+# ── Prod: deploy a RELEASED version to the prod node over SSH, then prove it is live ──────────────
+# Emitted by `luxarch --emit prod-deploy`; paste below the image block (it uses VERSION, RELEASE_IMAGE,
+# sq and pin_env_tag from there). `prod-sync` and `prod-deploy` are the fleet's target names
+# (FLEET-BUILD-DEPLOY-STANDARD), and three repos each hand-wrote them: two different answers to quoting
+# across two ssh hops, and one deploy that ended at `up -d` and never looked at what prod served.
+#
+# NO HOSTS LIVE HERE. The topology is a FACT of the operator's network, and in a public repo it is
+# private: set PROD_JUMP / PROD_NODE / PROD_DIR in the gitignored Makefile.local. Every value that
+# reaches a shell is checked first, and every remote step is a SCRIPT on stdin to `sh -s`, never a
+# command line: each ssh hop re-parses a command line (`ssh jump ssh node 'a; b'` ran `b` on the jump
+# host). Each target is ONE `set -e` shell, so no refusal can be skipped (`make -i` included).
+#
+#   make release            # :$(VERSION) built, scanned, pushed (the image block)
+#   make prod-deploy        # refuse an unpublished :$(VERSION), pin TAG, send compose.yml + the env
+#                           # file, pull, recreate, wait healthy, verify the live version
+#   make prod-deploy VERSION=<older> PROD_MIGRATE=   # the rollback: the same path, to a version
+#                           # already released, without its migrations (they do not know the newer
+#                           # head the database is at)
+#
+# Settings are `?=` defaults: override them above this block, or in Makefile.local for the hosts.
+
+# Setting: the jump host prod is reached through (empty: ssh straight to the node) -------------------
+PROD_JUMP ?=
+# Setting: how the jump is made. `proxyjump` (ssh -J) is ONE encrypted session from here to the node:
+# the jump host relays bytes it cannot read. `nested` runs a second ssh ON the jump host, for a node
+# that trusts only the jump host's key; the jump host then holds that key and sees the stream in the
+# clear, the env file's secrets included. Use it only where the jump host is yours to trust ----------
+PROD_JUMP_MODE ?= proxyjump
+# Setting: the prod node, as ssh names it (a host, an address, or a Host alias in ~/.ssh/config) -----
+PROD_NODE ?=
+# Setting: the login on the node ---------------------------------------------------------------------
+PROD_USER ?= root
+# Setting: the stack's directory on the node (absolute, never `/`) -----------------------------------
+PROD_DIR ?=
+# Setting: the LOCAL env file prod runs with. It holds secrets, so it is gitignored; it is sent to the
+# node as `.env`, so a plain `docker compose up` there still has TAG after a reboot ------------------
+PROD_ENV_FILE ?= .env.prod
+# Setting: the image prod's compose pulls, without the tag. A repo whose prod pulls the public copy
+# (`make release-public`) sets it to that copy ---------------------------------------------------------
+PROD_IMAGE ?= $(RELEASE_IMAGE)
+# Setting: the compose profiles prod runs (or COMPOSE_PROFILES in the env file) -----------------------
+PROD_PROFILES ?=
+# Setting: the public address prod serves, the path whose JSON names the running version, and the key
+# that holds it (`{"version": "1.2.3"}`). Another field that happens to hold the version is not it ----
+PROD_URL ?=
+PROD_VERSION_PATH ?= /health
+PROD_VERSION_KEY ?= version
+# Setting: seconds `up --wait` may take before the deploy fails ---------------------------------------
+PROD_WAIT ?= 180
+# Setting (v5): seconds every running prod container must then stay up, with the same restart count
+# and start time, before `prod-health` passes it (a crash loop is running between its restarts) -----
+PROD_SETTLE ?= 10
+# Setting (v4): the command that applies the release's database migrations on the node, once, after
+# the pull and before the recreate, in a throwaway container of PROD_MIGRATE_SERVICE (default: the
+# first service that runs PROD_IMAGE at :VERSION). v3 recreated the stack on the new image and never
+# migrated, so new code served against the old schema. A failed migration stops the deploy before
+# anything is recreated: prod keeps running the build it ran. Default: `alembic upgrade head` when the
+# first image's build context holds alembic.ini. A rollback passes `PROD_MIGRATE=` -------------------
+PROD_MIGRATE ?= $(if $(wildcard $(or $(call img_context,$(IMAGE_PRIMARY)),.)/alembic.ini),alembic upgrade head)
+PROD_MIGRATE_SERVICE ?=
+
+# Remote compose commands read nothing from stdin: the script itself arrives on stdin, and a command
+# that read it would swallow the steps after it.
+PROD_COMPOSE = docker compose -f compose.yml $(foreach p,$(PROD_PROFILES),--profile $(call sq,$(p)))
+# BatchMode, so a missing key fails instead of prompting inside a pipe; `--` ends the options, so no
+# value can be read as one.
+PROD_SSH = $(if $(strip $(PROD_JUMP)),$(if $(filter nested,$(PROD_JUMP_MODE)),ssh -o BatchMode=yes -- $(call sq,$(PROD_JUMP)) ssh -o BatchMode=yes ,ssh -o BatchMode=yes -J $(call sq,$(PROD_JUMP)) ),ssh -o BatchMode=yes )-- $(call sq,$(PROD_USER)@$(PROD_NODE)) sh -s
+
+# Every value that reaches a shell, here or on the node, is checked first: a name, an address, a
+# number or a path, nothing a shell would read as syntax and nothing ssh would read as an option.
+# v5: compose.yml is the committed one (tracked, no uncommitted edit): it is what reaches prod.
+define require_prod
+for v in $(call sq,PROD_NODE=$(PROD_NODE)) $(call sq,PROD_USER=$(PROD_USER)) $(call sq,PROD_DIR=$(PROD_DIR)); do \
+  [ -n "$${v#*=}" ] || { echo "REFUSING: $${v%%=*} is unset: set PROD_JUMP / PROD_NODE / PROD_DIR in Makefile.local (gitignored)"; exit 1; }; \
+done; \
+for v in $(call sq,PROD_JUMP=$(PROD_JUMP)) $(call sq,PROD_NODE=$(PROD_NODE)) $(call sq,PROD_USER=$(PROD_USER)); do \
+  case "$${v#*=}" in -*|*[!A-Za-z0-9@._:-]*) echo "REFUSING: $${v%%=*} is not a plain host or login: $${v#*=}"; exit 1;; esac; \
+done; \
+case $(call sq,$(PROD_JUMP_MODE)) in proxyjump|nested) ;; *) echo "REFUSING: PROD_JUMP_MODE is proxyjump or nested, not "$(call sq,$(PROD_JUMP_MODE)); exit 1;; esac; \
+case $(call sq,$(PROD_DIR)) in /*[!/]*) ;; *) echo "REFUSING: PROD_DIR must be an absolute path on the node, and not /"; exit 1;; esac; \
+case $(call sq,$(PROD_DIR)) in *[!A-Za-z0-9/._-]*|*..*) echo "REFUSING: PROD_DIR is not a plain path: "$(call sq,$(PROD_DIR)); exit 1;; esac; \
+case $(call sq,$(PROD_WAIT)) in ''|*[!0-9]*) echo "REFUSING: PROD_WAIT is a number of seconds, not "$(call sq,$(PROD_WAIT)); exit 1;; esac; \
+case $(call sq,$(PROD_SETTLE)) in ''|*[!0-9]*) echo "REFUSING: PROD_SETTLE is a whole number of seconds, not "$(call sq,$(PROD_SETTLE)); exit 1;; esac; \
+for p in $(call sqw,$(PROD_PROFILES)); do case "$$p" in -*|*[!A-Za-z0-9_.-]*) echo "REFUSING: PROD_PROFILES holds a word that is not a profile name: $$p"; exit 1;; esac; done; \
+for v in $(call sq,VERSION=$(VERSION)) $(call sq,PROD_IMAGE=$(PROD_IMAGE)); do case "$${v#*=}" in ''|-*|*[!A-Za-z0-9@._:/-]*) echo "REFUSING: $${v%%=*} is not a plain version or image reference: $${v#*=}"; exit 1;; esac; done; \
+case $(call sq,$(PROD_ENV_FILE)) in ''|-*|*[!A-Za-z0-9._/-]*) echo "REFUSING: PROD_ENV_FILE must be one plain path (letters, digits, . _ / -), not "$(call sq,$(PROD_ENV_FILE)); exit 1;; esac; \
+[ -f compose.yml ] || { echo "REFUSING: no compose.yml here to send"; exit 1; }; \
+git ls-files --error-unmatch -- compose.yml >/dev/null 2>&1 || { echo "REFUSING: compose.yml is not tracked by git: the prod stack is what the repo commits"; exit 1; }; \
+git diff --quiet HEAD -- compose.yml 2>/dev/null || { echo "REFUSING: compose.yml has changes that are not committed, which a deploy would put live unreviewed: commit them, then deploy"; exit 1; }; \
+[ -f $(call sq,$(PROD_ENV_FILE)) ] || { echo "REFUSING: "$(call sq,$(PROD_ENV_FILE))" is missing: it is the env prod runs with (gitignored); create it from .env.example"; exit 1; }
+endef
+
+# v5: prod-sync installs compose.yml and the env file (as .env) on the node, nothing more, so a deployed
+# service that bind-mounts a path the repo TRACKS (`./nginx/nginx.conf`, `./nginx/conf.d`) finds nothing
+# there: on a fresh node docker creates an empty directory in its place and the service
+# fails at `up`, and on an older one a stale copy runs while the new config never ships. Refused before
+# anything is sent, pushed or pulled, naming each service and mount, from compose's own model of the
+# services PROD_PROFILES deploys, resolved as the node resolves them (compose.yml beside the env file as
+# .env; the long `type: bind` form `config` prints, or a short `./src:dst`).
+# A mount of an absolute path outside the checkout (a socket, /srv/data), or of a path under it that git
+# does not track (a data directory the node creates and keeps: `./data`, `./logs`), is the node's own and
+# passes; a directory with any tracked file under it (a `.gitkeep`) is tracked.
+define require_prod_mounts
+pm_d=$$(mktemp -d) && cp compose.yml "$$pm_d/compose.yml" && cp $(call sq,$(PROD_ENV_FILE)) "$$pm_d/.env" || { echo "REFUSING: could not copy compose.yml and "$(call sq,$(PROD_ENV_FILE))" to read the model the node resolves"; exit 1; }; \
+pm_model=$$(cd "$$pm_d" && TAG=$(call sq,$(VERSION)) docker compose -f compose.yml --env-file .env $(foreach p,$(PROD_PROFILES),--profile $(call sq,$(p))) config 2>/dev/null) || pm_model=; pm_dd=$$(cd "$$pm_d" && pwd -P); rm -rf "$$pm_d"; \
+[ -n "$$pm_model" ] || { echo "REFUSING: compose cannot resolve the stack from compose.yml and "$(call sq,$(PROD_ENV_FILE))" as the node holds them (at TAG="$(call sq,$(VERSION))"), so nothing shows what the node would mount (run its config to see why; not printed here: it carries values)"; exit 1; }; \
+pm_here=$$(pwd -P); pm_bad=$$(printf '%s\n' "$$pm_model" | awk -v here="$$pm_here" -v cur=$(call sq,$(CURDIR)) -v node="$$pm_dd" -v nd="$$pm_d" 'function in_(x, d) { return d != "" && (x == d || index(x, d "/") == 1) } function rel(x) { if (in_(x, node)) return "." substr(x, length(node) + 1); if (in_(x, nd)) return "." substr(x, length(nd) + 1); if (in_(x, here)) return "." substr(x, length(here) + 1); if (in_(x, cur)) return "." substr(x, length(cur) + 1); return x } function under(x) { return x ~ /^\.\.?(\/|$$)/ || in_(x, here) || in_(x, cur) || in_(x, node) || in_(x, nd) } /^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); vol = 0; next } /^    [^ ]/ { vol = ($$0 == "    volumes:"); next } !vol { next } /^      - type: / { t = $$3; next } /^        source: / { src = $$0; sub(/^        source: /, "", src); gsub(/^["\047]|["\047]$$/, "", src); if (t == "bind" && under(src)) printf "%s:%s ", s, rel(src); next } /^      - / { v = $$0; sub(/^      - /, "", v); gsub(/^["\047]|["\047]$$/, "", v); src = v; sub(/:.*/, "", src); if (index(v, ":") && under(src)) printf "%s:%s ", s, rel(src) }'); \
+pm_hit=; for e in $$pm_bad; do pm_p=$${e#*:}; pm_p=$${pm_p#./}; if [ -n "$$(git ls-files -- "$${pm_p:-.}" 2>/dev/null | head -n 1)" ]; then pm_hit="$$pm_hit $$e"; fi; done; \
+[ -z "$$pm_hit" ] || { echo "REFUSING: a deployed service bind-mounts a path the repo tracks ($${pm_hit# }), and prod-sync installs only compose.yml and .env on the node: there it is an empty directory, or a stale copy. Bake the file into an image the image block publishes (an IMAGES entry for nginx, its config COPYed in). A data directory the node keeps for itself is not tracked: drop it from git (a .gitkeep too), or use a named volume"; exit 1; }
+endef
+
+# Write the remote script that installs compose.yml and the env file (as `.env`). Both land as `.new`
+# files and are checksummed on the node, and only when BOTH verify are both moved into place, so the
+# live pair is never half old, half new; a failure removes the `.new` files (the env one holds
+# secrets). POSIX tools only (busybox's sha256sum has no --quiet). The script goes to a private temp
+# file and then to ssh's stdin, never onto a command line, because it carries the env file. A stray
+# compose.yaml (which compose prefers when -f is absent) is moved aside under a timestamped name.
+define prod_sync_script
+S=$$(mktemp); chmod 600 "$$S"; trap 'trap "" HUP INT TERM; rm -f "$$S"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+{ echo 'set -e'; echo 'umask 077'; echo $(call sq,mkdir -p $(call sq,$(PROD_DIR))); echo $(call sq,cd $(call sq,$(PROD_DIR))); \
+  echo "trap 'trap \"\" HUP INT TERM; rm -f compose.yml.new .env.new' EXIT"; echo "trap 'trap \"\" HUP INT TERM; exit 1' HUP INT TERM"; \
+  for dst in compose.yml .env; do \
+    case "$$dst" in compose.yml) src=compose.yml ;; *) src=$(call sq,$(PROD_ENV_FILE)) ;; esac; \
+    sum=$$(sha256sum < "$$src" | cut -d' ' -f1); [ -n "$$sum" ] || { echo "REFUSING: cannot checksum $$src" >&2; exit 1; }; \
+    echo "base64 -d > $$dst.new <<'LUXARCH_EOF'"; base64 < "$$src"; echo 'LUXARCH_EOF'; \
+    echo "[ \"\$$(sha256sum < $$dst.new | cut -d' ' -f1)\" = $$sum ] || { echo 'REFUSING: $$dst did not arrive intact; nothing replaced' >&2; exit 1; }"; \
+  done; \
+  echo 'mv compose.yml.new compose.yml'; echo 'mv .env.new .env'; \
+  echo 'if [ -f compose.yaml ]; then b=compose.yaml.aside.$$(date +%Y%m%d%H%M%S); mv -n compose.yaml "$$b"; [ ! -e compose.yaml ]; echo "moved a stray compose.yaml to $$b"; fi'; \
+} > "$$S"
+endef
+
+prod-sync: ## Send compose.yml and the prod env file to the node (checksummed); restarts nothing
+	@set -e; set -f; $(require_prod); $(require_prod_mounts); \
+	$(prod_sync_script); \
+	$(PROD_SSH) < "$$S"; \
+	echo "synced compose.yml and "$(call sq,$(PROD_ENV_FILE))" to "$(call sq,$(PROD_NODE):$(PROD_DIR))" (checksums verified on the node)"
+
+# v4: the migration step of the node's script: compose's model of the stack on the node, the service
+# that runs the release (or PROD_MIGRATE_SERVICE), its fixed addresses dropped (the running container
+# holds them), and PROD_MIGRATE run once in a throwaway container of it, `--no-deps`: compose run would
+# recreate a service it depends on whose config changed before `up` decides what to recreate, so what
+# it needs is started first with `up -d --no-recreate --wait` (a first deploy, a rebooted node), and
+# one still not healthy is refused, named. v6: a dependency it declares one-shot (`condition:
+# service_completed_successfully`, restart `no` or `on-failure`) is started with `up -d --no-recreate`
+# and must exit 0 within PROD_WAIT: `up --wait` given it without the service that declares it judges
+# it running-or-healthy and fails as soon as it exits, 0 included. It is judged by its own containers
+# (oneoff label False), never a `compose run` of it left behind, and one that restarts on-failure is
+# waited for until it exits 0. Under the script's `set -e` a
+# failure ends the script before `up`. It is written into the script with `printf '%s\n'`: a shell's
+# `echo` reads the backslashes in it.
+define prod_migrate_line
+pm_m=$$($(PROD_COMPOSE) config < /dev/null); pm_s=$(call sq,$(strip $(PROD_MIGRATE_SERVICE))); [ -n "$$pm_s" ] || pm_s=$$(printf '%s\n' "$$pm_m" | awk -v img=$(call sq,$(PROD_IMAGE):$(VERSION)) '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); next } /^    image: / { v = substr($$0, 12); gsub(/^["\047]|["\047]$$/, "", v); if (v == img) { print s; exit } }'); [ -n "$$pm_s" ] || { echo "REFUSING: no service on the node runs "$(call sq,$(PROD_IMAGE):$(VERSION))" to run the migration in: set PROD_MIGRATE_SERVICE; nothing recreated" >&2; exit 1; }; pm_dn=$$(printf '%s\n' "$$pm_m" | awk -v s="$$pm_s" 'function flush() { if (n != "" && req) print n; n = "" } /^[^ ]/ { flush(); top = $$0; next } top != "services:" { next } /^  [^ ]/ { flush(); in_s = ($$1 == s ":"); d = 0; next } in_s && /^    [^ ]/ { flush(); d = ($$0 == "    depends_on:"); next } in_s && d && /^      [^ ]/ { flush(); n = $$1; sub(/:$$/,"", n); req = 1; next } in_s && d && $$0 == "        required: false" { req = 0 } END { flush() }'); pm_do=$$(printf '%s\n' "$$pm_m" | awk -v s="$$pm_s" -v need=" $$(echo $$pm_dn) " '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { c = $$1; sub(/:$$/, "", c); d = 0; next } /^    [^ ]/ { d = (c == s && $$0 == "    depends_on:"); if ($$1 == "restart:") { r = $$2; gsub(/["\047]/, "", r); R[c] = r } next } d && /^      [^ ]/ { n = $$1; sub(/:$$/, "", n); next } d && $$0 == "        condition: service_completed_successfully" { T[n] = 1 } END { for (x in T) if (index(need, " " x " ") && (!(x in R) || R[x] == "no" || R[x] ~ /^on-failure/)) print x }' | sort); pm_dr=$$(printf '%s\n' "$$pm_m" | awk '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { c = $$1; sub(/:$$/, "", c); next } /^    restart: / { r = $$2; gsub(/["\047]/, "", r); if (r ~ /^on-failure/) print c }'); pm_dl=$$(printf '%s\n' $$pm_dn | awk -v once=" $$(echo $$pm_do) " '$$0 != "" && index(once, " " $$0 " ") == 0'); if [ -n "$$pm_dn" ]; then echo "starting what the migration in $$pm_s needs, recreating nothing: $$(echo $$pm_dn)" >&2; if [ -n "$$pm_dl" ]; then $(PROD_COMPOSE) up -d --no-recreate --wait --wait-timeout $(call sq,$(PROD_WAIT)) $$pm_dl < /dev/null || { pm_bad=$$($(PROD_COMPOSE) ps -a --format '{{.Service}} {{.State}} {{.Health}}' < /dev/null | awk -v need=" $$(echo $$pm_dl) " 'index(need, " " $$1 " ") && !($$2 == "running" && ($$3 == "" || $$3 == "healthy")) { printf "%s ", $$1 }'); echo "REFUSING: what the migration in $$pm_s needs is not healthy on the node after starting it: $${pm_bad:-$$(echo $$pm_dl)}(see above); nothing recreated" >&2; exit 1; }; fi; if [ -n "$$pm_do" ]; then $(PROD_COMPOSE) up -d --no-recreate $$pm_do < /dev/null || { echo "REFUSING: compose could not start the one-shot service(s) the migration in $$pm_s needs on the node: $$(echo $$pm_do) (see above); nothing recreated" >&2; exit 1; }; pm_t0=$$(date +%s); for pm_o in $$pm_do; do while pm_st=$$($(PROD_COMPOSE) ps -a --format '{{.State}} {{.ExitCode}} {{.Label "com.docker.compose.oneoff"}}' "$$pm_o" < /dev/null | awk '$$3 == "False" { print $$1, $$2 }' | sort -u) && [ -n "$$pm_st" ] && { printf '%s\n' "$$pm_st" | grep -qv '^exited ' || { [ "$$pm_st" != "exited 0" ] && case " $$(echo $$pm_dr) " in *" $$pm_o "*) true ;; *) false ;; esac; }; } && [ $$(($$(date +%s) - pm_t0)) -lt $(call sq,$(PROD_WAIT)) ]; do sleep 1; done; [ "$$pm_st" = "exited 0" ] || { echo "REFUSING: the one-shot service $$pm_o, which the migration in $$pm_s needs to have completed (service_completed_successfully), did not exit 0 on the node within "$(call sq,$(PROD_WAIT))"s of starting it (compose reports: $${pm_st:-no container}); nothing recreated" >&2; exit 1; }; done; fi; fi; echo "migrating: "$(call sq,$(strip $(PROD_MIGRATE)))" in $$pm_s, before the stack is recreated"; printf '%s\n' "$$pm_m" | awk -v s="$$pm_s" '/^[^ ]/ { top = $$0; in_s = 0; print; next } top == "services:" && /^  [^ ]/ { in_s = ($$1 == s ":"); print; next } in_s && /^ +(ipv4_address|ipv6_address|mac_address):/ { next } { print }' | docker compose -f - $(foreach p,$(PROD_PROFILES),--profile $(call sq,$(p))) run --rm --no-deps -T "$$pm_s" $(call sqw,$(PROD_MIGRATE)) || { echo "FAIL  the migration ("$(call sq,$(strip $(PROD_MIGRATE)))") failed on the node: nothing is recreated, and prod keeps running the build it ran. A rollback to an older release runs with PROD_MIGRATE= on the command line" >&2; exit 1; }
+endef
+
+# Every check runs FIRST, so a refused deploy changes nothing, here or on the node. Only the registry's
+# answer that the manifest exists lets it through: an unreachable registry refuses too.
+# pin_env_tag's temp copy holds the env file's secrets; it is removed here, because the next step's
+# trap replaces the one pin_env_tag set for it.
+# v2: the pin is refused unless compose, given exactly what the node will hold and nothing else, runs
+# $(PROD_IMAGE) at :$(VERSION) in every service that runs it. v1 pinned through image-block v16, which
+# checked only the text of the `TAG=` line, so a `TAG=` below the line using `${TAG}`, or an
+# `export TAG=`, sent prod a file that resolves the old image or none. The check runs compose on a
+# copy of compose.yml in an empty directory beside the rewritten env file as `.env`, with an empty
+# shell environment, because that is the node: prod-sync sends compose.yml and the env file (as
+# `.env`), nothing more, so a service's `env_file: .env` resolves and any other file does not.
+# A compose.yml that `include:`s or `extends:` another file therefore refuses here (the node would
+# resolve a stale copy of it, or fail); merge it into compose.yml. Sending `docker compose config`'s
+# merged output instead was rejected: it rewrites every relative path to an absolute path on THIS
+# machine, and interpolated it carries the secrets and freezes TAG into compose.yml.
+# Needs image-block >= v17.
+prod-deploy: ## Deploy the RELEASED :$(VERSION) to prod: pin TAG, send compose + env, pull, recreate, wait, verify live
+	@set -e; set -f; $(require_prod); $(require_prod_mounts); \
+	[ -n $(call sq,$(PROD_URL)) ] || { echo "REFUSING: PROD_URL is unset, so nothing can prove the deploy is live"; exit 1; }; \
+	out=$$(docker manifest inspect $(call sq,$(PROD_IMAGE):$(VERSION)) 2>&1) || { \
+	  echo "REFUSING: "$(call sq,$(PROD_IMAGE):$(VERSION))" is not published, or the registry cannot say (run make release first):"; \
+	  printf '%s\n' "$$out" | sed 's/^/    /'; exit 1; }; \
+	pindir=$$(mktemp -d); cp compose.yml "$$pindir/compose.yml"; \
+	$(call pin_env_tag,$(PROD_ENV_FILE),$(VERSION),$(foreach p,$(PROD_PROFILES),--profile $(p)),$(PROD_IMAGE),node); \
+	rm -f "$$tmp"; rm -rf "$$pindir"; pindir=; \
+	$(prod_sync_script); \
+	{ echo $(call sq,$(PROD_COMPOSE) pull < /dev/null); $(if $(strip $(PROD_MIGRATE)),printf '%s\n' $(call sq,$(prod_migrate_line)); )echo $(call sq,$(PROD_COMPOSE) up -d --wait --wait-timeout $(call sq,$(PROD_WAIT)) < /dev/null); echo $(call sq,$(PROD_COMPOSE) ps < /dev/null); } >> "$$S"; \
+	echo "deploying "$(call sq,$(PROD_IMAGE):$(VERSION))" to "$(call sq,$(PROD_NODE):$(PROD_DIR)); \
+	$(PROD_SSH) < "$$S" || { \
+	  echo "FAIL  the deploy did not finish on the node. "$(call sq,$(PROD_ENV_FILE))" here is now pinned to TAG="$(call sq,$(VERSION))", and prod may not be: re-run make prod-deploy, or roll back with make prod-deploy VERSION=<the version prod runs> PROD_MIGRATE="; exit 1; }; \
+	B=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$S" "$$B"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	code=$$(curl -sS --max-time 15 -o "$$B" -w '%{http_code}' $(call sq,$(PROD_URL)$(PROD_VERSION_PATH)) 2>/dev/null) || code=000; \
+	if [ "$$code" = 200 ] && grep -qE $(call sq,"$(PROD_VERSION_KEY)"[[:space:]]*:[[:space:]]*"$(subst .,\.,$(VERSION))") "$$B"; then \
+	  echo "PASS  "$(call sq,$(PROD_URL)$(PROD_VERSION_PATH))" serves "$(call sq,$(PROD_VERSION_KEY) $(VERSION)); \
+	else \
+	  echo "FAIL  DEPLOY NOT LIVE: "$(call sq,$(PROD_URL)$(PROD_VERSION_PATH))" answered $$code, and its "$(call sq,"$(PROD_VERSION_KEY)")" is not "$(call sq,"$(VERSION)")":"; \
+	  head -c 400 "$$B" | sed 's/^/    /'; echo; exit 1; \
+	fi
+
+prod-ps: ## The prod stack's containers, on the node
+	@set -e; set -f; $(require_prod); \
+	printf '%s\n' 'set -e' $(call sq,cd $(call sq,$(PROD_DIR))) $(call sq,$(PROD_COMPOSE) ps < /dev/null) | $(PROD_SSH)
+
+prod-logs: ## Follow the prod stack's logs, on the node (Ctrl-C stops)
+	@set -e; set -f; $(require_prod); \
+	printf '%s\n' 'set -e' $(call sq,cd $(call sq,$(PROD_DIR))) $(call sq,$(PROD_COMPOSE) logs -f --tail 100 < /dev/null) | $(PROD_SSH)
+
+# v5: prod-health judges what it prints. v4 printed each container's state and judged none of it: an
+# unhealthy, exited or restarting container passed, a compose failure on the node (no compose.yml)
+# was swallowed by the command substitution, so the loop ran over nothing, and only the version curl
+# could fail, which a liveness endpoint answers 200 while the app's own HEALTHCHECK fails. Every
+# container of the stack, stopped ones included (`ps -a`), must be running, and healthy where it
+# declares a HEALTHCHECK; a declared one-shot (restart "no", the target of a service_completed_successfully
+# dependency, read from the node's compose model as dev_up reads it) may instead have exited 0. A `compose
+# run` container and an orphan (a service compose.yml no longer defines) are not the stack's, and are not
+# judged. Every long-running service compose.yml defines (with PROD_PROFILES) must have as many
+# containers as its `scale` / `deploy.replicas` (default 1; 0 is none); a one-shot's exited container may
+# be pruned. A running container that has restarted since it was created crashed, and FAILs: a
+# container the deploy did not recreate keeps its restart count, so recreate it, or it is reported. Every
+# running container must then stay up PROD_SETTLE seconds with the same restart count and start time: a
+# crash loop reads `running` between its restarts. A node that lists none, or whose
+# compose fails, FAILs. A one-shot may also restart on-failure. The live site is
+# still asked after a FAIL on the node, so both are reported. The node's step is one line of the
+# script on stdin (the define below), like the deploy's.
+define prod_health_model
+m=$$($(PROD_COMPOSE) config < /dev/null) && svcs=$$($(PROD_COMPOSE) config --services < /dev/null) || { echo "FAIL  docker compose could not read the stack's model on the node (its error is above)"; exit 1; }; once=$$(printf '%s\n' "$$m" | awk '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); S[s] = 1; dep = 0; next } /^    [^ ]/ { dep = ($$0 == "    depends_on:"); if ($$1 == "restart:") { r = $$2; gsub(/["\047]/, "", r); R[s] = r } next } dep && /^      [^ ]/ { d = $$1; sub(/:$$/, "", d); next } dep && $$0 == "        condition: service_completed_successfully" { T[d] = 1 } END { for (x in T) if ((x in S) && (!(x in R) || R[x] == "no" || R[x] ~ /^on-failure/)) print x }'); reps=$$(printf '%s\n' "$$m" | awk '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); R[s] = 1; dp = 0; next } /^    [^ ]/ { dp = ($$0 == "    deploy:"); if ($$1 == "scale:") { v = $$2; gsub(/["\047]/, "", v); R[s] = v + 0 } next } dp && /^      replicas:/ { v = $$2; gsub(/["\047]/, "", v); R[s] = v + 0 } END { for (x in R) print x, R[x] }')
+endef
+define prod_health_line
+ids=$$($(PROD_COMPOSE) ps -a -q < /dev/null) || { echo "FAIL  docker compose could not list the stack's containers on the node (its error is above)"; exit 1; }; bad=0; n=0; seen=; life=; for c in $$ids; do l=$$(docker inspect -f "{{.Name}} {{.State.Status}} {{with .State.Health}}{{.Status}}{{else}}no-healthcheck{{end}} {{.Config.Image}} {{.State.ExitCode}} {{index .Config.Labels \"com.docker.compose.service\"}} {{index .Config.Labels \"com.docker.compose.oneoff\"}}" "$$c" < /dev/null) || { echo "FAIL  docker could not inspect the container $$c"; bad=1; continue; }; set -- $$l; [ "$${7:-}" != True ] || continue; case " $$(echo $$svcs) " in *" $${6:-} "*) ;; *) echo "NOTE  $${1#/} is of service $${6:-?}, which compose.yml does not define (an orphan): not judged"; continue;; esac; n=$$((n + 1)); seen="$$seen $$6"; echo "$$1 $$2 $$3 $$4"; case " $$(echo $$once) " in *" $$6 "*) [ "$$2 $$5" != "exited 0" ] || continue;; esac; case "$$2 $$3" in "running healthy"|"running no-healthcheck") rs=$$(docker inspect -f '{{.RestartCount}}|{{.State.StartedAt}}' "$$c" < /dev/null) || rs=; if [ "$${rs%%|*}" != 0 ]; then echo "FAIL  $${1#/} restarted $${rs%%|*} times since it was created: it crashed (a container the deploy did not recreate keeps its count: recreate it)"; bad=1; else life="$$life $$c|$${1#/}|$$rs"; fi;; *) echo "FAIL  $${1#/} is $$2 $$3$$([ "$$2" != exited ] || echo " (exit code $$5)"): every prod container must be running, and healthy by its own HEALTHCHECK where it declares one (a declared one-shot: exited 0)"; bad=1;; esac; done; [ "$$n" -gt 0 ] || { echo "FAIL  the node runs no container of this stack"; exit 1; }
+endef
+define prod_health_count
+for s in $$svcs; do case " $$(echo $$once) " in *" $$s "*) continue;; esac; want=$$(printf '%s\n' "$$reps" | awk -v s="$$s" '$$1 == s { print $$2 }'); want=$${want:-1}; got=$$(printf '%s\n' $$seen | grep -cx "$$s" || true); [ "$$got" != "$$want" ] || continue; bad=1; if [ "$$got" = 0 ]; then echo "FAIL  compose.yml defines the service $$s, and the node has no container of it: it was removed, or never started"; else echo "FAIL  compose.yml runs $$want container(s) of the service $$s, and the node has $$got"; fi; done
+endef
+define prod_health_settle
+ps_s=$(call sq,$(PROD_SETTLE)); [ -z "$$life" ] || sleep "$$ps_s"; for e in $$life; do c=$${e%%|*}; r=$${e#*|}; nm=$${r%%|*}; was=$${r#*|}; now=$$(docker inspect -f '{{.RestartCount}}|{{.State.StartedAt}}|{{.State.Status}}' "$$c" < /dev/null) || now=; [ "$$now" = "$$was|running" ] || { echo "FAIL  $$nm did not stay up for $${ps_s}s (restart count and start $$was, then $${now:-gone}): it is crash-looping, or was restarted"; bad=1; }; done; exit "$$bad"
+endef
+prod-health: ## Each prod container's state and health (FAIL unless every one is running, and healthy where it has a check), then what the live site says it runs
+	@set -e; set -f; $(require_prod); \
+	rc=0; printf '%s\n' 'set -e' $(call sq,cd $(call sq,$(PROD_DIR))) \
+	  $(call sq,$(prod_health_model)) $(call sq,$(prod_health_line)) $(call sq,$(prod_health_count)) $(call sq,$(prod_health_settle)) | $(PROD_SSH) || rc=1; \
+	if [ -n $(call sq,$(PROD_URL)) ]; then B=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$B"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	  code=$$(curl -sS --max-time 15 -o "$$B" -w '%{http_code}' $(call sq,$(PROD_URL)$(PROD_VERSION_PATH)) 2>/dev/null) || code=000; \
+	  head -c 400 "$$B"; echo; [ "$$code" = 200 ] || { echo "FAIL  "$(call sq,$(PROD_URL)$(PROD_VERSION_PATH))" answered $$code"; rc=1; }; fi; \
+	exit "$$rc"
+
+
 
 
 # ── Test block settings (above the emitted block; its own lines are `?=` defaults) ─────────────
@@ -5253,73 +5506,34 @@ info: validate-version ## Show project information
 	@$(POETRY) --version || echo "Poetry not installed"
 
 # =============================================================================
-# Production deploy (remote over SSH)
+# Production: one-time node setup and backups (remote over SSH)
 # -----------------------------------------------------------------------------
-# repo prod/ is the SOURCE OF TRUTH; prod-sync pushes it, prod-deploy runs it.
-# Prod keeps its OWN tiered storage (local NVMe + NAS videos) — NEVER the dev NFS.
-# Release flow:  make release && make release-public  ->  (bump prod/compose.yaml default tag)
-#                ->  make prod-sync  ->  make prod-deploy
-#
-# This Makefile is COMMITTED to a PUBLIC repo, so it is environment-agnostic: every
-# site value below is a variable with a placeholder default, and the real topology
-# (node, site name, storage roots) lives in the gitignored Makefile.local.
-# (FLEET-BUILD-DEPLOY-STANDARD — "Versioning your ops config: secrets vs topology".)
+# The deploy itself is luxarch's prod-deploy block (prod-sync / prod-deploy / prod-ps / prod-logs /
+# prod-health, pasted below the image block). These two targets are what it does not cover: the
+# tiered storage folders a first deploy needs, and an online backup of the SQLite file.
+# This Makefile is COMMITTED to a PUBLIC repo: the node, the site and the storage roots live in
+# the gitignored Makefile.local (FLEET-BUILD-DEPLOY-STANDARD, "Versioning your ops config").
 # =============================================================================
-PROD_NODE     ?= prod-node
 PROD_SITE     ?= site
-PROD_DIR      ?= /opt/luxupt
-PROD_PORT     ?= 11000
 PROD_DATA_ROOT ?= /mnt/docker/luxupt
 PROD_VIDEO_ROOT ?= /mnt/video/Timelapse
-PROD_SSH  := ssh -o BatchMode=yes $(PROD_NODE)
+# The block's PROD_SSH pipes a script to `sh -s`; these two run one command line each.
+PROD_NODE_SSH = ssh -o BatchMode=yes $(PROD_NODE)
 
 .PHONY: prod-init
 prod-init: ## [PROD] One-time: create tiered storage dirs (uid 1000) + network + $(PROD_DIR) on $(PROD_NODE)
 	@echo '$(BLUE)Preparing $(PROD_NODE)...$(NC)'
-	@$(PROD_SSH) 'set -e; \
+	@$(PROD_NODE_SSH) 'set -e; \
 	  install -d -o 1000 -g 1000 $(PROD_DATA_ROOT)/$(PROD_SITE)/data $(PROD_DATA_ROOT)/$(PROD_SITE)/images $(PROD_DATA_ROOT)/$(PROD_SITE)/thumbnails; \
 	  install -d -o 1000 -g 1000 $(PROD_VIDEO_ROOT)/$(PROD_SITE); \
 	  docker network inspect luxupt-network >/dev/null 2>&1 || docker network create luxupt-network; \
 	  mkdir -p $(PROD_DIR)'
 	@echo '$(GREEN)Prod host ready.$(NC)'
 
-.PHONY: prod-sync
-prod-sync: ## [PROD] Push repo prod/ (compose + nginx) to $(PROD_NODE):$(PROD_DIR) (repo is source of truth)
-	@echo '$(BLUE)Syncing prod/ -> $(PROD_NODE):$(PROD_DIR)...$(NC)'
-	rsync -az --delete --exclude data --exclude backups prod/ $(PROD_NODE):$(PROD_DIR)/
-	@echo '$(GREEN)Synced.$(NC)'
-
-# The image block's TAG defaults to this commit's sha for a DEV pin; prod takes a TAG only when one
-# is given on the command line, and otherwise runs the compose file's own default.
-PROD_TAG = $(if $(filter command line,$(origin TAG)),$(TAG))
-
-.PHONY: prod-deploy
-prod-deploy: ## [PROD] Pull image + (re)start on $(PROD_NODE); optional TAG=x.y.z (migrations run on start)
-	@echo '$(BLUE)Deploying $(PROD_SITE) on $(PROD_NODE) (tag: $(or $(PROD_TAG),default))...$(NC)'
-	@$(PROD_SSH) 'cd $(PROD_DIR) && LUXUPT_TAG=$(PROD_TAG) docker compose pull && LUXUPT_TAG=$(PROD_TAG) docker compose up -d'
-	@echo '$(GREEN)Deployed. Verify: make prod-health$(NC)'
-
-.PHONY: prod-rollback
-prod-rollback: ## [PROD] Redeploy a specific tag: make prod-rollback TAG=1.1.4
-	@[ -n "$(PROD_TAG)" ] || { echo '$(RED)Set TAG=x.y.z (a tag present on ghcr)$(NC)'; exit 1; }
-	@$(MAKE) --no-print-directory prod-deploy TAG=$(PROD_TAG)
-
-.PHONY: prod-status
-prod-status: ## [PROD] Show prod containers on $(PROD_NODE)
-	@$(PROD_SSH) 'cd $(PROD_DIR) && docker compose ps'
-
-.PHONY: prod-logs
-prod-logs: ## [PROD] Follow prod logs on $(PROD_NODE)
-	@$(PROD_SSH) 'cd $(PROD_DIR) && docker compose logs -f --tail=100'
-
-.PHONY: prod-health
-prod-health: ## [PROD] Hit $(PROD_SITE) /health/live via nginx on $(PROD_NODE)
-	@$(PROD_SSH) 'curl -sk -o /dev/null -w "$(PROD_SITE) :$(PROD_PORT) -> HTTP %{http_code}\n" https://localhost:$(PROD_PORT)/health/live'
-
 .PHONY: prod-backup
 prod-backup: ## [PROD] SQLite online-backup of the $(PROD_SITE) DB on $(PROD_NODE) -> $(PROD_DIR)/backups/YYYY/MM/DD/
 	@echo '$(BLUE)Backing up $(PROD_SITE) DB on $(PROD_NODE)...$(NC)'
-	@$(PROD_SSH) 'set -e; ts=$$(date +%Y%m%d-%H%M%S); dir=$(PROD_DIR)/backups/$$(date +%Y/%m/%d); mkdir -p $$dir; \
+	@$(PROD_NODE_SSH) 'set -e; ts=$$(date +%Y%m%d-%H%M%S); dir=$(PROD_DIR)/backups/$$(date +%Y/%m/%d); mkdir -p $$dir; \
 	  docker exec luxupt-$(PROD_SITE) python -c "import sqlite3,sys; s=sqlite3.connect(\"/app/luxupt/output/timelapse.db\"); d=sqlite3.connect(\"/app/luxupt/output/.backup-$$ts.db\"); s.backup(d); d.close(); s.close()"; \
 	  mv $(PROD_DATA_ROOT)/$(PROD_SITE)/data/.backup-$$ts.db $$dir/$(PROD_SITE)_$$ts.db; \
 	  ls -lh $$dir/$(PROD_SITE)_$$ts.db'

@@ -55,10 +55,15 @@ services:
       - "${WEB_PORT:?set WEB_PORT in .env.<env>}"
 
     volumes:
-      # Single mount (all data on one disk). For tiered storage, point each of
-      # DATABASE_DIR / IMAGE_OUTPUT_PATH / VIDEO_OUTPUT_PATH / THUMBNAIL_CACHE_PATH at its
-      # own container mount and add a volume line per mount.
+      # DATA_ROOT holds the database. The three below default to folders inside it (one disk, as
+      # every dev stack has it); production tiers them, each set in its env file: captures and
+      # thumbnails on local NVMe (high-volume writes, random reads), videos on the NAS (archival).
+      # Each must exist, owned by uid 1000, before the first start (`make prod-init` makes prod's):
+      # a folder docker creates for a bind mount is root's, and the app cannot write it.
       - ${DATA_ROOT:?set DATA_ROOT in .env.<env>}:/app/luxupt/output:rw
+      - ${IMAGES_ROOT:-${DATA_ROOT}/images}:/app/luxupt/output/images:rw
+      - ${THUMBNAILS_ROOT:-${DATA_ROOT}/thumbnails}:/app/luxupt/output/thumbnails:rw
+      - ${VIDEOS_ROOT:-${DATA_ROOT}/videos}:/app/luxupt/output/videos:rw
 
     environment:
       TZ: ${TZ:-UTC}

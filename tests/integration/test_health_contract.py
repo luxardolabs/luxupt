@@ -7,6 +7,7 @@ match the schema and 503 must mean ``status == "unhealthy"``.
 
 from httpx import AsyncClient
 
+from app.core import config
 from app.models.enum_model import HealthStatus
 from app.schemas.health_schema import HealthReport, LivenessReport, ReadinessReport
 
@@ -40,3 +41,11 @@ async def test_liveness_names_the_build_commit(client: AsyncClient) -> None:
     resp = await client.get("/health/live")
     report = LivenessReport.model_validate(resp.json())
     assert report.commit
+
+
+async def test_liveness_names_the_release_for_prod_deploy(client: AsyncClient) -> None:
+    # make prod-deploy proves the release is live from /health/live's `version` (PROD_VERSION_PATH),
+    # which answers 200 whatever the Protect controller is doing.
+    resp = await client.get("/health/live")
+    assert resp.status_code == 200
+    assert resp.json()["version"] == config.BUILD_VERSION

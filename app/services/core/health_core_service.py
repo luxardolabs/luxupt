@@ -212,6 +212,7 @@ class HealthCoreService:
             status=HealthStatus.HEALTHY,
             timestamp=datetime.now(UTC).isoformat(),
             commit=config.BUILD_COMMIT,
+            version=config.BUILD_VERSION,
         )
 
     async def get_readiness(self, db: AsyncSession) -> ReadinessReport:

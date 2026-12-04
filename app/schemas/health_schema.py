@@ -41,6 +41,9 @@ class LivenessReport(BaseModel):
     # The build's short git SHA: `make smoke` reads it here, where a dependency's outage
     # (the Protect controller) cannot turn a correct deploy into a 503.
     commit: str
+    # The build's CalVer: `make prod-deploy` proves the release is live from it here, for the
+    # same reason (PROD_VERSION_PATH).
+    version: str
 
 
 class ReadinessReport(BaseModel):
