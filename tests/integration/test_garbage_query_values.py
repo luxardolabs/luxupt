@@ -110,6 +110,27 @@ async def test_the_last_allowed_page_is_no_500(admin: AsyncClient, path: str) ->
     assert resp.status_code < 500
 
 
+# Every user route takes its id typed to SQLite's integer range (StoredInt / IntFilter), so an id
+# past it is refused at the boundary: before ca07196 these answered 500, or 400 quoting the
+# driver's "Python int too large to convert to SQLite INTEGER".
+USER_ID_ROUTES = [
+    ("GET", f"/system/partials/user-form?user_id={TOO_BIG}"),
+    ("GET", f"/system/partials/user-delete-confirm/{TOO_BIG}"),
+    ("DELETE", f"/system/users/{TOO_BIG}"),
+    ("POST", f"/system/users/{TOO_BIG}"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), USER_ID_ROUTES)
+async def test_a_user_id_too_large_to_store_is_a_422(
+    admin: AsyncClient, method: str, path: str
+) -> None:
+    form = {"username": "renamed", "is_admin": "on"} if method == "POST" else None
+    resp = await admin.request(method, path, data=form)
+    assert resp.status_code == 422
+    assert "too large to convert" not in resp.text
+
+
 async def test_an_unknown_camera_card_is_the_not_found_partial(
     admin: AsyncClient,
 ) -> None:
