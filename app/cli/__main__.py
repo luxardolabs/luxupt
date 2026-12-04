@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap-cli asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-cli`.
+# luxarch:admin-bootstrap-cli asset v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-cli`.
 """The two non-request owners of the admin bootstrap: the startup hook and the recovery CLI.
 
 `luxarch --emit admin-bootstrap-cli`. Drop this in at `app/cli.py`. The standard is
@@ -16,7 +16,9 @@ The reset is on record where the owner looks later: the command configures the f
 password or hash. A `docker exec` command is not the container's main process, so its own output
 reaches only the terminal that ran it; the container's log is PID 1's output. Where that cannot be
 opened (off a container, or as a user who cannot open PID 1's output) the line stays on this
-command's output and stderr says the container's log has no record.
+command's output and stderr says the container's log has no record. The command closes the
+container's log when it is done and puts the logging back on its own output, so `main()` can run
+twice in one process (a test that drives the entry point) without leaking the stream.
 
 `bootstrap_on_startup()` is what the app's lifespan awaits. It is a separate transaction owner (it
 runs before any request), like the CLI, so list `app/cli.py` in `[allowlist].non_request_files`.
@@ -30,6 +32,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import TextIO
 
 # --- EDIT THIS: your logging module (`luxarch --emit logging`), non-request session owner and the
 # core service (fleet homes shown).
@@ -67,7 +70,12 @@ def _own_output() -> os.stat_result | None:
         return None
 
 
-def _log_to_the_container() -> None:
+# What `_log_to_the_container` changed: the stream it opened, and each handler it pointed there with
+# the stream that handler had before.
+_Moved = tuple[TextIO | None, list[tuple[logging.StreamHandler[TextIO], TextIO]]]
+
+
+def _log_to_the_container() -> _Moved:
     """Configure the fleet logging, then point its handler at the container's log, unless this
     process already writes there (it is the main process) or that output is discarded."""
     _configure_logging()
@@ -78,18 +86,34 @@ def _log_to_the_container() -> None:
             f"the container's log ({CONTAINER_LOG}) cannot be opened ({exc.strerror}): this "
             "reset is logged only in this command's output\n"
         )
-        return
+        return None, []
     target = os.fstat(fd)
     own = _own_output()
     if (own is not None and _same_file(target, own)) or _same_file(
         target, os.stat(os.devnull)
     ):
         os.close(fd)
-        return
+        return None, []
     stream = os.fdopen(fd, "w", encoding="utf-8")
+    moved: list[tuple[logging.StreamHandler[TextIO], TextIO]] = []
     for handler in logging.getLogger().handlers:
         if isinstance(handler, logging.StreamHandler):
-            handler.setStream(stream)
+            previous = handler.setStream(stream)
+            if previous is not None:
+                moved.append((handler, previous))
+    return stream, moved
+
+
+def _stop_logging_to_the_container(changed: _Moved) -> None:
+    """Put each handler still on the container's log back on the stream it had, then close that
+    stream: it is this command's, and nothing else closes it (a handler the next
+    `configure_logging()` replaces is closed, never its stream)."""
+    stream, moved = changed
+    for handler, previous in moved:
+        if handler.stream is stream:
+            handler.setStream(previous)
+    if stream is not None:
+        stream.close()
 
 
 async def bootstrap_on_startup() -> None:
@@ -127,8 +151,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     login: str = args.login
-    _log_to_the_container()
-    return asyncio.run(_reset_password(login))
+    changed = _log_to_the_container()
+    try:
+        return asyncio.run(_reset_password(login))
+    finally:
+        _stop_logging_to_the_container(changed)
 
 
 if __name__ == "__main__":

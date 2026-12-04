@@ -1,16 +1,17 @@
 <!-- Toast container -->
 {% from "macros/buttons.html" import icon_button %}
+{% from "macros/surfaces.html" import box %}
 <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2" aria-live="polite"></div>
 
 <!-- Toast template (hidden, used by JS) -->
 <template id="toast-template">
-    <div class="toast flex items-center gap-3 rounded-lg border border-surface-400/50 bg-surface-500 p-4 shadow-lg transition-all" role="alert">
+    {% call box(tone='raised', extra_class='toast flex items-center gap-3 shadow-lg transition-all', role='alert') %}
         <span class="toast-icon text-xl"></span>
         <div class="flex-1">
             <p class="toast-message text-sm text-surface-100"></p>
         </div>
         {{ icon_button('x-mark-solid', 'Close', size='sm', variant='bare', extra_class='toast-close') }}
-    </div>
+    {% endcall %}
 </template>
 
 <style>

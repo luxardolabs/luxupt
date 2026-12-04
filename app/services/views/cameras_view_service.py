@@ -811,9 +811,9 @@ class CamerasViewService:
                 "capture_stats": str(self.path("cameras.capture_stats_panel")),
                 "camera_list": str(self.path("cameras.camera_list_partial")),
             },
-            # post-db-filter: counted off the camera list the page already loaded and shows
+            # post-db-filter: counted off the camera list the page already loaded and shows (added 2026-10-30)
             "total_cameras": len(cameras),
-            # post-db-filter: counted off the already-loaded camera list
+            # post-db-filter: counted off the already-loaded camera list (added 2026-09-20)
             "connected_cameras": sum(1 for c in cameras if c.is_connected),
             "total_captures": capture_stats.total_captures,
             "successful_captures": capture_stats.successful_captures,

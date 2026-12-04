@@ -3,6 +3,7 @@
                   section_title(), info_grid(), progress_bar(), divider()
    ========================================================================= #}
 {% from "macros/data.html" import data_row, data_row_stacked, data_row_status, section_title, info_grid, progress_bar, divider %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="data" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Data Display</h2>
@@ -39,7 +40,7 @@
             </div>
         </div>
 
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Import &amp; Usage:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{% from "macros/data.html" import data_row, data_row_status, info_grid, progress_bar %}
 
@@ -47,6 +48,6 @@
 {{ data_row_status('Scheduler', true) }}
 {{ info_grid([{'label': 'Version', 'value': '1.1.1'}]) }}
 {{ progress_bar(76, label='Today', value_text='76%', color='warning') }}{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
     </div>
 </div>

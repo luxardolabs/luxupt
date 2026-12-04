@@ -53,6 +53,8 @@ class ImageCoreService:
         self._running = False
         for task in self._worker_tasks:
             task.cancel()
+            # swallowed-exceptions: the CancelledError is the cancel just requested, awaited so the
+            # worker has unwound before stop returns; nothing is dropped
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         self._worker_tasks = []

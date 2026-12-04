@@ -3,6 +3,7 @@
    ========================================================================= #}
 {% from "macros/forms.html" import text_input, select, filter_select, checkbox, toggle, toggle_row, radio_card, date_input, textarea, form_group %}
 {% from "macros/buttons.html" import primary, secondary %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="forms" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Forms</h2>
@@ -187,7 +188,7 @@
         </div>
 
         {# ===== INPUT STYLING RULES ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-800/50 p-4">
+        {% call box(tone='nested') %}
             <p class="text-xs font-medium text-warning-400 uppercase mb-4">Input Styling Rules</p>
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
                 <div class="flex items-start gap-3 p-3 rounded-lg bg-surface-900/50">
@@ -233,10 +234,10 @@
                     </div>
                 </div>
             </div>
-        </div>
+        {% endcall %}
 
         {# ===== CODE EXAMPLE ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Import & Usage:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{% from "macros/forms.html" import text_input, select, toggle, checkbox %}
 
@@ -252,7 +253,7 @@
 
 {# Checkbox #}
 {{ checkbox('agree', 'I agree to terms') }}{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
 
     </div>
 </div>

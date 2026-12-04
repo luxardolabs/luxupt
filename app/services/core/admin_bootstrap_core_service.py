@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap asset v9 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap`.
+# luxarch:admin-bootstrap asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap`.
 """How the first admin comes to exist, and how a locked-out owner gets back in.
 
 `luxarch --emit admin-bootstrap`. Drop this in at `app/services/core/admin_bootstrap_core_service.py`.
@@ -20,18 +20,15 @@ Wiring, four lines in code you own:
 - the app's lifespan awaits `bootstrap_on_startup()` from `app.cli` (it owns its own transaction:
   list `app/cli.py` in `[allowlist].non_request_files`);
 - the app includes `admin_bootstrap_router.router`;
-- the login handler sends a signed-in user to `AdminBootstrapViewService().login_destination(...)`,
-  and the login page to `login_page_redirect(...)` while there are no users;
+- the login handler signs in through `AdminBootstrapCoreService().sign_in(db, login, password)` and
+  issues the session only when it returns a user, then sends that user to
+  `AdminBootstrapViewService().login_destination(...)`; the login page goes to
+  `login_page_redirect(...)` while there are no users;
 - the app's authentication redirects every request to `forced_change_redirect(...)` when it returns a
   path (v3), so a seeded or reset account reaches only the change form and logout.
 
-The login handler is yours, and it owes the recovery reset the same row lock a change takes. A
-sign-in that verifies a password on an unlocked read and then writes the row (a rehash on success,
-a cleared failure count) or issues a session undoes a reset that landed meanwhile: the stolen
-password works again, or the intruder's new session postdates the reset's cut-off. So, in the
-request's transaction: count a failed attempt you commit on its own first, then read the user
-through `admin_bootstrap_crud.get_by_login_for_update`, verify against that row, and only then write
-the row and issue the session. A reset arriving meanwhile waits for the sign-in and ends its session.
+The sign-in is `sign_in` (v11), and only it: the login handler calls it and issues the session only
+on the user it returns, in the same request transaction. See its docstring.
 
 ## What runs, in order
 
@@ -93,6 +90,10 @@ and the right guess both changed it and ended the owner's other sign-ins. A lock
 v9: the login policy is public (`login_policy_problem`), so an app's own user forms hold a new or
 renamed login to the policy the seed and `/setup` enforce.
 
+v11: the sign-in is the asset's (`sign_in`). Each app wrote its own, and one that checked the password
+on an unlocked read kept its session through a recovery reset. The crud's unlocked read is renamed
+`get_by_login_unlocked_not_for_sign_in`, so no sign-in path is left to pick but this one.
+
 What is deliberately absent: an environment password applied on every boot. Once a user exists the
 database is authoritative. Re-applying the environment silently reverts the owner's own change.
 """
@@ -100,6 +101,7 @@ database is authoritative. Re-applying the environment silently reverts the owne
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import logging
 import os
@@ -124,10 +126,6 @@ from app.utils.password_hash import verify_password
 
 logger = logging.getLogger(__name__)
 
-# The default lockout's checks per account, keyed on its stored hash (`current_password_attempt`):
-# monotonic times.
-_change_checks: dict[str, list[float]] = {}
-
 # --- EDIT THIS: the shortest password the seed, /setup and a change accept.
 MIN_PASSWORD_LENGTH = 12
 
@@ -135,7 +133,7 @@ MIN_PASSWORD_LENGTH = 12
 # --- EDIT THIS: the app's own password policy, after the length check: a message for a password it
 # refuses, "" for one it accepts. Point it at the rules every later change of the account must meet,
 # so the first admin (the most privileged account) cannot be created with a password they refuse.
-# dropped-input: this app's whole policy is MIN_PASSWORD_LENGTH, checked before this runs and by
+# dropped-input: this app's whole policy is MIN_PASSWORD_LENGTH, checked before this runs and by (added 2026-10-30)
 # every user form (users_view_service), so there is nothing further to judge the password by
 async def password_policy_problem(db: AsyncSession, password: str) -> str:
     return ""
@@ -162,6 +160,12 @@ CHANGE_ATTEMPTS = 5
 CHANGE_WINDOW_SECONDS = 900.0
 
 
+# --- EDIT THIS: the default change counter's store, this process's memory (account's stored hash ->
+# monotonic times of its checks). Replace it with your shared store (the database, a cache).
+_change_checks: dict[str, list[float]] = {}
+
+
+# --- EDIT THIS: count one change check; a message while the account is locked, "" to go on.
 async def current_password_attempt(db: AsyncSession, login: str, stored: str) -> str:
     now = time.monotonic()
     recent = [
@@ -174,8 +178,92 @@ async def current_password_attempt(db: AsyncSession, login: str, stored: str) ->
     return ""
 
 
+# --- EDIT THIS: the current password matched: clear the account's count.
 async def current_password_verified(db: AsyncSession, login: str, stored: str) -> None:
     _change_checks.pop(stored, None)
+
+
+# --- EDIT THIS: the sign-in throttle (v11), its own counter, separate from the change's: failed
+# sign-ins never refuse a signed-in owner's change. It never locks an account. Each attempt RESERVES
+# a slot for its key before its password is checked: the first SIGN_IN_FREE_ATTEMPTS in
+# SIGN_IN_WINDOW_SECONDS go at once, and each one after waits SIGN_IN_DELAY_SECONDS more than the
+# one before it (doubling, at most SIGN_IN_MAX_DELAY_SECONDS), and no attempt is ever scheduled more
+# than SIGN_IN_MAX_DELAY_SECONDS ahead, so a burst of concurrent guesses gets
+# no more checks than the same guesses sent one by one. The right password then still signs in, and
+# a success clears the key. The key (`sign_in_reserve`'s `key`) is the account's id and the first
+# characters of its stored hash's SHA-256 for a known login, the login as the crud's `login_key`
+# reads it (as the lookup compares it) for an unknown one, and one
+# shared bucket for a login too long for the login policy or one the database cannot bind: a recovery
+# reset (a new hash) gives the account a new key in every process, the CLI's included. The default
+# store is this process's memory, bounded (expired keys are swept on each reservation, and past
+# SIGN_IN_MAX_KEYS the oldest go), and an attempt whose client goes away while it waits gives its
+# slot back (`sign_in_released`); point `sign_in_reserve`, `sign_in_released` and `sign_in_cleared`
+# at a store every worker shares (the database, a cache) to throttle across workers.
+SIGN_IN_FREE_ATTEMPTS = 5
+SIGN_IN_WINDOW_SECONDS = 900.0
+SIGN_IN_DELAY_SECONDS = 1.0
+SIGN_IN_MAX_DELAY_SECONDS = 30.0
+SIGN_IN_MAX_KEYS = 10_000
+
+
+def _sign_in_gap(count: float) -> float:
+    """How much later than the attempt numbered `count` the next one for its key may be checked."""
+    over = count - SIGN_IN_FREE_ATTEMPTS
+    if over <= 0:
+        return 0.0
+    gap: float = min(
+        SIGN_IN_DELAY_SECONDS * 2.0 ** (over - 1), SIGN_IN_MAX_DELAY_SECONDS
+    )
+    return gap
+
+
+# --- EDIT THIS: the default sign-in store, this process's memory, oldest use first: key ->
+# [attempts in the window, the next free slot, the last attempt] (monotonic times).
+_sign_in_failures: dict[str, list[float]] = {}
+
+
+# --- EDIT THIS: reserve this attempt's slot for `key` and return the seconds to wait for it.
+async def sign_in_reserve(db: AsyncSession, key: str) -> float:
+    now = time.monotonic()
+    while (
+        _sign_in_failures
+    ):  # oldest first: drop the keys whose last attempt left the window
+        oldest = next(iter(_sign_in_failures))
+        if now - _sign_in_failures[oldest][2] < SIGN_IN_WINDOW_SECONDS:
+            break
+        del _sign_in_failures[oldest]
+    count, next_free, _last = _sign_in_failures.pop(key, [0.0, now, now])
+    count += 1
+    # never more than the cap ahead: guesses that hung up must not queue the owner behind them
+    cap = now + SIGN_IN_MAX_DELAY_SECONDS
+    slot = min(max(now, next_free), cap)
+    _sign_in_failures[key] = [count, min(slot + _sign_in_gap(count), cap), now]
+    while len(_sign_in_failures) > SIGN_IN_MAX_KEYS:
+        del _sign_in_failures[next(iter(_sign_in_failures))]
+    return slot - now
+
+
+# --- EDIT THIS: an attempt for `key` gave up while it waited (its client went away): give its slot
+# back, so it holds no later attempt up.
+async def sign_in_released(db: AsyncSession, key: str) -> None:
+    entry = _sign_in_failures.get(key)
+    if entry is None:
+        return
+    now = time.monotonic()
+    entry[1] = max(now, entry[1] - _sign_in_gap(int(entry[0])))
+    entry[0] = max(entry[0] - 1, 0.0)
+
+
+# --- EDIT THIS: `key` signed in: clear its count.
+async def sign_in_cleared(db: AsyncSession, key: str) -> None:
+    _sign_in_failures.pop(key, None)
+
+
+# --- EDIT THIS: whether a stored hash was made at an older cost (or another algorithm) and should be
+# replaced on the next successful sign-in: passlib's `pwd_context.needs_update(stored)`, argon2's
+# `PasswordHasher().check_needs_rehash(stored)`. False never rehashes.
+def password_needs_rehash(stored: str) -> bool:
+    return False
 
 
 # --- EDIT THIS: where the one-time setup token lives while there are no users. Every worker in one
@@ -333,6 +421,11 @@ def _hash_blocking(password: str) -> str:
             f"the password was refused by the hasher: {exc}"
         ) from None
     return hashed
+
+
+# A hash of no one's password, made at import by the current hasher: an unknown login is checked
+# against it, so it costs what a wrong password costs, the first one in a process included.
+_DECOY_HASH = get_password_hash(secrets.token_urlsafe(16))
 
 
 def _verified_blocking(password: str, stored: str) -> bool:
@@ -515,7 +608,9 @@ class AdminBootstrapCoreService:
             or not _encodable(submitted)
             or not hmac.compare_digest(submitted.encode(), expected.encode())
         ):
-            logger.warning("admin_setup_token_refused", extra={"login": login})
+            # no submitted field: the token was refused, so the login names no one, and a setup
+            # form's login field can hold a password typed into the wrong box
+            logger.warning("admin_setup_token_refused")
             raise SetupTokenError
         problem = login_policy_problem(login) or await _password_problem(db, password)
         if problem:
@@ -576,7 +671,7 @@ class AdminBootstrapCoreService:
         the driver cannot bind (a lone surrogate, NUL on PostgreSQL), which no row holds, is nobody;
         every other login, NUL included where the database stores it, is looked up."""
         user = (
-            await admin_bootstrap_crud.get_by_login(db, login)
+            await admin_bootstrap_crud.get_by_login_unlocked_not_for_sign_in(db, login)
             if _bindable(db, login)
             else None
         )
@@ -610,13 +705,98 @@ class AdminBootstrapCoreService:
         )
         await current_password_verified(db, login, stored)
 
+    async def sign_in(
+        self, db: AsyncSession, login: str, password: str
+    ) -> admin_bootstrap_crud.User | None:
+        """THE sign-in (FLEET-ADMIN-BOOTSTRAP-STANDARD): the user whose `login` and `password` match,
+        or None. The login handler calls it before any other database work of the request and
+        issues the session only on the user it returns, in the same request transaction, then sends
+        that user to the view's `login_destination`. On None it answers one generic failure ("wrong
+        login or password"), whatever the cause. It never raises for a refusal and never locks an
+        account.
+
+        The password is checked on an unlocked read: an unknown login or a wrong password takes no
+        lock, so neither queues on a row nor holds the database's write lock. Only on a match is the
+        row read again through `get_by_login_for_update`, locked to the end of the caller's
+        transaction, and the user is returned only if its stored hash is still the one that matched
+        and the crud's `may_sign_in` still passes (the user model's `is_active`). Every password set
+        takes the same lock, so a recovery reset or a change that landed after the check changes the
+        hash and the sign-in is refused, and one that arrives later waits for this transaction and
+        its cut-off ends the session the caller issues here.
+
+        Each attempt first reserves a slot in the sign-in throttle (its EDIT THIS) and waits for
+        it; while it waits it holds no connection when it began the request's transaction itself
+        (it ends that transaction, which holds only its own read). An unknown login is checked
+        against a decoy hash made at import, by the current hasher, so it costs what a wrong
+        password costs; the answer's timing is uniform once every stored hash is at the current
+        scheme and cost (`password_needs_rehash` replaces an older one on each successful sign-in;
+        `--playbook admin-bootstrap` names the step for accounts that never sign in)."""
+        began = not db.in_transaction()
+        typed = _encodable(password)
+        bindable = _bindable(db, login) and len(login) <= _MAX_LOGIN
+        user = (
+            await admin_bootstrap_crud.get_by_login_unlocked_not_for_sign_in(db, login)
+            if bindable
+            else None
+        )
+        if user is None:
+            stored = _DECOY_HASH
+            key = (
+                f"login:{admin_bootstrap_crud.login_key(login)}"
+                if bindable
+                else "login:<unreadable>"
+            )
+            user_id: object = None
+        else:
+            stored = admin_bootstrap_crud.password_hash_of(user)
+            user_id = admin_bootstrap_crud.identity_of(user)
+            # the hash's digest, not its text: hashes of one scheme share a long prefix
+            key = f"user:{user_id}:" + (
+                hashlib.sha256(stored.encode()).hexdigest()[:16]
+                if isinstance(stored, str) and stored
+                else "none"
+            )
+        wait = await sign_in_reserve(db, key)
+        if wait > 0:
+            logger.warning("sign_in_throttled", extra={"delay_seconds": round(wait, 3)})
+            if began and db.in_transaction():
+                # this transaction holds only the read above: free its connection
+                await db.rollback()
+            try:
+                await asyncio.sleep(wait)
+            except asyncio.CancelledError:
+                await sign_in_released(
+                    db, key
+                )  # the client went away: its slot goes back
+                raise
+        real = isinstance(stored, str) and bool(stored)
+        matched = await _verified(
+            password if typed else "", stored if real else _DECOY_HASH
+        )
+        if user is None or not typed or not real or not matched:
+            return None
+        locked = await admin_bootstrap_crud.get_by_login_for_update(db, login)
+        if (
+            locked is None
+            or admin_bootstrap_crud.identity_of(locked) != user_id
+            or admin_bootstrap_crud.password_hash_of(locked) != stored
+            or not admin_bootstrap_crud.may_sign_in(locked)
+        ):
+            return None
+        if password_needs_rehash(stored):
+            await admin_bootstrap_crud.rehash(db, locked, await _hash(password))
+        await sign_in_cleared(db, key)
+        return locked
+
     async def needs_password_change(self, db: AsyncSession, login: str) -> bool:
         """True while `login` is still on a seeded or reset password. A login the driver cannot
         bind (a lone surrogate, NUL on PostgreSQL) cannot be looked up, so the answer fails
         closed: the change form, not every page."""
         if not _bindable(db, login):
             return True
-        user = await admin_bootstrap_crud.get_by_login(db, login)
+        user = await admin_bootstrap_crud.get_by_login_unlocked_not_for_sign_in(
+            db, login
+        )
         return user is not None and admin_bootstrap_crud.password_change_required(user)
 
     async def _open_setup(

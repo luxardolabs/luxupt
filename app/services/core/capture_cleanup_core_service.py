@@ -110,7 +110,7 @@ class CaptureCleanupCoreService:
             "Capture DB cleanup completed, file cleanup running in background",
             extra={
                 "db_records": count,
-                # post-db-filter: file_info is loaded to delete the files; this counts that list
+                # post-db-filter: file_info is loaded to delete the files; this counts that list (added 2026-10-30)
                 "files_queued": len(file_info),
                 "camera": camera,
                 "date": str(capture_date) if capture_date else None,
@@ -120,7 +120,7 @@ class CaptureCleanupCoreService:
 
         return {
             "db_records_deleted": count,
-            # post-db-filter: counted off the file list already loaded for deletion
+            # post-db-filter: counted off the file list already loaded for deletion (added 2026-10-30)
             "files_to_clean": len([f for f in file_info if f["file_path"]]),
             "background_cleanup": True,
         }
@@ -186,7 +186,7 @@ class CaptureCleanupCoreService:
             )
         return {
             "db_records_deleted": count,
-            # post-db-filter: counted off the file list already loaded for deletion
+            # post-db-filter: counted off the file list already loaded for deletion (added 2026-10-30)
             "files_to_clean": len(file_info),
         }
 
@@ -208,17 +208,17 @@ class CaptureCleanupCoreService:
             interval=interval,
         )
 
-        # post-db-filter: each preview row is already a SQL COUNT/SUM per group; these add the
+        # post-db-filter: each preview row is already a SQL COUNT/SUM per group; these add the (added 2026-10-30)
         # handful of groups the page lists anyway
         total_count = sum(item["count"] for item in preview)
-        # post-db-filter: as above, the per-group SQL sums added up
+        # post-db-filter: as above, the per-group SQL sums added up (added 2026-10-30)
         total_size = sum(item["total_size"] for item in preview)
 
         return {
             "preview": preview,
             "total_count": total_count,
             "total_size": total_size,
-            # post-db-filter: as above, the per-group SQL sums added up
+            # post-db-filter: as above, the per-group SQL sums added up (added 2026-10-30)
             "timestamp_sum": sum(item["timestamp_sum"] for item in preview),
         }
 

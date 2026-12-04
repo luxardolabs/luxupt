@@ -1,18 +1,20 @@
 {
   "guard": "luxaudit",
-  "guard_version": "0.20.0",
+  "guard_version": "0.22.1",
   "repo": "/repo",
   "packages": 127,
   "source": "poetry.lock, package-lock.json",
   "summary": {
     "PASS": 127,
-    "FAIL": 0,
+    "FAIL": 63,
     "XFAIL": 0
   },
   "vulnerable": [],
   "deferred": [],
   "banned": [],
   "not_audited": [],
+  "vendored": [],
+  "deptry_drift": "",
   "by_public_version": [],
   "warnings": [],
   "image": {
@@ -21,7 +23,638 @@
     "inert_reason": "",
     "error": "",
     "not_released": [],
-    "vulnerable": [],
+    "vulnerable": [
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-107364",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112315",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112316",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112317",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112318",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112319",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112320",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112321",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112322",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112323",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-118380",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-119079",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71199",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libgssapi-krb5-2",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71200",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-107364",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112315",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112316",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112317",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112318",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112319",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112320",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112321",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112322",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112323",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-118380",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-119079",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71199",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libk5crypto3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71200",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-107364",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112315",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112316",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112317",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112318",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112319",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112320",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112321",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112322",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112323",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-118380",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-119079",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71199",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5-3",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71200",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-107364",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112315",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112316",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112317",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112318",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112319",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112320",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112321",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112322",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-112323",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-118380",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-119079",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71199",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libkrb5support0",
+        "installed": "1.21.3-5+deb13u1",
+        "vuln_id": "CVE-2026-71200",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.21.3-5+deb13u2"
+      },
+      {
+        "package": "libssl3t64",
+        "installed": "3.5.7-1~deb13u3",
+        "vuln_id": "CVE-2026-107494",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "3.5.10-1~deb13u1"
+      },
+      {
+        "package": "libssl3t64",
+        "installed": "3.5.7-1~deb13u3",
+        "vuln_id": "CVE-2026-124709",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "3.5.10-1~deb13u1"
+      },
+      {
+        "package": "libzstd1",
+        "installed": "1.5.7+dfsg-1",
+        "vuln_id": "CVE-2026-124851",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "1.5.7+dfsg-1+deb13u1"
+      },
+      {
+        "package": "openssl",
+        "installed": "3.5.7-1~deb13u3",
+        "vuln_id": "CVE-2026-107494",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "3.5.10-1~deb13u1"
+      },
+      {
+        "package": "openssl",
+        "installed": "3.5.7-1~deb13u3",
+        "vuln_id": "CVE-2026-124709",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "3.5.10-1~deb13u1"
+      },
+      {
+        "package": "openssl-provider-legacy",
+        "installed": "3.5.7-1~deb13u3",
+        "vuln_id": "CVE-2026-107494",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "3.5.10-1~deb13u1"
+      },
+      {
+        "package": "openssl-provider-legacy",
+        "installed": "3.5.7-1~deb13u3",
+        "vuln_id": "CVE-2026-124709",
+        "severity": "HIGH",
+        "layer": "os",
+        "path": "",
+        "image": "luxardolabs/luxupt:2026.11.0",
+        "fix": "3.5.10-1~deb13u1"
+      }
+    ],
     "deferred": []
   },
   "ignore_rows": {
@@ -29,6 +662,6 @@
     "expired": [],
     "unjudged": []
   },
-  "commit": "8dfc0f55f6a0f86293e0537982b1404c320c5522",
-  "generated_at": "2026-11-19T16:14:26Z"
+  "commit": "73b28e30ab04ef13bb0c62b240283d0885f40831",
+  "generated_at": "2026-12-04T15:05:24Z"
 }

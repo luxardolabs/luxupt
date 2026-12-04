@@ -313,8 +313,9 @@ class TimelapseService:
                         "Killed orphaned FFmpeg process on startup",
                         extra={"job_id": job.job_id, "pid": job.pid},
                     )
+                # swallowed-exceptions: the process already exited, which is what killing it wanted
                 except ProcessLookupError:
-                    pass  # Process already finished
+                    pass
                 except Exception as e:
                     logger.warning(
                         "Failed to kill orphaned FFmpeg",

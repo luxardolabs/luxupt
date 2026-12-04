@@ -17,6 +17,14 @@
 
 name: ${STACK_NAME:?set STACK_NAME in .env.<env>}
 
+# Every service logs through one capped json-file block, its values literal (repo.compose_logs_bounded):
+# the node's default driver keeps one uncapped file, and an outage that logs per request fills the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   luxupt:
     # Always a registry-namespaced, IMMUTABLE ref — :<version> or :sha-<commit>, never a moving
@@ -27,6 +35,7 @@ services:
     container_name: ${STACK_NAME:?}
     restart: always
     oom_score_adj: -500
+    logging: *logging
 
     # The app's own settings (credentials, feature flags, Protect host) come from the same
     # env file that parameterises this compose — passed to the CONTAINER here, and used for
@@ -67,9 +76,14 @@ services:
       LOG_FORMAT: "${LOG_FORMAT:-json}"
 
       WEB_PORT: "${WEB_PORT:?}"
+      # The port the emitted healthcheck probe asks (scripts/healthcheck.py reads $PORT).
+      PORT: "${WEB_PORT:?}"
 
+    # Readiness, not liveness: /health/ready asks the database and answers 503 when it cannot
+    # (fw.compose_app_healthcheck_ready), through the fleet's one Python probe
+    # (repo.compose_healthcheck_canonical, `luxarch --emit healthcheck`).
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import httpx; r = httpx.get('http://localhost:$${WEB_PORT:-8080}/health/live', timeout=5); exit(0 if r.status_code == 200 else 1)\""]
+      test: ["CMD", "python", "-I", "-S", "/app/scripts/healthcheck.py", "http", "/health/ready"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -91,6 +105,7 @@ services:
     image: nginx:1.31-alpine
     container_name: luxupt-nginx
     oom_score_adj: -500
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     volumes:
@@ -117,6 +132,7 @@ services:
     container_name: luxupt-nginx
     command: ["nginx", "-c", "/etc/luxupt-nginx/nginx-dev.conf", "-g", "daemon off;"]
     oom_score_adj: -500
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     volumes:

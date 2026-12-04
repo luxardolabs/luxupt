@@ -1,0 +1,30 @@
+{# Surface macros: the bordered, padded box a block of content sits in #}
+
+{% macro box(tone="nested", extra_class="", role=none) %}
+{# A rounded, bordered, padded box around caller() content.
+   Tones:
+     nested         — a section within a card (bg-surface-800/50, subtle border)
+     nested_strong  — the same, with the standard card border
+     code           — a code / usage sample (bg-surface-900/50)
+     accent         — a code sample with a primary border
+     raised         — a floating surface above the page (bg-surface-500, emphasized border)
+     primary, success, warning, danger, info — a tinted box in that colour
+   extra_class adds layout classes (spacing, alignment, shadow) to the box.
+   role sets the ARIA role (e.g. 'alert').
+#}
+{% set tones = {
+    'nested': 'border-surface-400/20 bg-surface-800/50',
+    'raised': 'border-surface-400/50 bg-surface-500',
+    'nested_strong': 'border-surface-400/30 bg-surface-800/50',
+    'code': 'border-surface-400/20 bg-surface-900/50',
+    'accent': 'border-primary-500/30 bg-surface-900/50',
+    'primary': 'border-primary-500/30 bg-primary-500/10',
+    'success': 'border-success-500/30 bg-success-500/10',
+    'warning': 'border-warning-500/30 bg-warning-500/10',
+    'danger': 'border-danger-500/30 bg-danger-500/10',
+    'info': 'border-info-500/30 bg-info-500/10'
+} %}
+<div class="rounded-lg border {{ tones.get(tone, tones.nested) }} p-4{% if extra_class %} {{ extra_class }}{% endif %}"{% if role %} role="{{ role }}"{% endif %}>
+    {{ caller() }}
+</div>
+{% endmacro %}

@@ -22,8 +22,6 @@ from fastapi.responses import (
     Response,
 )
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from slowapi.errors import RateLimitExceeded
 
 from app.clients.camera_manager import Camera, CameraManager, CameraManagerSettings
 from app.core import config
@@ -31,13 +29,15 @@ from app.core.logging_config import configure_logging
 from app.core.trusted_host import AllowedHostsMiddleware
 from app.crud import activity_crud, camera_crud
 from app.crud.fetch_settings_crud import fetch_settings_crud
-from app.db.database import close_db, get_db_context, init_db
+from app.db.database import async_session, close_db, get_db_context, init_db
+from app.db.db_wait import database_ready, wait_for_database
 from app.models.enum_model import ActivityType, HealthStatus
 from app.schemas.health_schema import HealthReport, LivenessReport, ReadinessReport
 from app.services.core.health_core_service import HealthCoreService
 from app.services.core.metrics_core_service import MetricsCoreService
 from app.utils.exception_handlers import install_error_handlers
-from app.web.rate_limit import limiter, rate_limit_exceeded_handler
+from app.web.error_pages import web_error_page
+from app.web.rate_limit import limiter
 
 from .middleware import (
     AuthRedirectMiddleware,
@@ -263,6 +263,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     # Startup
     logger.info("Starting web interface")
+    # Before anything else touches it, the database answers, within the asset's one deadline
+    # (fw.lifespan_waits_for_database): an NFS-backed file can be slow to open after a node restart.
+    await wait_for_database(async_session)
     # Initialize database
     logger.info("Initializing database")
     await init_db()
@@ -372,6 +375,94 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await close_db()
 
 
+# Health check endpoints, registered by create_app (_add_health_routes) before its middleware.
+async def health_check(request: Request, response: Response) -> HealthReport:
+    """Comprehensive health check endpoint (503 when unhealthy)."""
+    camera_manager = getattr(request.app.state, "camera_manager", None)
+    health_service = HealthCoreService(camera_manager=camera_manager)
+
+    async with get_db_context() as db:
+        health_status = await health_service.get_health_status(db)
+
+    if health_status.status == HealthStatus.UNHEALTHY:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return health_status
+
+
+async def liveness_check() -> LivenessReport:
+    """Kubernetes liveness probe endpoint."""
+    health_service = HealthCoreService()
+    return await health_service.get_liveness()
+
+
+async def readiness_check(request: Request, response: Response) -> ReadinessReport:
+    """Readiness: what the container healthcheck probes (503 when not ready).
+
+    The database is asked first, through the emitted db-wait asset, bounded under the probe's own
+    timeout (fw.compose_app_healthcheck_ready); then the camera manager.
+    """
+    ready = await database_ready(async_session)
+    if not ready.ok:
+        logger.warning("readiness: %s", ready.reason)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=ready.detail
+        )
+    camera_manager = getattr(request.app.state, "camera_manager", None)
+    health_service = HealthCoreService(camera_manager=camera_manager)
+
+    async with get_db_context() as db:
+        readiness = await health_service.get_readiness(db)
+
+    if readiness.status == HealthStatus.UNHEALTHY:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return readiness
+
+
+async def prometheus_metrics(request: Request) -> PlainTextResponse:
+    """Prometheus metrics endpoint."""
+    start_time = getattr(request.app.state, "start_time", datetime.now(UTC))
+    metrics_service = MetricsCoreService(start_time=start_time)
+
+    async with get_db_context() as db:
+        metrics = await metrics_service.get_all_metrics(db)
+
+    return PlainTextResponse(
+        content=metrics, media_type="text/plain; version=0.0.4; charset=utf-8"
+    )
+
+
+def _add_health_routes(app: FastAPI) -> None:
+    """The health and metrics routes, on the app before its middleware, which names their paths."""
+    app.add_api_route(
+        "/health",
+        health_check,
+        methods=["GET"],
+        name="health.health_check",
+        response_model=HealthReport,
+        response_model_exclude_none=True,
+    )
+    app.add_api_route(
+        "/health/live",
+        liveness_check,
+        methods=["GET"],
+        name="health.liveness_check",
+        response_model=LivenessReport,
+    )
+    app.add_api_route(
+        "/health/ready",
+        readiness_check,
+        methods=["GET"],
+        name="health.readiness_check",
+        response_model=ReadinessReport,
+    )
+    app.add_api_route(
+        "/metrics",
+        prometheus_metrics,
+        methods=["GET"],
+        name="health.prometheus_metrics",
+    )
+
+
 def create_app() -> FastAPI:
     """Create and configure FastAPI application."""
 
@@ -384,52 +475,17 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if config.LOG_LEVEL == "DEBUG" else None,
     )
 
-    # Exception handlers — return HTML error pages, not JSON
-    @app.exception_handler(HTTPException)
-    async def http_exception_handler(request: Request, exc: HTTPException) -> Response:
-        """Handle all HTTPExceptions with HTML error pages."""
-        templates_inst: Jinja2Templates | None = getattr(
-            request.app.state, "templates", None
-        )
-        if templates_inst is None:
-            # Last resort: the template engine itself is unavailable, so a template cannot
-            # be the answer here. Plain text keeps markup out of Python entirely
-            # (fw.no_inline_html) and is perfectly adequate for an already-degraded state.
-            return PlainTextResponse(
-                f"{exc.status_code} {exc.detail}",
-                status_code=exc.status_code,
-            )
+    # The branded error pages (an HTTP error, a 429): the emitted exception handler asks for them
+    # through its `web_error` region, which reads this (install_error_handlers, below).
+    app.state.web_error_page = web_error_page
 
-        error_titles = {
-            401: "Unauthorized",
-            403: "Forbidden",
-            404: "Not Found",
-            500: "Server Error",
-            503: "Service Unavailable",
-        }
-
-        # Use dedicated error page if available, fall back to generic
-        dedicated_pages = {401, 403, 404, 500, 503}
-        template_name = (
-            f"pages/errors/{exc.status_code}.html"
-            if exc.status_code in dedicated_pages
-            else "pages/errors/error.html"
-        )
-        return templates_inst.TemplateResponse(
-            request,
-            template_name,
-            {
-                "status_code": exc.status_code,
-                "title": error_titles.get(exc.status_code, f"Error {exc.status_code}"),
-                "message": exc.detail,
-            },
-            status_code=exc.status_code,
-        )
+    # Before the middleware below, which names the health probe's paths by route name.
+    _add_health_routes(app)
 
     # The request limiter (FLEET-RATE-LIMIT-STANDARD): routes carry @limiter.limit, slowapi reads
-    # the instance from app.state, and an over-limit request is refused with a 429.
+    # the instance from app.state, and an over-limit request is refused with a 429 by the emitted
+    # exception handler, which registers RateLimitExceeded by its exact type.
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
     # Add middleware. Starlette wraps each new middleware AROUND the ones already added, so the
     # LAST added is outermost and runs first on a request.
@@ -444,11 +500,15 @@ def create_app() -> FastAPI:
     app.add_middleware(AuthRedirectMiddleware)
     # Refuse a forged Host before any app middleware or route sees the request (make smoke probes
     # it). Request logging wraps it, so a refusal is logged like every other 4xx. The container's own
-    # HEALTHCHECK (loopback peer, Host localhost) is let through on its path only.
+    # HEALTHCHECK (loopback peer, Host 127.0.0.1) is let through on its probe's paths only: the
+    # readiness route it probes, and liveness, which make smoke reads.
     app.add_middleware(
         AllowedHostsMiddleware,
         allowed_hosts=config.host_settings.ALLOWED_HOSTS,
-        health_paths=("/health/live",),
+        health_paths=(
+            app.url_path_for("health.readiness_check"),
+            app.url_path_for("health.liveness_check"),
+        ),
     )
     app.add_middleware(RequestLoggingMiddleware)
 
@@ -527,61 +587,6 @@ def get_start_time(request: Request) -> datetime:
 
 # Create app instance
 app = create_app()
-
-
-# Health check endpoints
-@app.get(
-    "/health",
-    name="health.health_check",
-    response_model=HealthReport,
-    response_model_exclude_none=True,
-)
-async def health_check(request: Request, response: Response) -> HealthReport:
-    """Comprehensive health check endpoint (503 when unhealthy)."""
-    camera_manager = getattr(request.app.state, "camera_manager", None)
-    health_service = HealthCoreService(camera_manager=camera_manager)
-
-    async with get_db_context() as db:
-        health_status = await health_service.get_health_status(db)
-
-    if health_status.status == HealthStatus.UNHEALTHY:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    return health_status
-
-
-@app.get("/health/live", name="health.liveness_check", response_model=LivenessReport)
-async def liveness_check() -> LivenessReport:
-    """Kubernetes liveness probe endpoint."""
-    health_service = HealthCoreService()
-    return await health_service.get_liveness()
-
-
-@app.get("/health/ready", name="health.readiness_check", response_model=ReadinessReport)
-async def readiness_check(request: Request, response: Response) -> ReadinessReport:
-    """Kubernetes readiness probe endpoint (503 when not ready)."""
-    camera_manager = getattr(request.app.state, "camera_manager", None)
-    health_service = HealthCoreService(camera_manager=camera_manager)
-
-    async with get_db_context() as db:
-        readiness = await health_service.get_readiness(db)
-
-    if readiness.status == HealthStatus.UNHEALTHY:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    return readiness
-
-
-@app.get("/metrics", name="health.prometheus_metrics")
-async def prometheus_metrics(request: Request) -> PlainTextResponse:
-    """Prometheus metrics endpoint."""
-    start_time = getattr(request.app.state, "start_time", datetime.now(UTC))
-    metrics_service = MetricsCoreService(start_time=start_time)
-
-    async with get_db_context() as db:
-        metrics = await metrics_service.get_all_metrics(db)
-
-    return PlainTextResponse(
-        content=metrics, media_type="text/plain; version=0.0.4; charset=utf-8"
-    )
 
 
 async def start_web_server() -> None:

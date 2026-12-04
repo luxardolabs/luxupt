@@ -2,6 +2,7 @@
    ICONS - icon(), icon_box(), live_ping()
    ========================================================================= #}
 {% from "macros/icons.html" import icon, icon_box, live_ping, icon_btn, icon_view, icon_play, icon_download, icon_delete %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="icons" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Icons</h2>
@@ -158,7 +159,7 @@
                 <p class="text-xs text-surface-200 mt-3">Hover over icons to see glow effect</p>
             </div>
 
-            <div class="rounded-lg border border-surface-400/20 bg-surface-800/50 p-4">
+            {% call box(tone='nested') %}
                 <p class="text-xs font-medium text-warning-400 uppercase mb-4">Semantic Icon Color Rules</p>
                 <div class="space-y-3 text-xs">
                     <div class="flex items-center gap-3 p-2 rounded bg-surface-900/50">
@@ -192,11 +193,11 @@
                         <code class="ml-auto text-surface-300">text-surface-200</code>
                     </div>
                 </div>
-            </div>
+            {% endcall %}
         </div>
 
         {# ===== CODE EXAMPLE ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Import & Usage:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{% from "macros/icons.html" import icon, icon_box, live_ping %}
 
@@ -211,7 +212,7 @@
 
 {# Animated live ping #}
 {{ live_ping('md', 'success') }}{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
 
     </div>
 </div>

@@ -1,4 +1,4 @@
-# luxarch:trusted-host asset v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit trusted-host`.
+# luxarch:trusted-host asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit trusted-host`.
 """The app refuses a Host header it does not serve: a required, per-environment ALLOWED_HOSTS.
 
 Emitted by ``luxarch --emit trusted-host``. Drop it in at ``app/core/trusted_host.py``; the standard
@@ -49,7 +49,11 @@ as matched, lowercased and without the trailing dot, so a URL it builds from it 
 Every refusal is logged at WARNING on this module's logger (``app.core.trusted_host``, under the
 app's own logging), naming the refused Host and nothing else from the request: control characters
 and anything outside printable ASCII are written as escapes, and the Host text (every Host header
-of the request, joined) is cut at 300 characters. An HTTP refusal carries a fixed set of security headers itself (``Cache-Control: no-store``,
+of the request, joined) is cut at 300 characters. The line must reach the app's output, so a refused
+caller always leaves a trace there. So the logger stays
+on whatever logging setup the app applies after import (v5): a ``dictConfig`` that disables
+existing loggers, or a level above WARNING on the logger or the root, is undone for this logger at
+each refusal. Log to stdout or stderr, with handlers that pass WARNING. An HTTP refusal carries a fixed set of security headers itself (``Cache-Control: no-store``,
 ``X-Content-Type-Options: nosniff``, ``X-Frame-Options: DENY``, ``Referrer-Policy: no-referrer``
 and a ``default-src 'none'`` Content-Security-Policy), because as the outermost middleware it runs
 outside the app's own headers middleware. A refused websocket handshake gets the same 400 where the
@@ -276,6 +280,11 @@ async def refuse(
     """Log the refusal at WARNING, naming only the Host, and answer 400 with `REFUSAL_HEADERS` (a
     websocket handshake on a server without the denial-response extension is closed with 1008)."""
     shown = _printable(", ".join(hosts)) if hosts else "(none)"
+    # v5: a refused caller always leaves this line in the app's output, so neither a dictConfig that
+    # disables existing loggers nor a level above WARNING may silence it.
+    logger.disabled = False
+    if logger.getEffectiveLevel() > logging.WARNING:
+        logger.setLevel(logging.WARNING)
     logger.warning("trusted-host refused Host %s: %s", shown, why)
     if scope["type"] == "websocket":
         if "websocket.http.response" in (scope.get("extensions") or {}):

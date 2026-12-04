@@ -3,6 +3,7 @@
    ========================================================================= #}
 {% from "macros/badges.html" import chip, status_chip, dot_indicator, count_badge, interval_badge, file_size %}
 {% from "macros/icons.html" import icon, live_ping %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="badges" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Badges & Chips</h2>
@@ -185,7 +186,7 @@
         </div>
 
         {# ===== CODE EXAMPLE ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Import & Usage:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{% from "macros/badges.html" import chip, status_chip, dot_indicator %}
 
@@ -204,7 +205,7 @@
 
 {# Connection indicator #}
 {{ dot_indicator(true) }}{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
 
     </div>
 </div>

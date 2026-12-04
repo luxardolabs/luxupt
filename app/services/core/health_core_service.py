@@ -61,10 +61,10 @@ class HealthCoreService:
         try:
             # Check if we have any cameras discovered
             cameras = await self.camera_manager.get_cameras()
-            # post-db-filter: `cameras` is the UniFi Protect API response, not a query
+            # post-db-filter: `cameras` is the UniFi Protect API response, not a query (added 2026-10-30)
             camera_count = len(cameras) if cameras else 0
             connected_count = (
-                # post-db-filter: the Protect API response, not a query — no WHERE to use
+                # post-db-filter: the Protect API response, not a query — no WHERE to use (added 2026-09-08)
                 sum(1 for c in cameras if c.is_connected) if cameras else 0
             )
 

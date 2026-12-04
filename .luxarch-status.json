@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.373.1",
+  "guard_version": "0.381.0",
   "repo": "/repo",
   "targets": [
     {
@@ -1761,13 +1761,13 @@
         },
         {
           "rule": "fw.rate_limit_key_unspoofable",
-          "status": "PASS",
+          "status": "INERT",
           "since": "0.278.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": false,
-          "inert_reason": "",
+          "inert": true,
+          "inert_reason": "no key read here is client-chosen, but whom the server trusts for forwarded headers could not be read, so whether `request.client` is the real client is undecided: `docker compose run` in `Makefile` reads the compose file `-`, unread, so the Docker gateways its networks declare are unread; compose.yml: network `luxupt-network` is `external: true`, and no `docker network create` the repo commits creates `luxupt-network`, so its Docker gateway is unread; compose.yml: network `dev-edge` is `external: true`, and no `docker network create` the repo commits creates `dev-edge`, so its Docker gateway is unread",
           "fix": "",
           "example": ""
         },
@@ -1929,14 +1929,14 @@
         },
         {
           "rule": "fw.single_use_claim_atomic",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.287.0",
-          "violations": 0,
+          "violations": 1,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
-          "fix": "",
+          "fix": "Claim it in one statement that only matches an available row: `update(Model).where(Model.token_hash == h, Model.used_at.is_(None), Model.expires_at > now).values(used_at=now).returning(Model)`, and refuse when it returns no row. When a side effect (a payment call) must sit between the check and the write, serialize the claimers first: load the row with `.with_for_update()` (a crud method that always locks counts), or take `pg_advisory_xact_lock(<key>)` before the load, the lock to use where the app also writes that row from a separate session (a row lock deadlocks there). A password set (a verify against the stored hash, then a new hash written) reads the row locked, with `populate_existing=True`, and verifies the password against the locked read: a lock taken after the verify leaves it checking a stale hash. A sign-in reads it the same way and issues the session after that verify, in the same transaction. See --doc FLEET-AUTH-SESSION-STANDARD \u00a71.2.",
           "example": ""
         },
         {
@@ -2094,14 +2094,266 @@
           "inert_reason": "target does not declare api_only = true \u2014 no attestation to check",
           "fix": "",
           "example": ""
+        },
+        {
+          "rule": "fw.no_hand_rolled_macro_components",
+          "status": "PASS",
+          "since": "0.374.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.enum_validates_strings",
+          "status": "PASS",
+          "since": "0.374.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.optional_header_empty_safe",
+          "status": "INERT",
+          "since": "0.374.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no route or dependency declares a Header() or Cookie() param \u2014 nothing to check",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_neutral_family",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].neutral`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_hues_in_macros",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].hues_in`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_text_contrast",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].text_floor`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_flat_elevation",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].flat`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_no_mono_figures",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].figure_filters`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_closed_vocabulary",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].closed_vocab_macros`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_chart_palette",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare `[design].chart_palette = \"<module>:<NAME>\"` to hold chart colours to one constant; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.compose_app_healthcheck_ready",
+          "status": "PASS",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.narrow_except_skip_is_logged",
+          "status": "PASS",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.lifespan_waits_for_database",
+          "status": "PASS",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_mixin",
+          "status": "INERT",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no ORM class in this app declares a `deleted_at` column and the soft-delete asset is not here, so there is no soft delete to judge",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_no_hand_filter",
+          "status": "INERT",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "the soft-delete asset is not in this app, so a hand-written `deleted_at` filter is still the only filter its reads have; adopt the asset (`fw.soft_delete_mixin`, `fw.soft_delete_wired`) and this rule then reds each one",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_wired",
+          "status": "INERT",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no ORM class in this app declares a `deleted_at` column and the soft-delete asset is not here, so there is nothing to wire",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_partial_unique",
+          "status": "INERT",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "the soft-delete asset is not in this app, so no model inherits its mixin; `fw.soft_delete_mixin` names the remedy",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_spec",
+          "status": "INERT",
+          "since": "0.379.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_envelope",
+          "status": "INERT",
+          "since": "0.379.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_errors",
+          "status": "INERT",
+          "since": "0.379.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_paths",
+          "status": "INERT",
+          "since": "0.379.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "fix": "",
+          "example": ""
         }
       ],
       "summary": {
-        "PASS": 147,
-        "FAIL": 0,
+        "PASS": 150,
+        "FAIL": 1,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 27
+        "INERT": 44
       }
     }
   ],
@@ -2216,9 +2468,33 @@
         "example": ""
       },
       {
+        "rule": "repo.python_bytecode_compiled",
+        "status": "PASS",
+        "since": "0.376.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
         "rule": "repo.runtime_user_cannot_write_code",
         "status": "PASS",
         "since": "0.334.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.os_packages_refreshed",
+        "status": "PASS",
+        "since": "0.376.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
@@ -2612,6 +2888,18 @@
         "example": ""
       },
       {
+        "rule": "repo.exceptions_reviewed",
+        "status": "FAIL",
+        "since": "0.380.0",
+        "violations": 6,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "Run `luxarch --review-exceptions` (one block: every overdue row with its evidence) and, for rows with no date, `luxarch --stamp-exceptions` (a patch with each row's real age from git). For each overdue one: re-check it against the code at HEAD; if the code is now the form, drop the row; if not, rewrite its evidence to what is true now, cite the commit you checked (its sha), and set `reviewed = <today>`. A deferral's reason names its tracker issue. A review or a dropped row is the owner's prompt; a stamp is not. See --playbook exceptions-review.",
+        "example": ""
+      },
+      {
         "rule": "repo.python_version_consistent",
         "status": "PASS",
         "since": "0.166.0",
@@ -2780,6 +3068,54 @@
         "example": ""
       },
       {
+        "rule": "repo.compose_jaeger_bounded",
+        "status": "INERT",
+        "since": "0.376.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "the deployed stack in the committed compose files runs no Jaeger \u2014 nothing to check",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_healthcheck_canonical",
+        "status": "PASS",
+        "since": "0.376.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_logs_bounded",
+        "status": "INERT",
+        "since": "0.374.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "which compose files the deploy hands compose cannot all be read, so no verdict: `Makefile`, which make cannot evaluate, runs compose. Name each compose file literally on the starting command (`-f compose.yml -f compose.prod.yml`), from the repo's directory",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_no_source_mounts",
+        "status": "PASS",
+        "since": "0.376.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
         "rule": "repo.compose_pg_healthcheck_tcp",
         "status": "INERT",
         "since": "0.358.0",
@@ -2829,14 +3165,14 @@
       },
       {
         "rule": "repo.dev_host_declared",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.365.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "Move the dev stack to the dev host: `DEV_HOST := devhost` committed in the Makefile, no host `ports:`, and the stack's front on the `dev-edge` network at the pinned `ipv4_address` infra assigned it: the app's own nginx, or, for an app with none, the app itself. A stack that serves no HTTP (a collector) declares `front = \"none\"` and is proven by its containers' health; its Grafana is an ops UI, never the front. The whole recipe, every shape: --doc FLEET-BUILD-DEPLOY-STANDARD, \"The dev host\", \"Moving a stack to the dev host\".",
+        "fix": "",
         "example": ""
       },
       {
@@ -2861,6 +3197,18 @@
         "inert": false,
         "inert_reason": "",
         "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.prod_deploy_wired",
+        "status": "FAIL",
+        "since": "0.378.0",
+        "violations": 4,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "Paste `luxarch --emit prod-deploy` below the image block and delete the hand-written prod-sync / prod-deploy (and prod-ps / prod-logs / prod-health) targets; set PROD_JUMP / PROD_NODE / PROD_DIR in the gitignored Makefile.local and PROD_URL above the asset. Where the asset cannot serve this repo, escalate to the luxarch maintainer and leave this red lit. See --doc FLEET-BUILD-DEPLOY-STANDARD, \"Prod deploy\".",
         "example": ""
       },
       {
@@ -2909,6 +3257,18 @@
         "inert": false,
         "inert_reason": "",
         "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.migrations_run_at_deploy",
+        "status": "FAIL",
+        "since": "0.378.0",
+        "violations": 3,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "Delete the migration from the start: the start is the server alone, in exec form (`CMD [\"uvicorn\", \"app.main:app\", \u2026]`), no script, compose command or Kubernetes container runs `alembic upgrade`, and no app module calls `command.upgrade`. The deploy migrates, once, in a throwaway container of the new image, before anything restarts on it: the image block's `dev-deploy` runs `DEV_MIGRATE` and the prod-deploy block's `prod-deploy` runs `PROD_MIGRATE`, each `alembic upgrade head` (the default when `alembic.ini` is at the image's build context; elsewhere, set both: `DEV_MIGRATE := alembic -c app/alembic.ini upgrade head` and `PROD_MIGRATE := alembic -c app/alembic.ini upgrade head`, each once, globally, never per target or as an `override`). An image block that predates the migration step is re-emitted (`luxarch --emit image-block --update <file>`), with the dev-lane block below it (`luxarch --emit dev-lane`) where the image block is v31 or later. A hand-written `prod-deploy` is replaced by the prod-deploy block (`luxarch --emit prod-deploy`). On a kustomize dev lane the migration is a Job in an overlay `DEV_PRE_OVERLAYS` names, its container command `alembic upgrade head`. A change the running build cannot serve goes expand-contract across releases. See --playbook alembic.",
         "example": ""
       },
       {
@@ -2998,7 +3358,7 @@
       {
         "rule": "repo.entrypoint_execs",
         "status": "PASS",
-        "since": "0.27.0",
+        "since": "0.380.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
@@ -3009,20 +3369,20 @@
       }
     ],
     "summary": {
-      "PASS": 70,
-      "FAIL": 1,
+      "PASS": 75,
+      "FAIL": 3,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 4
+      "INERT": 6
     }
   },
   "summary": {
-    "PASS": 217,
-    "FAIL": 1,
+    "PASS": 225,
+    "FAIL": 4,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 31
+    "INERT": 50
   },
-  "commit": "8dfc0f55f6a0f86293e0537982b1404c320c5522",
-  "generated_at": "2026-11-19T16:14:26Z"
+  "commit": "73b28e30ab04ef13bb0c62b240283d0885f40831",
+  "generated_at": "2026-12-04T15:05:24Z"
 }

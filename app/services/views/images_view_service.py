@@ -51,6 +51,21 @@ class ImagesViewService:
             "delete_preview": str(self.path("images.delete_images_preview")),
         }
 
+    @staticmethod
+    def _grid_query_params(
+        camera: str | None,
+        capture_date: date | None,
+        interval: int | None,
+        per_page: int,
+    ) -> dict[str, str | int | None]:
+        """The grid filters each pagination link carries, named as the grid route reads them."""
+        return {
+            "camera": camera,
+            "date": capture_date.isoformat() if capture_date else None,
+            "interval": interval,
+            "per_page": per_page,
+        }
+
     async def serve_thumbnail(
         self, camera: str, interval: int, capture_date: date, timestamp: int, size: int
     ) -> FileResponse:
@@ -218,6 +233,9 @@ class ImagesViewService:
                 "interval": interval,
             },
             "pagination": build_pagination(page=page, per_page=per_page, total=total),
+            "query_params": self._grid_query_params(
+                camera, capture_date, interval, per_page
+            ),
         }
 
     async def get_image_grid_context(
@@ -264,6 +282,9 @@ class ImagesViewService:
                 "interval": interval,
             },
             "pagination": build_pagination(page=page, per_page=per_page, total=total),
+            "query_params": self._grid_query_params(
+                camera, capture_date, interval, per_page
+            ),
         }
 
     async def get_lightbox_context(

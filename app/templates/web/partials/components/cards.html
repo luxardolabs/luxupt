@@ -7,6 +7,7 @@
 {% from "macros/cards.html" import camera_card, image_card, running_job_card, pending_job_card, completed_job_card, timelapse_card %}
 {% from "macros/icons.html" import icon %}
 {% from "macros/buttons.html" import primary %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="cards" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Cards</h2>
@@ -122,23 +123,23 @@
                 - Standardized empty state display
             </p>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="rounded-xl border border-surface-400/30 bg-surface-500/50 overflow-hidden">
+                {% call card(padding=false) %}
                     <div class="px-4 py-2 border-b border-surface-400/20 bg-surface-800/50">
                         <p class="text-xs text-surface-200">Basic empty state</p>
                     </div>
                     {{ empty_state('camera', 'No cameras found', 'Make sure your UniFi Protect API is configured correctly') }}
-                </div>
-                <div class="rounded-xl border border-surface-400/30 bg-surface-500/50 overflow-hidden">
+                {% endcall %}
+                {% call card(padding=false) %}
                     <div class="px-4 py-2 border-b border-surface-400/20 bg-surface-800/50">
                         <p class="text-xs text-surface-200">With action button</p>
                     </div>
                     {{ empty_state('film', 'No timelapses yet', 'Create your first timelapse to get started', primary('Create Timelapse', icon_name='plus')) }}
-                </div>
+                {% endcall %}
             </div>
         </div>
 
         {# ===== MANUAL CARD STRUCTURE ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-800/50 p-4">
+        {% call box(tone='nested') %}
             <p class="text-xs font-medium text-warning-400 uppercase mb-4">Manual Card Structure (when not using macros)</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>&lt;!-- Standard Card --&gt;
 &lt;div class="rounded-xl border border-surface-400/30 bg-surface-500/50 p-4"&gt;
@@ -154,7 +155,7 @@
         &lt;!-- Content --&gt;
     &lt;/div&gt;
 &lt;/div&gt;</code></pre>
-        </div>
+        {% endcall %}
 
         {# ===== CARD COLOR THEMES ===== #}
         <div>
@@ -179,7 +180,7 @@
         </div>
 
         {# ===== CODE EXAMPLE ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Import & Usage:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{% from "macros/cards.html" import stat_card, card, section_card, empty_state %}
 
@@ -206,7 +207,7 @@
 
 {# Empty state with action button #}
 {{ empty_state('film', 'No timelapses', 'Create one to start', primary('Create', icon_name='plus')) }}{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
 
     </div>
 </div>

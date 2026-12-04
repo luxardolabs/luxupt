@@ -1,4 +1,4 @@
-# luxarch:exception-handler asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit exception-handler`.
+# luxarch:exception-handler asset v8 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit exception-handler`.
 # luxarch:exception-handler example v1 - emitted asset, re-emit to update; do not hand-edit.
 """Canonical fleet exception handler — ONE content-negotiating handler for UNEXPECTED errors.
 
@@ -7,8 +7,9 @@ Emitted by ``luxarch --emit exception-handler``. Wire it in your app factory, af
     from app.utils.exception_handlers import install_error_handlers
     install_error_handlers(app)
 
-``install_error_handlers`` registers ``general_exception_handler`` (below) and
-``validation_exception_handler`` on the app AND on every FastAPI/Starlette sub-app mounted on it, at any
+``install_error_handlers`` registers ``general_exception_handler`` (below),
+``validation_exception_handler``, ``http_exception_handler`` and, when slowapi is importable,
+``rate_limit_exceeded_handler`` on the app AND on every FastAPI/Starlette sub-app mounted on it, at any
 depth. A mounted sub-app has its own outermost middleware, which answers its own 500 with a plain-text
 body and none of ``ERROR_HEADERS`` unless the handler is registered on it too; the helper also records the
 mount's template for the log line, and a sub-app without ``state.templates`` uses the app's. Registering by
@@ -53,6 +54,28 @@ text of an exception recorded on a span (the telemetry asset's ``configure_traci
 withholds it). A websocket whose connection fails validation closes with code 1008 and field paths and
 error types only.
 
+An ``HTTPException`` (FastAPI's or Starlette's, a 404 for a path no route matches, a 405, and slowapi's
+``RateLimitExceeded``, a 429) on an API path answers the same error body at its own status, with the
+exception's headers: ``{"error": "<CODE>", "message": <its detail when that is text, else the status's
+phrase>, "errors": [], "request_id": ...}``, ``<CODE>`` named from the status (``NOT_FOUND``,
+``TOO_MANY_REQUESTS``, ``HTTP_<status>`` for one with no name here). Off an API path it is the app's own
+web answer first: ``web_error`` (the one ``EDIT THIS`` region) returns the branded page, the sign-in
+redirect on a 401 or an HTMX toast, and returns ``None`` for what it leaves to the default, which is
+FastAPI's own handler, unchanged; so is a status that carries no body (204, 304). When slowapi is importable a
+``RateLimitExceeded`` handler is registered by its exact type too, because slowapi's middleware looks
+handlers up by exact type and otherwise answers with its own body; on an API path it adds the limiter's
+``X-RateLimit-*`` and ``Retry-After`` headers as slowapi's own handler does. Off an API path ``web_error``
+answers first; when it returns ``None`` the 429 negotiates like a 422: ``partials/errors/rate_limited.html``
+for an HTMX request, ``pages/errors/429.html`` otherwise, each given ``request_id`` and ``route``, and
+slowapi's own answer while the repo has neither template. ``web_error`` is never called for an API
+path, a 422 or a 500: those answers are the standard's.
+
+Every JSON error body, at 422, 429, 500 or any ``HTTPException`` status, has the same four keys:
+``error``, ``message``, ``errors`` and ``request_id``. That is ``ErrorResponse`` in ``luxarch --emit
+api-envelope`` (``app/schemas/envelope_schema.py``), the model the app publishes for every 4XX and 5XX
+answer in its OpenAPI spec (``FastAPI(responses=ERROR_RESPONSES)``). This module builds the body as a
+plain dict, so it lands unchanged in any repo; the two assets are tested together to agree.
+
 Pair it with the client swap: ``luxarch --emit htmx-error-swap`` (HTMX 2 does not swap non-2xx by
 default, so without it an HX request would leave the page unchanged). Adapt the template accessor
 (``request.app.state.templates`` here) and the partial/page paths to your repo's conventions; the
@@ -75,7 +98,9 @@ handler sets ``ERROR_HEADERS`` itself (no framing, no sniffing, no caching, no r
 from __future__ import annotations
 
 import collections.abc
+import http
 import importlib
+import inspect
 import logging
 import re
 import types
@@ -83,6 +108,7 @@ import typing
 from typing import Any
 
 from fastapi import Request, WebSocket
+from fastapi.exception_handlers import http_exception_handler as fastapi_http_handler
 from fastapi.exceptions import (
     RequestValidationError,
     ValidationException,
@@ -92,11 +118,24 @@ from fastapi.responses import JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ValidationError
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 from starlette.responses import Response
 from starlette.routing import Host, Mount
 
 logger = logging.getLogger(__name__)
+
+
+# --- EDIT THIS: the app's web answer to an HTTP error or a rate limit off the API paths (a branded
+# page, the sign-in redirect on a 401, an HTMX toast); None keeps the default below. A plain `def`:
+# slowapi calls the 429 handler synchronously, and install_error_handlers refuses an `async def`.
+def web_error(request: Request, exc: Exception, status: int) -> Response | None:
+    # The branded pages live in app/web/error_pages.py; create_app puts the function on app.state,
+    # since app.web imports this module.
+    page: (
+        collections.abc.Callable[[Request, Exception, int], Response | None] | None
+    ) = getattr(request.app.state, "web_error_page", None)
+    return page(request, exc, status) if page is not None else None
 
 
 def _chain_holds_input(exc: BaseException | None, seen: set[int]) -> bool:
@@ -211,10 +250,12 @@ def _route_template(request: HTTPConnection) -> str:
     leaves the route's own template."""
     route = request.scope.get("route")
     template = getattr(route, "path_format", None)
-    if not isinstance(template, str) or not template:
+    if not isinstance(template, str):  # "" is a router's root route under its prefix
         return _NO_ROUTE
     prefix = _prefix_template(request, route, template)
-    return template if prefix is None else prefix + template
+    if prefix is None:  # the route's own template, which for a root route is empty
+        return template or _NO_ROUTE
+    return prefix + template
 
 
 def _is_api(request: Request) -> bool:
@@ -296,15 +337,28 @@ async def general_exception_handler(request: Request, exc: Exception) -> Respons
     return _with_error_headers(resp)
 
 
+def _error_body(
+    code: str,
+    message: str,
+    request_id: str | None,
+    errors: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """The one JSON error body (``ErrorResponse`` in the api-envelope asset), at every status."""
+    return {
+        "error": code,
+        "message": message,
+        "errors": list(errors or []),
+        "request_id": request_id,
+    }
+
+
 def _error_json(request_id: str | None) -> Response:
     return _with_error_headers(
         JSONResponse(
             status_code=500,
-            content={
-                "error": "INTERNAL_ERROR",
-                "message": "An unexpected error occurred",
-                "request_id": request_id,
-            },
+            content=_error_body(
+                "INTERNAL_ERROR", "An unexpected error occurred", request_id
+            ),
         )
     )
 
@@ -479,12 +533,9 @@ def _record_on_span(errors: list[dict[str, str]]) -> None:
 def _validation_json(errors: list[dict[str, str]], request_id: str | None) -> Response:
     return JSONResponse(
         status_code=422,
-        content={
-            "error": "VALIDATION_ERROR",
-            "message": "The request was invalid",
-            "errors": errors,
-            "request_id": request_id,
-        },
+        content=_error_body(
+            "VALIDATION_ERROR", "The request was invalid", request_id, errors
+        ),
     )
 
 
@@ -524,6 +575,125 @@ async def validation_exception_handler(request: Request, exc: Exception) -> Resp
     return resp
 
 
+# The machine code of an `HTTPException`'s body, by status; any other status is `HTTP_<status>`. Fixed
+# here, not read from `http.HTTPStatus`, whose names change between Python versions (422).
+_HTTP_CODES = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    402: "PAYMENT_REQUIRED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    406: "NOT_ACCEPTABLE",
+    408: "REQUEST_TIMEOUT",
+    409: "CONFLICT",
+    410: "GONE",
+    411: "LENGTH_REQUIRED",
+    412: "PRECONDITION_FAILED",
+    413: "CONTENT_TOO_LARGE",
+    415: "UNSUPPORTED_MEDIA_TYPE",
+    422: "UNPROCESSABLE_CONTENT",
+    423: "LOCKED",
+    428: "PRECONDITION_REQUIRED",
+    429: "TOO_MANY_REQUESTS",
+    500: "INTERNAL_ERROR",
+    501: "NOT_IMPLEMENTED",
+    502: "BAD_GATEWAY",
+    503: "SERVICE_UNAVAILABLE",
+    504: "GATEWAY_TIMEOUT",
+}
+
+
+def _http_error_json(request: Request, exc: StarletteHTTPException) -> Response:
+    """An ``HTTPException`` on an API path as the one error body, at its status, with its headers."""
+    status = exc.status_code
+    detail = exc.detail
+    if isinstance(detail, str) and detail:
+        message = detail
+    else:
+        try:
+            message = http.HTTPStatus(status).phrase
+        except ValueError:
+            message = "Error"
+    return JSONResponse(
+        status_code=status,
+        content=_error_body(
+            _HTTP_CODES.get(status, f"HTTP_{status}"), message, _request_id(request)
+        ),
+        headers=getattr(exc, "headers", None),
+    )
+
+
+def _has_body(status: int) -> bool:
+    return not (status < 200 or status in (204, 205, 304))
+
+
+async def http_exception_handler(request: Request, exc: Exception) -> Response:
+    """An ``HTTPException`` (404, 405, 401, 429, …): the one error body on an API path (FastAPI's own
+    handler for a status that carries no body); off one, the app's ``web_error``, else FastAPI's own."""
+    if not isinstance(exc, StarletteHTTPException):
+        raise exc
+    if not _has_body(exc.status_code):
+        return await fastapi_http_handler(request, exc)
+    if _is_api(request):
+        return _http_error_json(request, exc)
+    custom = web_error(request, exc, exc.status_code)
+    if custom is not None:
+        return custom
+    return await fastapi_http_handler(request, exc)
+
+
+def _slowapi() -> tuple[type[Exception], Any] | None:
+    """slowapi's ``RateLimitExceeded`` and its own handler, when slowapi is importable."""
+    try:
+        errors = importlib.import_module("slowapi.errors")
+        extension = importlib.import_module("slowapi.extension")
+    except ImportError:
+        return None
+    return errors.RateLimitExceeded, extension._rate_limit_exceeded_handler
+
+
+def rate_limit_exceeded_handler(request: Request, exc: Exception) -> Response:
+    """slowapi's 429: the one error body on an API path; off one, ``partials/errors/rate_limited.html``
+    for an HTMX request (with ``HX-Error-Swap``) or ``pages/errors/429.html``, each given ``request_id``
+    and ``route`` (the matched route's template, so a form can say which action waits), and slowapi's
+    own answer when the template cannot be rendered. The limiter's headers (``Retry-After``,
+    ``X-RateLimit-*``) are added as slowapi's own handler adds them. A plain function, not a coroutine:
+    ``SlowAPIMiddleware`` calls a registered handler only when it is synchronous, and answers with
+    slowapi's own body otherwise."""
+    found = _slowapi()
+    if found is None or not isinstance(exc, found[0]):
+        raise exc
+    response: Response
+    custom = None if _is_api(request) else web_error(request, exc, 429)
+    if _is_api(request):
+        response = _http_error_json(request, typing.cast(StarletteHTTPException, exc))
+    elif custom is not None:
+        response = custom
+    else:
+        # the page negotiates like a 422: a partial for HTMX, a page otherwise, slowapi's own
+        # answer when the repo has no such template yet
+        htmx = _is_htmx(request)
+        name = "partials/errors/rate_limited.html" if htmx else "pages/errors/429.html"
+        page, _failure = _render(
+            request,
+            name,
+            {"request_id": _request_id(request), "route": _route_template(request)},
+            429,
+        )
+        if page is None:
+            return typing.cast(Response, found[1](request, exc))
+        if htmx:
+            page.headers["HX-Error-Swap"] = "true"
+        response = page
+    limiter = getattr(request.app.state, "limiter", None)
+    if limiter is not None:
+        response = limiter._inject_headers(
+            response, getattr(request.state, "view_rate_limit", None)
+        )
+    return response
+
+
 _WS_POLICY_VIOLATION = 1008
 _WS_REASON_BYTES = 123  # a close frame's reason is at most 123 bytes
 
@@ -559,7 +729,13 @@ def install_error_handlers(app: Starlette) -> None:
     its 500. One that cannot be looked through within ``_UNWRAP_LIMIT`` wrappers (or loops) is listed
     in one warning. Templates are looked up when a request fails, on the sub-app and then on this
     app, so the order of ``app.state.templates`` and this call does not matter. Each sub-app also
-    records the template of its mount for the log line."""
+    records the template of its mount for the log line. It raises ``TypeError`` when ``web_error`` is
+    an ``async def``."""
+    if inspect.iscoroutinefunction(web_error):
+        raise TypeError(
+            "web_error must be a plain `def`: slowapi calls the 429 handler synchronously, so a "
+            "coroutine would be returned as the response"
+        )
     skipped: list[str] = []
     _install(app, app, "", skipped)
     if skipped:
@@ -589,6 +765,10 @@ def _starlette_app(app: object) -> Starlette | None:
 def _install(root: Starlette, app: Starlette, prefix: str, skipped: list[str]) -> None:
     app.add_exception_handler(Exception, general_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    found = _slowapi()
+    if found is not None:
+        app.add_exception_handler(found[0], rate_limit_exceeded_handler)
     app.add_exception_handler(
         WebSocketRequestValidationError, websocket_validation_exception_handler
     )

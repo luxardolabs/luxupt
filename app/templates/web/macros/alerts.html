@@ -1,9 +1,10 @@
 {# Alert macros for notices, warnings, and messages #}
 {% from "macros/icons.html" import icon %}
 
-{% macro alert(message, type="info", title=none, icon_name=none) %}
+{% macro alert(message, type="info", title=none, icon_name=none, spin=false) %}
 {# Alert banner with icon, optional title, and message
    Types: info, success, warning, danger
+   spin: animate the icon (a work-in-progress state, e.g. icon_name='arrow-path')
 #}
 {% set styles = {
     'info': {
@@ -43,7 +44,7 @@
 {% set icon_to_use = icon_name or s.default_icon %}
 <div class="rounded-lg border {{ s.border }} {{ s.bg }} p-4">
     <div class="flex items-start gap-3">
-        {{ icon(icon_to_use, 'w-6 h-6 ' ~ s.icon ~ ' flex-shrink-0 mt-0.5') }}
+        {{ icon(icon_to_use, 'w-6 h-6 ' ~ s.icon ~ ' flex-shrink-0 mt-0.5' ~ (' animate-spin' if spin else '')) }}
         <div class="flex-1">
             {% if title %}
             <p class="font-medium {{ s.title }}">{{ title }}</p>

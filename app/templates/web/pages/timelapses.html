@@ -5,11 +5,6 @@
 {% from "macros/icons.html" import icon %}
 {% from "macros/navigation.html" import pagination_controls, page_header, tab_nav, section %}
 
-{% set tabs = [
-    {"id": "browser", "label": "Browser", "href": page_urls.browser, "icon_name": "film"},
-    {"id": "jobs", "label": "Jobs", "href": page_urls.jobs, "icon_name": "queue-list"}
-] %}
-
 {% block title %}Timelapse Browser - LuxUPT{% endblock %}
 
 {% block content %}
@@ -56,7 +51,7 @@
 
     {# Pagination #}
     <div class="mt-4">
-        {{ pagination_controls(pagination, page_urls.list, {"camera": filters.camera, "date": filters.date|string if filters.date else none, "interval": filters.interval, "status": filters.status}, target="timelapse-grid") }}
+        {{ pagination_controls(pagination, page_urls.list, query_params, target="timelapse-grid") }}
     </div>
     {% else %}
     {{ empty_state('film', 'No timelapses found', 'Create your first timelapse or adjust filters' if session_is_admin else 'Try adjusting your filters') }}

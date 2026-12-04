@@ -35,6 +35,19 @@ from app.utils.timezones import business_day, to_display
 
 logger = logging.getLogger(__name__)
 
+# Icon + accent colour per activity kind (the activity feed's row badge).
+ACTIVITY_TYPE_META: dict[str, tuple[str, str]] = {
+    ActivityType.CAPTURE_SUCCESS: ("photo", "success"),
+    ActivityType.CAPTURE_FAILED: ("x-circle-solid", "danger"),
+    ActivityType.CAMERA_ONLINE: ("signal", "success"),
+    ActivityType.CAMERA_OFFLINE: ("signal-slash", "danger"),
+    ActivityType.TIMELAPSE_STARTED: ("clock", "primary"),
+    ActivityType.TIMELAPSE_COMPLETED: ("film", "primary"),
+    ActivityType.TIMELAPSE_FAILED: ("exclamation-triangle-solid", "warning"),
+    ActivityType.ERROR: ("exclamation-circle-solid", "danger"),
+}
+DEFAULT_ACTIVITY_META = ("clipboard-document-list", "muted")
+
 
 class SystemViewService:
     """Prepares data for system and settings pages."""
@@ -329,12 +342,18 @@ class SystemViewService:
 
         # Group this page's rows by calendar day (list preserves newest-first order).
         # The day's LABEL is the template's job (the day_label filter) -- grouping is not.
+        # Each row carries its icon and accent colour, resolved here from the event kind.
         activity_groups: list[dict[str, Any]] = []
         for a in activities:
             day = a.timestamp.date()
             if not activity_groups or activity_groups[-1]["date"] != day:
                 activity_groups.append({"date": day, "items": []})
-            activity_groups[-1]["items"].append(a)
+            icon_name, color = ACTIVITY_TYPE_META.get(
+                str(a.activity_type), DEFAULT_ACTIVITY_META
+            )
+            activity_groups[-1]["items"].append(
+                {"activity": a, "icon_name": icon_name, "color": color}
+            )
 
         # Summary counts the same window as the feed ("all" -> effectively unbounded)
         summary = await self.activity_service.get_summary(
@@ -344,7 +363,8 @@ class SystemViewService:
 
         # Filter options derived from the enum (single source of truth — can't drift).
         # web_request is an internal request log, not a user-facing event.
-        activity_type_options = [
+        # "All Events" leads; the select's empty placeholder means Problems.
+        show_options = [{"value": "all", "label": "All Events"}] + [
             {"value": t.value, "label": ACTIVITY_TYPE_LABELS[t]}
             for t in ActivityType
             if t is not ActivityType.WEB_REQUEST
@@ -363,7 +383,7 @@ class SystemViewService:
             "summary_label": period_label,
             "cameras": cameras,
             "camera_options": build_camera_options(cameras),
-            "activity_type_options": activity_type_options,
+            "show_options": show_options,
             "period_options": period_options,
             "filters": {
                 "show": show,
@@ -371,6 +391,11 @@ class SystemViewService:
                 "camera_id": camera_id,
             },
             "pagination": build_pagination(page=page, per_page=per_page, total=total),
+            "query_params": {
+                "show": show,
+                "period": period,
+                "camera_id": camera_id,
+            },
         }
 
     async def get_about_context(self, uptime_seconds: float = 0) -> dict[str, Any]:
@@ -492,6 +517,14 @@ class SystemViewService:
                 ),
                 "target": "#timelapse-demo-tl-1",
             },
+            "demo_breadcrumb_items": [
+                {"label": "Home", "href": str(self.path("pages.root_redirect"))},
+                {
+                    "label": "Timelapses",
+                    "href": str(self.path("timelapses.timelapses_page")),
+                },
+                {"label": "Front Door"},
+            ],
             "demo_running_job_urls": job_card_urls(self.path, "demo-job-run"),
             "demo_pending_job_urls": job_card_urls(self.path, "demo-job-pend"),
             "demo_completed_job_urls": job_card_urls(self.path, "demo-job-done"),

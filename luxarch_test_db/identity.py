@@ -1,4 +1,4 @@
-# luxarch:test-db-identity asset v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-identity`.
+# luxarch:test-db-identity asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-identity`.
 """Where a Postgres connection really is, asked of the server on that connection.
 
 TEST_DATABASE_URL's text does not say where the driver lands: a query `host`, a `hostaddr` in a
@@ -43,7 +43,32 @@ adds and never refuses): a process started with no environment of its own inheri
 gets `luxarch_test_db/children` back first on its PYTHONPATH and the run's LUXARCH_TEST_* settings
 back; one `subprocess` starts with a dict environment of its own gets them put into that
 environment. A test may change the environment as it likes (`mock.patch.dict(os.environ)`,
-`os.environ.clear()`): the next process it starts gets them back.
+`os.environ.clear()`): the next process it starts gets them back. A dict a test hands `subprocess` is
+added to in place (the audit hook sees the dict Popen goes on to use, and cannot hand it another).
+The settings carry no URL text at all: LUXARCH_TEST_DB_TARGET is the run's database KEY, built from
+the parsed URL's structural fields (its backend, host, port and database) and the connection
+parameters that choose a server or a database (`host`, `hostaddr`, `port`, `dbname`, `service`,
+...), named on an allowlist and taken from the URL's query and from a `dsn` or `conninfo` value
+inside it as libpq reads that value. Nothing off the allowlist (a password, an `sslpassword`, an
+`oauth_client_secret`, a keyword a later libpq adds) is ever in a key. A URL that names no host, and
+every URL while a PG* server variable (PGHOST, PGHOSTADDR, PGPORT, PGSERVICE, PGSERVICEFILE,
+PGDATABASE) is set in the environment of the process keying it, is also keyed by its driver family
+(libpq for psycopg and psycopg2, asyncpg, pg8000, any other driver its own): those families pick a
+server they were not told differently. A hosted URL with none of those set keys the same for every
+driver. Every process of a run inherits the run's environment, so each keys the run's URL the same.
+Every comparison of two databases is of two keys built this one way, and a recorded key is read back
+as the key it is, never re-parsed from text. What the block cannot read (a URL SQLAlchemy cannot
+parse, a `dsn` libpq cannot, a host with an `@` in it, in the URL or in a `dsn` or `conninfo`) is
+keyed as a value no other key ever equals and never printed, so it is never the run's database. A
+key does not model every way an environment picks a server (a `~/.pg_service.conf`, a
+`/etc/hosts` entry, a DNS answer): what it does not model is judged by the server-identity question
+every connection is asked. A process takes its credentials only from its own TEST_DATABASE_URL.
+
+No frame of this package holds a secret when an exception leaves it, and nothing it writes (a
+refusal, a database key, a child's environment) carries one: a refusal names databases by their
+keys, and a frame that must hold a secret (the connect arguments, the driver connection, the engine
+that creates an xdist worker's database) drops it before anything raises past it. While the driver
+is connecting, the frame that calls it holds the connect arguments, as SQLAlchemy's own frames do.
 
 What it does not claim: a Postgres connection made without SQLAlchemy (a bare `asyncpg.connect`,
 `psycopg.connect`) is not asked. Nor is one in a process started in a way that skips
@@ -68,15 +93,19 @@ that it cannot rewrite its asserts (it has none), an error under the fleet's `fi
 """
 
 import contextlib
+import importlib
+import json
 import os
 import re
 import sys
 import tempfile
-from typing import Protocol, TypeGuard, runtime_checkable
+import uuid
+from collections.abc import Callable, Mapping
+from typing import Protocol, TypeGuard, cast, runtime_checkable
 
 from sqlalchemy import event, make_url
 from sqlalchemy.dialects.postgresql.base import PGDialect
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import URL, Engine
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.pool import Pool
 
@@ -90,9 +119,16 @@ _LUXARCH_TEST_DB_SCOPES = ("suite", "server", "none")
 
 # Connections refused, each with the test it happened in.
 _LUXARCH_TEST_DB_REFUSED: list[str] = []
-# TEST_DATABASE_URL as it was when this module was installed (or, unset then, when a connection is
-# first checked): a run that re-points it is refused.
-_LUXARCH_TEST_DB_AT_IMPORT: list[str] = []
+# A database's key (`_luxarch_test_db_key`): backend, host, port, the database in the URL's path,
+# and each other server-choosing connection parameter with its values, in the order the URL gives
+# them.
+_LuxarchTestDbKey = tuple[
+    str, str | None, str | None, str | None, tuple[tuple[str, tuple[str, ...]], ...]
+]
+# The key of TEST_DATABASE_URL as it was when this module was installed (or, unset then, when a
+# connection is first checked), or the one LUXARCH_TEST_DB_TARGET hands a child: a run that
+# re-points it is refused.
+_LUXARCH_TEST_DB_AT_IMPORT: list[_LuxarchTestDbKey] = []
 # The test that is running (set by luxarch_test_db.bound), named in each refusal.
 _LUXARCH_TEST_DB_CURRENT: list[str] = [""]
 # The engine luxarch_test_db.bound is creating an xdist worker's database with: its connection is
@@ -100,6 +136,45 @@ _LUXARCH_TEST_DB_CURRENT: list[str] = [""]
 _LUXARCH_TEST_DB_CREATING: list[object] = []
 # The process's scope, read once.
 _LUXARCH_TEST_DB_SCOPE: list[str] = []
+# The connection parameters that choose which server, or which database on it, a connection
+# reaches (libpq's keywords, and the names asyncpg, pg8000 and the MySQL drivers take): the only
+# ones a key holds. An allowlist: any parameter not named here (a password, an `sslpassword`, an
+# `oauth_client_secret`, a keyword a later libpq adds) is never in a key.
+_LUXARCH_TEST_DB_SERVER_PARAMS = frozenset(
+    {
+        "host",
+        "hostaddr",
+        "port",
+        "dbname",
+        "database",
+        "service",
+        "servicefile",
+        "target_session_attrs",
+        "load_balance_hosts",
+        "unix_sock",
+        "unix_socket",
+    }
+)
+# A query value that is a libpq connection string of its own (psycopg2's `dsn`, psycopg's
+# `conninfo`): read with libpq's parser, and its server-choosing keywords keyed as `<name>.<keyword>`.
+_LUXARCH_TEST_DB_CONNINFO_PARAMS = ("dsn", "conninfo")
+# The environment variables that choose a server a URL does not name. Each driver family reads a
+# different set of them (libpq all of them, asyncpg PGHOST, PGPORT and PGDATABASE, pg8000 none),
+# so while one is set, or when a URL names no host, the key holds the driver family.
+_LUXARCH_TEST_DB_SERVER_ENV = (
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+    "PGDATABASE",
+)
+# The SQLAlchemy drivers built on libpq: one family, as libpq picks the server for each of them.
+_LUXARCH_TEST_DB_LIBPQ_DRIVERS = frozenset(
+    {"psycopg", "psycopg_async", "psycopg2", "psycopg2cffi"}
+)
+# The name a key holds its driver family under: not on the allowlist, so no URL parameter has it.
+_LUXARCH_TEST_DB_FAMILY_PARAM = "driver"
 
 
 def _luxarch_test_db_in_test(what: str) -> str:
@@ -161,55 +236,261 @@ def _luxarch_test_db_logged() -> list[str]:
     return out
 
 
-def _luxarch_test_db_key(url: object) -> tuple[str, str | None, int | None, str | None]:
-    """One database whatever the driver or the password; a SQLite file by its resolved path."""
-
-    u = make_url(str(url) if not isinstance(url, str) else url)
-    backend = u.get_backend_name()
-    db = u.database
-    if backend == "sqlite":
-        if db and db != ":memory:":
-            db = os.path.realpath(db)
-        return backend, None, None, db
-
-    def query(name: str) -> str | None:
-        v = u.query.get(name)
-        if isinstance(v, tuple):
-            # several hosts (a libpq failover list): only this exact URL is that database
-            return ",".join(v)
-        return v
-
-    host = u.host or query("host") or query("hostaddr")
-    port_text = query("port")
-    port = u.port or (int(port_text) if port_text and port_text.isdigit() else None)
-    db = db or query("dbname") or query("database")
-    if not host:
-        # libpq falls back to PGHOST or a socket: nothing here says which server, so the key is
-        # the whole URL, equal only to itself
-        host = "?" + u.render_as_string(hide_password=True)
-    return backend, host, port, db
+def _luxarch_test_db_unique(what: str) -> str:
+    """`what`, made unequal to anything any process of the run ever makes: what the block cannot
+    read is never the same database as anything, itself read a second time included."""
+    return f"({what} #{uuid.uuid4().hex})"
 
 
-def _luxarch_test_db_target() -> tuple[str, str | None, int | None, str | None] | None:
+def _luxarch_test_db_unreadable(key: _LuxarchTestDbKey) -> bool:
+    """`key` is of a URL the block could not read (`_luxarch_test_db_key`)."""
+    return key[0].startswith("(")
+
+
+def _luxarch_test_db_conninfo_parser() -> Callable[[str], object] | None:
+    """libpq's own connection-string parser, through psycopg or psycopg2 (None: neither is
+    installed)."""
+    for module, name in (
+        ("psycopg.conninfo", "conninfo_to_dict"),
+        ("psycopg2.extensions", "parse_dsn"),
+    ):
+        with contextlib.suppress(Exception):
+            parse = getattr(importlib.import_module(module), name)
+            if callable(parse):
+                return cast("Callable[[str], object]", parse)
+    return None
+
+
+def _luxarch_test_db_conninfo_params(
+    name: str, value: object
+) -> list[tuple[str, tuple[str, ...]]]:
+    """The server-choosing keywords of the connection string `value` (the query parameter `name`,
+    a `dsn` or `conninfo`), as libpq reads it, each keyed as `<name>.<keyword>`. One libpq cannot
+    read here (no parser installed, a string it refuses) is keyed as a value nothing else equals.
+    libpq's error is dropped unread, and nothing but the allowlisted keywords leaves this frame: the
+    string, and libpq's words about it, may hold a password."""
+    parsed: object = None
+    try:
+        parse = _luxarch_test_db_conninfo_parser()
+        if parse is not None and isinstance(value, str):
+            try:
+                parsed = parse(value)
+            except Exception:
+                parsed = None
+        if not isinstance(parsed, dict):
+            return [
+                (name, (_luxarch_test_db_unique(f"a {name} libpq cannot read here"),))
+            ]
+        return sorted(
+            (f"{name}.{k}", (str(v),))
+            for k, v in parsed.items()
+            if k in _LUXARCH_TEST_DB_SERVER_PARAMS and v is not None
+        )
+    finally:
+        value = parsed = None
+
+
+def _luxarch_test_db_server_params(
+    query: Mapping[str, str | tuple[str, ...]],
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The server-choosing parameters of a URL's query (`_LUXARCH_TEST_DB_SERVER_PARAMS`, and those
+    inside a `dsn` or `conninfo` value), each with its values in the order the URL gives them (libpq
+    pairs the n-th `host` with the n-th `port`). Nothing else of the query leaves this frame."""
+    out: dict[str, tuple[str, ...]] = {}
+    values: tuple[str, ...] = ()
+    try:
+        for name in query:
+            values = (
+                tuple(query[name])
+                if isinstance(query[name], tuple)
+                else (str(query[name]),)
+            )
+            if name in _LUXARCH_TEST_DB_SERVER_PARAMS:
+                out[name] = values
+            elif name in _LUXARCH_TEST_DB_CONNINFO_PARAMS:
+                if len(values) != 1:
+                    out[name] = (
+                        _luxarch_test_db_unique(f"{name} given {len(values)} times"),
+                    )
+                else:
+                    out.update(_luxarch_test_db_conninfo_params(name, values[0]))
+            values = ()
+        return tuple(sorted(out.items()))
+    finally:
+        query = {}
+        values = ()
+
+
+def _luxarch_test_db_driver_family(u: URL) -> str:
+    """How `u`'s driver picks a server it was not told: `libpq` for every driver built on libpq
+    (psycopg, psycopg2), and any other driver (asyncpg, pg8000, a MySQL driver) as its own
+    family."""
+    try:
+        driver = u.get_driver_name()
+    except Exception:
+        driver = u.drivername
+    return "libpq" if driver in _LUXARCH_TEST_DB_LIBPQ_DRIVERS else driver
+
+
+def _luxarch_test_db_key(url: object) -> _LuxarchTestDbKey:
+    """The database `url` (a URL object, or its text) names, the same for every password: its
+    backend, host and port (a query's `host` and `port` where it has them, as every SQLAlchemy
+    dialect hands those to the driver over the URL's own), the database in its path, and its other
+    server-choosing parameters (`_luxarch_test_db_server_params`); a SQLite file by its resolved
+    path. A URL that names no host, or any URL while a PG* server variable
+    (`_LUXARCH_TEST_DB_SERVER_ENV`) is set in this process's environment, also keys its driver
+    family (`_luxarch_test_db_driver_family`): the driver then picks the server, and the families
+    pick differently. Otherwise the key is the same for every driver. Built from the URL's parsed
+    fields, so it holds no secret. A URL the block cannot read, and one with an `@` in its host or
+    in a `dsn` or `conninfo` host (a password's raw `@` moves its tail into the host), is keyed as a
+    value nothing else equals. SQLAlchemy's error, which quotes the URL, is dropped unread, and no
+    local of this frame holds the URL when anything leaves it."""
+
+    u: URL | None = None
+    try:
+        try:
+            u = url if isinstance(url, URL) else make_url(str(url))
+            backend = u.get_backend_name()
+            database = u.database or None
+            if backend == "sqlite":
+                if database and database != ":memory:":
+                    database = os.path.realpath(database)
+                return backend, None, None, database, ()
+            params = dict(_luxarch_test_db_server_params(u.query))
+            if "@" in (u.host or "") or any(
+                "@" in v
+                for name in ("dsn.host", "conninfo.host")
+                for v in params.get(name, ())
+            ):
+                raise ValueError("a host with an `@` in it")
+            # a `host` or `port` in the query is the one every SQLAlchemy dialect hands the driver
+            # (the URL's own is overridden): one server however it is spelled
+            hosts = params.pop("host", None)
+            ports = params.pop("port", None)
+            host = ",".join(hosts) if hosts is not None else (u.host or None)
+            if host is None or any(
+                name in os.environ for name in _LUXARCH_TEST_DB_SERVER_ENV
+            ):
+                params[_LUXARCH_TEST_DB_FAMILY_PARAM] = (
+                    _luxarch_test_db_driver_family(u),
+                )
+            return (
+                backend,
+                host,
+                (
+                    ",".join(ports)
+                    if ports is not None
+                    else (str(u.port) if u.port is not None else None)
+                ),
+                database,
+                tuple(sorted(params.items())),
+            )
+        except Exception:
+            u = None
+        return (
+            _luxarch_test_db_unique("a URL the block cannot read"),
+            None,
+            None,
+            None,
+            (),
+        )
+    finally:
+        url = u = None
+
+
+def _luxarch_test_db_said(key: _LuxarchTestDbKey | None) -> str:
+    """`key` as the block writes it: in a refusal, and in LUXARCH_TEST_DB_TARGET (read back by
+    `_luxarch_test_db_key_from_text`)."""
+    if key is None:
+        return "none"
+    family, host, port, database, params = key
+    return json.dumps(
+        [family, host, port, database, [[n, list(v)] for n, v in params]],
+        separators=(",", ":"),
+    )
+
+
+def _luxarch_test_db_key_from_text(text: str) -> _LuxarchTestDbKey:
+    """The key `_luxarch_test_db_said` wrote, read back as it was; anything else (an older block's
+    URL text among it) is keyed as a value nothing else equals, and its text is in no local of this
+    frame when it returns."""
+    raw: object = None
+    try:
+        try:
+            raw = json.loads(text)
+        except Exception:
+            raw = None
+        if isinstance(raw, list) and len(raw) == 5:
+            family, host, port, database, params = raw
+            ok = (
+                isinstance(family, str)
+                and bool(family)
+                and (host is None or isinstance(host, str))
+                and (port is None or isinstance(port, str))
+                and (database is None or isinstance(database, str))
+                and isinstance(params, list)
+                and all(
+                    isinstance(p, list)
+                    and len(p) == 2
+                    and isinstance(p[0], str)
+                    and isinstance(p[1], list)
+                    and all(isinstance(v, str) for v in p[1])
+                    for p in params
+                )
+            )
+            if ok:
+                return (
+                    family,
+                    host,
+                    port,
+                    database,
+                    tuple((p[0], tuple(p[1])) for p in params),
+                )
+        return (
+            _luxarch_test_db_unique("a LUXARCH_TEST_DB_TARGET the block cannot read"),
+            None,
+            None,
+            None,
+            (),
+        )
+    finally:
+        text = ""
+        raw = None
+
+
+def _luxarch_test_db_recorded() -> _LuxarchTestDbKey | None:
+    """The run's database as recorded (`_LUXARCH_TEST_DB_AT_IMPORT`): unset then, TEST_DATABASE_URL
+    is keyed and recorded the first time this is asked (a suite conftest sets it)."""
+    if not _LUXARCH_TEST_DB_AT_IMPORT and os.environ.get("TEST_DATABASE_URL"):
+        _LUXARCH_TEST_DB_AT_IMPORT.append(
+            _luxarch_test_db_key(os.environ["TEST_DATABASE_URL"])
+        )
+    return _LUXARCH_TEST_DB_AT_IMPORT[0] if _LUXARCH_TEST_DB_AT_IMPORT else None
+
+
+def _luxarch_test_db_target() -> _LuxarchTestDbKey | None:
     """The run's database: TEST_DATABASE_URL as it was when this module was installed, or, unset
     then (a suite conftest sets it), as it is the first time this is asked."""
 
-    if not _LUXARCH_TEST_DB_AT_IMPORT and os.environ.get("TEST_DATABASE_URL"):
-        _LUXARCH_TEST_DB_AT_IMPORT.append(os.environ["TEST_DATABASE_URL"])
-    target = _LUXARCH_TEST_DB_AT_IMPORT[0] if _LUXARCH_TEST_DB_AT_IMPORT else ""
-    if not target:
+    key = _luxarch_test_db_recorded()
+    if key is None:
         return None
-    key = _luxarch_test_db_key(target)
     # under `pytest -n` each worker runs on its own database, `<db>_<worker>` (the convention
-    # `luxlint --emit-config conftest` builds); a SQLite file is per run already
+    # `luxlint --emit-config conftest` builds): the run's key with that database in the path; a
+    # SQLite file is per run already
     worker = os.environ.get("PYTEST_XDIST_WORKER", "")
     if worker and worker != "master" and key[0] != "sqlite" and key[3]:
-        u = make_url(target)
-        if u.database:
-            # keyed as the URL naming that database (a host-less URL is keyed whole)
-            return _luxarch_test_db_key(u.set(database=f"{u.database}_{worker}"))
-        return key[0], key[1], key[2], f"{key[3]}_{worker}"
+        return key[0], key[1], key[2], f"{key[3]}_{worker}", key[4]
     return key
+
+
+def _luxarch_test_db_now() -> _LuxarchTestDbKey | None:
+    """The database TEST_DATABASE_URL names now (None: unset), keyed with no local holding its
+    text."""
+
+    if not os.environ.get("TEST_DATABASE_URL"):
+        return None
+    return _luxarch_test_db_key(os.environ["TEST_DATABASE_URL"])
 
 
 def _luxarch_test_db_marker() -> str | None:
@@ -252,13 +533,17 @@ def _luxarch_test_db_other_dialect(dialect: object) -> bool:
 
 
 def _luxarch_test_db_is_postgres() -> bool:
-    """The run's database is on Postgres: TEST_DATABASE_URL's dialect is Postgres's or built on it.
-    A dialect that cannot be loaded is not known not to be."""
+    """The run's database is on Postgres: its backend's dialect is Postgres's or built on it (a
+    `timescaledb` one's too). A backend whose dialect cannot be loaded, and a run URL the block
+    could not read, are not known not to be."""
 
-    if _luxarch_test_db_target() is None:
+    key = _luxarch_test_db_target()
+    if key is None:
         return False
+    if _luxarch_test_db_unreadable(key):
+        return True
     try:
-        dialect = make_url(_LUXARCH_TEST_DB_AT_IMPORT[0]).get_dialect()
+        dialect = URL.create(key[0]).get_dialect()
     except Exception:
         return True
     return _luxarch_test_db_pg(dialect)
@@ -268,14 +553,8 @@ def _luxarch_test_db_run_database() -> str | None:
     """The run's Postgres database: the one TEST_DATABASE_URL names in its PATH (`<db>_<worker>` in
     an xdist worker), or None when it names none there."""
 
-    if _luxarch_test_db_target() is None:
-        return None
-    # read from the URL object: no local holds TEST_DATABASE_URL's text, so no traceback prints it
-    database = make_url(_LUXARCH_TEST_DB_AT_IMPORT[0]).database
-    if not database:
-        return None
-    worker = os.environ.get("PYTEST_XDIST_WORKER", "")
-    return f"{database}_{worker}" if worker and worker != "master" else database
+    key = _luxarch_test_db_target()
+    return key[3] if key is not None else None
 
 
 def _luxarch_test_db_identity_refusal(row: object, allow: tuple[str, ...] = ()) -> str:
@@ -284,6 +563,13 @@ def _luxarch_test_db_identity_refusal(row: object, allow: tuple[str, ...] = ()) 
     `allow` names a database the suite may also use (the maintenance one, to create a worker's).
     In the `server` scope any database on a marked server is."""
     scope = _luxarch_test_db_scope()
+    run = _luxarch_test_db_target() if scope == "suite" else None
+    if run is not None and _luxarch_test_db_unreadable(run):
+        return (
+            "a Postgres connection, and TEST_DATABASE_URL (or the LUXARCH_TEST_DB_TARGET the run "
+            "handed this process) is not one the block can read: nothing says which database is "
+            "the run's"
+        )
     want = _luxarch_test_db_run_database() if scope == "suite" else ""
     if want is None:
         return (
@@ -383,47 +669,51 @@ def _luxarch_test_db_ask_dbapi(dbapi_conn: object) -> object:
     listener's statement) is asked in a savepoint that is rolled back, so that transaction is kept.
     A connection timeout shorter than a warm question (well under
     a millisecond) still refuses it."""
-    make = getattr(dbapi_conn, "cursor", None)
-    if not callable(make):
-        return None
-    autocommit = getattr(dbapi_conn, "autocommit", False) is True
-    # a transaction the app already opened is kept: the question runs in a savepoint inside it
-    nested = not autocommit and _luxarch_test_db_in_transaction(dbapi_conn)
-    end = getattr(dbapi_conn, "rollback", None)
-    for attempt in range(_LUXARCH_TEST_DB_ASK_TRIES):
-        cursor = make()
-        try:
+    try:
+        make = getattr(dbapi_conn, "cursor", None)
+        if not callable(make):
+            return None
+        autocommit = getattr(dbapi_conn, "autocommit", False) is True
+        # a transaction the app already opened is kept: the question runs in a savepoint inside it
+        nested = not autocommit and _luxarch_test_db_in_transaction(dbapi_conn)
+        end = getattr(dbapi_conn, "rollback", None)
+        for attempt in range(_LUXARCH_TEST_DB_ASK_TRIES):
+            cursor = make()
             try:
-                if nested:
-                    cursor.execute("SAVEPOINT luxarch_test_db_ask")
-                if not autocommit:
-                    cursor.execute(
-                        f"SET LOCAL statement_timeout = '{_LUXARCH_TEST_DB_ASK_TIMEOUT}'"
-                    )
-                cursor.execute(_luxarch_test_db_identity())
-                row = cursor.fetchone()
-            except Exception as e:
-                if (
-                    attempt + 1 < _LUXARCH_TEST_DB_ASK_TRIES
-                    and _luxarch_test_db_cancelled(e)
-                ):
-                    continue
-                raise
-            return tuple(row) if row is not None else None
-        finally:
-            try:
-                if nested:
-                    # the savepoint's `SET LOCAL` ends with it; the app's transaction stays
-                    cursor.execute("ROLLBACK TO SAVEPOINT luxarch_test_db_ask")
-                    cursor.execute("RELEASE SAVEPOINT luxarch_test_db_ask")
+                try:
+                    if nested:
+                        cursor.execute("SAVEPOINT luxarch_test_db_ask")
+                    if not autocommit:
+                        cursor.execute(
+                            f"SET LOCAL statement_timeout = '{_LUXARCH_TEST_DB_ASK_TIMEOUT}'"
+                        )
+                    cursor.execute(_luxarch_test_db_identity())
+                    row = cursor.fetchone()
+                except Exception as e:
+                    if (
+                        attempt + 1 < _LUXARCH_TEST_DB_ASK_TRIES
+                        and _luxarch_test_db_cancelled(e)
+                    ):
+                        continue
+                    raise
+                return tuple(row) if row is not None else None
             finally:
-                cursor.close()
-                # the question's transaction ends, its timeout with it, however the question went
-                if not autocommit and not nested and callable(end):
-                    end()
-                if not autocommit and not nested:
-                    _luxarch_test_db_forget_failed_begin(dbapi_conn)
-    return None
+                try:
+                    if nested:
+                        # the savepoint's `SET LOCAL` ends with it; the app's transaction stays
+                        cursor.execute("ROLLBACK TO SAVEPOINT luxarch_test_db_ask")
+                        cursor.execute("RELEASE SAVEPOINT luxarch_test_db_ask")
+                finally:
+                    cursor.close()
+                    # the question's transaction ends, its timeout with it, however the question went
+                    if not autocommit and not nested and callable(end):
+                        end()
+                    if not autocommit and not nested:
+                        _luxarch_test_db_forget_failed_begin(dbapi_conn)
+        return None
+    finally:
+        # the connection prints its settings: in no local of this frame when anything leaves it
+        dbapi_conn = make = end = cursor = None
 
 
 def _luxarch_test_db_confirm(row: object, allow: tuple[str, ...] = ()) -> None:
@@ -456,68 +746,84 @@ def _luxarch_test_db_unscoped() -> str:
     return ""
 
 
+def _luxarch_test_db_verdict(
+    dbapi_conn: object, record: object, dialect: object
+) -> str:
+    """Why the new driver connection `dbapi_conn` is not where this process may connect ("" when it
+    is, or when it is not this module's to judge), its server asked first where that takes one.
+    `dbapi_conn` prints its connection settings (psycopg2's, an `sslpassword` among them): it is in
+    no local of this frame when anything leaves it."""
+    try:
+        nothing = _luxarch_test_db_unscoped()
+        if nothing:
+            return nothing
+        info = getattr(record, "info", None)
+        if isinstance(info, dict) and info.get(_LUXARCH_TEST_DB_MARKER):
+            return ""
+        if _luxarch_test_db_other_dialect(dialect):
+            # an engine SQLAlchemy knows is not Postgres's (a SQLite cache): no server to ask; in
+            # the suite's own process luxarch_test_db.bound judges its file
+            return ""
+        if _luxarch_test_db_scope() == "server":
+            # the migration tests' own databases: any database, on a server the run marked
+            pass
+        elif _luxarch_test_db_target() is None:
+            # TEST_DATABASE_URL not set yet: nothing says which database is the run's
+            return (
+                "a connection opened before TEST_DATABASE_URL was set: set it before any engine "
+                "connects (a raw_connection() or pool.connect() too)"
+            )
+        elif not _luxarch_test_db_is_postgres():
+            if dialect is not None and _luxarch_test_db_pg(dialect):
+                return "a Postgres connection in a run whose TEST_DATABASE_URL is not on Postgres"
+            return ""
+        row: object = None
+        try:
+            row = _luxarch_test_db_ask_dbapi(dbapi_conn)
+        except Exception as e:
+            # the server's own words (a cancelled statement reads as one), on one line
+            try:
+                said = " ".join(str(e).split())[:300] or str(
+                    getattr(e, "sqlstate", None) or getattr(e, "pgcode", None) or ""
+                )
+            except Exception:
+                said = ""  # an error that cannot print itself is refused all the same
+            row = (
+                f"{type(e).__name__} asking it: {said}"
+                if said
+                else f"{type(e).__name__} asking it"
+            )
+        # the suite's own engine on the maintenance database, while it creates a worker's
+        allow = ("postgres",) if _LUXARCH_TEST_DB_CREATING else ()
+        what = _luxarch_test_db_identity_refusal(row, allow)
+        if not what and isinstance(info, dict):
+            info[_LUXARCH_TEST_DB_MARKER] = True
+        return what
+    finally:
+        dbapi_conn = None
+
+
 def _luxarch_test_db_check_identity(
     dbapi_conn: object, record: object, *_: object, dialect: object = None
 ) -> None:
-    """Ask a new driver connection where it is, before anything is sent on it; refuse it unless it
-    is where this process may connect. The engine's own dialect decides whether it is Postgres's: a
-    Postgres connection in a run whose database is not on Postgres is judged too."""
-    if dialect is None:
-        dialect = getattr(
-            getattr(record, "_ConnectionRecord__pool", None), "_dialect", None
-        )
-    nothing = _luxarch_test_db_unscoped()
-    if nothing:
-        _luxarch_test_db_close(dbapi_conn)
-        _luxarch_test_db_refuse(nothing)
-    info = getattr(record, "info", None)
-    if isinstance(info, dict) and info.get(_LUXARCH_TEST_DB_MARKER):
-        return
-    if _luxarch_test_db_other_dialect(dialect):
-        # an engine SQLAlchemy knows is not Postgres's (a SQLite cache): no server to ask; in the
-        # suite's own process luxarch_test_db.bound judges its file
-        return
-    if _luxarch_test_db_scope() == "server":
-        # the migration tests' own databases: any database, on a server the run marked
-        pass
-    elif _luxarch_test_db_target() is None:
-        # TEST_DATABASE_URL not set yet: nothing says which database is the run's
-        _luxarch_test_db_close(dbapi_conn)
-        _luxarch_test_db_refuse(
-            "a connection opened before TEST_DATABASE_URL was set: set it before any engine "
-            "connects (a raw_connection() or pool.connect() too)"
-        )
-    elif not _luxarch_test_db_is_postgres():
-        if dialect is not None and _luxarch_test_db_pg(dialect):
+    """Ask a new driver connection where it is, before anything is sent on it; refuse it (closed,
+    recorded, raised) unless it is where this process may connect. The engine's own dialect
+    decides whether it is Postgres's: a Postgres connection in a run whose database is not on
+    Postgres is judged too. The connection, which prints its settings, and the pool's own objects
+    are in no local of this frame when the refusal raises."""
+    try:
+        if dialect is None:
+            dialect = getattr(
+                getattr(record, "_ConnectionRecord__pool", None), "_dialect", None
+            )
+        what = _luxarch_test_db_verdict(dbapi_conn, record, dialect)
+        if what:
             _luxarch_test_db_close(dbapi_conn)
-            _luxarch_test_db_refuse(
-                "a Postgres connection in a run whose TEST_DATABASE_URL is not on Postgres"
-            )
-        return
-    try:
-        row = _luxarch_test_db_ask_dbapi(dbapi_conn)
-    except Exception as e:
-        # the server's own words (a cancelled statement reads as one), on one line
-        try:
-            said = " ".join(str(e).split())[:300] or str(
-                getattr(e, "sqlstate", None) or getattr(e, "pgcode", None) or ""
-            )
-        except Exception:
-            said = ""  # an error that cannot print itself is refused all the same
-        row = (
-            f"{type(e).__name__} asking it: {said}"
-            if said
-            else f"{type(e).__name__} asking it"
-        )
-    # the suite's own engine on the maintenance database, while it creates a worker's
-    allow = ("postgres",) if _LUXARCH_TEST_DB_CREATING else ()
-    try:
-        _luxarch_test_db_confirm(row, allow)
-    except AssertionError:
-        _luxarch_test_db_close(dbapi_conn)
-        raise
-    if isinstance(info, dict):
-        info[_LUXARCH_TEST_DB_MARKER] = True
+    finally:
+        dbapi_conn = record = dialect = None
+        _ = ()
+    if what:
+        _luxarch_test_db_refuse(what)
 
 
 # The `do_connect` listeners that ask the question: this module's, and the one a test-db-bound block
@@ -534,27 +840,42 @@ def _luxarch_test_db_check_do_connect(
     `first_connect` (the dialect's own initialize, an app's one-time setup) sends anything, and
     outside the lock SQLAlchemy holds while `first_connect` runs: a question asked under that lock
     deadlocks two connections opened at once on one event loop."""
-    nothing = _luxarch_test_db_unscoped()
-    if nothing:
-        # refused before the driver is called: no connection is opened at all
-        _luxarch_test_db_refuse(nothing)
-    connect = getattr(dialect, "connect", None)
-    if not callable(connect) or not isinstance(cargs, (list, tuple)):
-        return None
-    # the rest of the chain first, as SQLAlchemy would run it (an app's listener that sets the
-    # password or returns a connection of its own), then the dialect, then the question
-    dbapi_conn = None
-    for fn in getattr(getattr(dialect, "dispatch", None), "do_connect", ()):
-        # this listener, another copy of it (imported under a second name), and an older block's
-        # own (a conftest not yet re-emitted), which would call this one back
-        if getattr(fn, "__name__", "") in _LUXARCH_TEST_DB_ASKERS:
-            continue
-        dbapi_conn = fn(dialect, record, cargs, cparams)
-        if dbapi_conn is not None:
-            break
-    if dbapi_conn is None:
-        dbapi_conn = connect(*cargs, **(cparams if isinstance(cparams, dict) else {}))
-    _luxarch_test_db_check_identity(dbapi_conn, record, dialect=dialect)
+    try:
+        nothing = _luxarch_test_db_unscoped()
+        if nothing:
+            # refused before the driver is called: no connection is opened at all
+            _luxarch_test_db_refuse(nothing)
+        connect = getattr(dialect, "connect", None)
+        if not callable(connect) or not isinstance(cargs, (list, tuple)):
+            return None
+        # the rest of the chain first, as SQLAlchemy would run it (an app's listener that sets the
+        # password or returns a connection of its own), then the dialect, then the question
+        dbapi_conn = None
+        for fn in getattr(getattr(dialect, "dispatch", None), "do_connect", ()):
+            # this listener, another copy of it (imported under a second name), and an older
+            # block's own (a conftest not yet re-emitted), which would call this one back
+            if getattr(fn, "__name__", "") in _LUXARCH_TEST_DB_ASKERS:
+                continue
+            dbapi_conn = fn(dialect, record, cargs, cparams)
+            if dbapi_conn is not None:
+                break
+        if dbapi_conn is None:
+            dbapi_conn = connect(
+                *cargs, **(cparams if isinstance(cparams, dict) else {})
+            )
+    finally:
+        # `cargs` and `cparams` carry the password, and so may an app's listener (`fn`: a dataclass
+        # or a `functools.partial` holding it): dropped from this frame before anything can raise
+        # past it (a refusal, the driver's or a listener's error), so no traceback that prints
+        # this frame's arguments or locals (`--tb=long`, `--showlocals`) shows them
+        cargs = cparams = fn = connect = None
+    # the question runs with the password in no local of this frame, and a refusal leaves the
+    # driver connection, which prints its settings, in none of it either
+    try:
+        _luxarch_test_db_check_identity(dbapi_conn, record, dialect=dialect)
+    except BaseException:
+        dbapi_conn = record = dialect = None
+        raise
     return dbapi_conn
 
 
@@ -594,7 +915,16 @@ def _luxarch_test_db_carried() -> dict[str, str]:
         "PYTHONPATH": _luxarch_test_db_with_children(os.environ.get("PYTHONPATH", ""))
     }
     for name in _LUXARCH_TEST_DB_CARRIED:
-        value = os.environ.get(name) or _LUXARCH_TEST_DB_SEEN.get(name, "")
+        if name == "LUXARCH_TEST_DB_TARGET":
+            # the run's database key as this process recorded it, never URL text: a child reads
+            # its credentials from its own TEST_DATABASE_URL
+            value = (
+                _luxarch_test_db_said(_LUXARCH_TEST_DB_AT_IMPORT[0])
+                if _LUXARCH_TEST_DB_AT_IMPORT
+                else ""
+            )
+        else:
+            value = os.environ.get(name) or _LUXARCH_TEST_DB_SEEN.get(name, "")
         if value:
             _LUXARCH_TEST_DB_SEEN[name] = value
             out[name] = value
@@ -610,15 +940,25 @@ def _luxarch_test_db_audit(event: str, args: tuple[object, ...]) -> None:
     into that environment. Nothing is ever refused here: a test may change the environment as it
     likes (`mock.patch.dict(os.environ)`, `os.environ.clear()`)."""
 
-    if event == "subprocess.Popen" and len(args) >= 4:
+    if not (
+        (event == "subprocess.Popen" and len(args) >= 4)
+        or (event in ("os.posix_spawn", "os.exec") and len(args) >= 3)
+        or event == "os.system"
+    ):
+        return
+    try:
+        carried = _luxarch_test_db_carried()
+    except BaseException:
+        # `args` holds the new process's environment (TEST_DATABASE_URL, its password): dropped
+        # from this frame before the error leaves it
+        args = ()
+        raise
+    if event == "subprocess.Popen":
         env = args[3]
-    elif event in ("os.posix_spawn", "os.exec") and len(args) >= 3:
-        env = args[2]
     elif event == "os.system":
         env = None
     else:
-        return
-    carried = _luxarch_test_db_carried()
+        env = args[2]
     # never let a repair stop a process from starting
     with contextlib.suppress(Exception):
         if env is None:
@@ -647,11 +987,12 @@ def install() -> None:
     _luxarch_test_db_scope()
     # a process the run started holds to the database the run fixed, whatever a test re-pointed
     # TEST_DATABASE_URL to before starting it
-    fixed = os.environ.get("LUXARCH_TEST_DB_TARGET") or os.environ.get(
-        "TEST_DATABASE_URL"
-    )
-    if not _LUXARCH_TEST_DB_AT_IMPORT and fixed:
-        _LUXARCH_TEST_DB_AT_IMPORT.append(fixed)
+    # recorded as its key, straight from the environment: no local holds a URL's text
+    if not _LUXARCH_TEST_DB_AT_IMPORT and os.environ.get("LUXARCH_TEST_DB_TARGET"):
+        _LUXARCH_TEST_DB_AT_IMPORT.append(
+            _luxarch_test_db_key_from_text(os.environ["LUXARCH_TEST_DB_TARGET"])
+        )
+    _luxarch_test_db_recorded()
     if not event.contains(Engine, "do_connect", _luxarch_test_db_check_do_connect):
         event.listen(
             Engine, "do_connect", _luxarch_test_db_check_do_connect, insert=True
@@ -675,8 +1016,11 @@ def refusals_directory() -> None:
         os.environ["LUXARCH_TEST_DB_REFUSALS"] = tempfile.mkdtemp(
             prefix="luxarch-test-db-refusals-"
         )
-    if _LUXARCH_TEST_DB_AT_IMPORT and not os.environ.get("LUXARCH_TEST_DB_TARGET"):
-        os.environ["LUXARCH_TEST_DB_TARGET"] = _LUXARCH_TEST_DB_AT_IMPORT[0]
+    if _LUXARCH_TEST_DB_AT_IMPORT:
+        # the run's database key, never its URL or credentials
+        os.environ["LUXARCH_TEST_DB_TARGET"] = _luxarch_test_db_said(
+            _LUXARCH_TEST_DB_AT_IMPORT[0]
+        )
     _luxarch_test_db_carried()
 
 

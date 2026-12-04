@@ -123,6 +123,8 @@ def _parse(raw: str) -> datetime | None:
     for fmt in (_STORAGE, "%Y-%m-%d %H:%M:%S"):
         try:
             return datetime.strptime(raw, fmt)  # noqa: DTZ007 - stored value is naive by definition
+        # swallowed-exceptions: the loop tries each storage format in turn, so a miss only moves
+        # to the next format; a value matching none returns None, and _shift leaves it unchanged
         except ValueError:
             continue
     return None

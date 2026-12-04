@@ -39,6 +39,7 @@ def delete_capture_files(file_info: list[dict[str, Any]]) -> tuple[int, int]:
     for thumb_dir, timestamps in timestamps_by_dir.items():
         try:
             entries = list(os.scandir(thumb_dir))
+        # swallowed-exceptions: a folder no thumbnail was ever cached in holds none to delete
         except FileNotFoundError:
             continue
         for entry in entries:

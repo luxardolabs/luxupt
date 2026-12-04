@@ -5,6 +5,7 @@
 {% from "macros/navigation.html" import page_header, breadcrumb, tab_nav, section, collapsible_section, pagination_controls %}
 {% from "macros/nav.html" import nav_logo, nav_link, nav_status, nav_action, nav_user %}
 {% from "macros/buttons.html" import primary, secondary %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="navigation" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Navigation</h2>
@@ -26,11 +27,7 @@
         {# ===== BREADCRUMB ===== #}
         <div>
             <p class="text-xs font-medium text-surface-200 uppercase mb-3">breadcrumb</p>
-            {{ breadcrumb([
-                {'label': 'Home', 'href': demo_urls.home},
-                {'label': 'Timelapses', 'href': demo_urls.timelapses},
-                {'label': 'Front Door'},
-            ]) }}
+            {{ breadcrumb(demo_breadcrumb_items) }}
         </div>
 
         {# ===== TAB NAV ===== #}
@@ -81,7 +78,7 @@
             {{ pagination_controls(demo_pagination, demo_urls.components, query_params={}) }}
         </div>
 
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Import &amp; Usage:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{% from "macros/navigation.html" import page_header, breadcrumb, tab_nav, pagination_controls %}
 
@@ -90,6 +87,6 @@
 {% endcall %}
 
 {{ pagination_controls(pagination, '/timelapses', query_params=request.query_params, target='content') }}{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
     </div>
 </div>

@@ -3,18 +3,6 @@
 {% from "macros/cards.html" import empty_state %}
 {% from "macros/badges.html" import chip %}
 
-{# Icon + accent colour per event kind #}
-{% set type_meta = {
-    'capture_success':     ('photo', 'success'),
-    'capture_failed':      ('x-circle-solid', 'danger'),
-    'camera_online':       ('signal', 'success'),
-    'camera_offline':      ('signal-slash', 'danger'),
-    'timelapse_started':   ('clock', 'primary'),
-    'timelapse_completed': ('film', 'primary'),
-    'timelapse_failed':    ('exclamation-triangle-solid', 'warning'),
-    'error':               ('exclamation-circle-solid', 'danger')
-} %}
-
 {% if activity_groups %}
 <div class="space-y-6">
     {% for group in activity_groups %}
@@ -28,12 +16,13 @@
 
         {# Rows for the day #}
         <div class="rounded-xl border border-surface-400/20 bg-surface-800/40 divide-y divide-surface-400/10">
-            {% for a in group['items'] %}
-            {% set meta = type_meta.get(a.activity_type|string, ('clipboard-document-list', 'muted')) %}
-            {% set c = meta[1] %}
+            {# Each entry: the activity row plus its icon and accent colour (from the view) #}
+            {% for entry in group['items'] %}
+            {% set a = entry.activity %}
+            {% set c = entry.color %}
             <div class="flex items-start gap-3 px-4 py-3 hover:bg-surface-700/30 transition-colors">
                 <span class="flex-shrink-0 flex items-center justify-center w-9 h-9 rounded-lg bg-{{ c }}-500/15 text-{{ c }}-400">
-                    {{ icon(meta[0], 'w-5 h-5') }}
+                    {{ icon(entry.icon_name, 'w-5 h-5') }}
                 </span>
                 <div class="flex-1 min-w-0">
                     {# Full message, shown inline and wrapped so it's readable AND selectable
@@ -55,7 +44,7 @@
 </div>
 
 <div class="mt-6">
-    {{ pagination_controls(pagination, feed_url, {"show": filters.show, "period": filters.period, "camera_id": filters.camera_id}, target="activity-feed") }}
+    {{ pagination_controls(pagination, feed_url, query_params, target="activity-feed") }}
 </div>
 {% else %}
 {{ empty_state('clipboard-document-list', 'No activity', 'No events match the current filters.') }}

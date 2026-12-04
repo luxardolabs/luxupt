@@ -3,7 +3,7 @@
 import secrets
 from datetime import datetime
 
-from sqlalchemy import Boolean, Index, Integer, String, false, func
+from sqlalchemy import Boolean, Index, Integer, String, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -39,6 +39,11 @@ class User(Base, TimestampMixin):
     )
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Whether this account may sign in: the admin-bootstrap sign-in reads it on the row it locks
+    # (FLEET-ADMIN-BOOTSTRAP-STANDARD). No page disables an account yet; every row is active.
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
     # Set on a seeded, reset or admin-assigned password: the next sign-in goes to the change form.
     must_change_password: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False

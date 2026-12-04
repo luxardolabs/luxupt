@@ -3,6 +3,7 @@
    ========================================================================= #}
 {% from "macros/buttons.html" import primary, primary_loading, secondary, success, danger, warning, ghost, icon_button, button_group, danger_confirm, icon_toggle_button, chip_button %}
 {% from "macros/icons.html" import icon, delete_icon_button %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="buttons" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Buttons</h2>
@@ -105,7 +106,7 @@
         </div>
 
         {# ===== DOUBLE-CLICK DELETE ===== #}
-        <div class="rounded-lg border border-danger-500/30 bg-danger-500/10 p-4">
+        {% call box(tone='danger') %}
             <p class="text-xs font-medium text-danger-400 uppercase mb-2">Destructive Actions - Double-Click to Confirm</p>
             <div class="bg-danger-500/10 border border-danger-500/30 rounded-lg p-3 mb-4">
                 <p class="text-xs font-bold text-danger-400">NO BROWSER POPUPS!</p>
@@ -114,16 +115,16 @@
             <p class="text-sm text-surface-200 mb-4">First click arms (glows), second click executes. No ugly browser modals.</p>
             <div class="flex flex-wrap gap-6 items-center">
                 <div class="text-center">
-                    {{ delete_icon_button(hx_delete='/example/delete/123', hx_target='body') }}
+                    {{ delete_icon_button(hx_delete=demo_timelapse_urls.delete, hx_target='body') }}
                     <p class="text-xs text-surface-200 mt-2">delete_icon_button</p>
                 </div>
                 <span class="text-sm text-surface-200">← Click once to arm, click again to execute</span>
             </div>
             <div class="mt-4 rounded-lg bg-surface-900/50 p-3">
                 <p class="text-xs text-surface-200 mb-2">Usage:</p>
-                <code class="text-xs text-primary-300">{% raw %}{{ delete_icon_button(hx_delete='/item/123', hx_target='#item-123', hx_swap='delete') }}{% endraw %}</code>
+                <code class="text-xs text-primary-300">{% raw %}{{ delete_icon_button(hx_delete=item.urls.delete, hx_target='#item-123', hx_swap='delete') }}{% endraw %}</code>
             </div>
-        </div>
+        {% endcall %}
 
         {# ===== LINKS AS BUTTONS ===== #}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -146,10 +147,10 @@
         </div>
 
         {# ===== BUTTON USAGE RULES ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-800/50 p-4">
+        {% call box(tone='nested') %}
             <p class="text-xs font-medium text-success-400 uppercase mb-4">Button Usage Rules</p>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="rounded-lg bg-success-500/10 border border-success-500/30 p-4">
+                {% call box(tone='success') %}
                     <p class="text-xs font-medium text-success-400 mb-2">DO</p>
                     <ul class="text-xs text-surface-200 space-y-1">
                         <li>• <code class="text-primary-300">primary</code> for main action (Save, Submit, Create)</li>
@@ -158,8 +159,8 @@
                         <li>• <code class="text-success-300">success</code> for Connect, Enable, Approve</li>
                         <li>• <code class="text-danger-300">danger</code> for Delete, Remove, Disconnect</li>
                     </ul>
-                </div>
-                <div class="rounded-lg bg-danger-500/10 border border-danger-500/30 p-4">
+                {% endcall %}
+                {% call box(tone='danger') %}
                     <p class="text-xs font-medium text-danger-400 mb-2">DON'T</p>
                     <ul class="text-xs text-surface-200 space-y-1">
                         <li>• Multiple primary buttons in the same row</li>
@@ -168,12 +169,12 @@
                         <li>• Custom colors - use the semantic variants</li>
                         <li>• Blue buttons - primary is magenta in this theme</li>
                     </ul>
-                </div>
+                {% endcall %}
             </div>
-        </div>
+        {% endcall %}
 
         {# ===== CODE EXAMPLE ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Import & Usage:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{% from "macros/buttons.html" import primary, secondary, ghost, danger %}
 
@@ -191,7 +192,7 @@
 
 {# Icon-only #}
 {{ icon_button('cog-6-tooth', 'Settings') }}{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
 
     </div>
 </div>

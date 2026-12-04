@@ -9,10 +9,9 @@
 {# Camera options from active cameras (camera_id -> friendly name) #}
 
 {# Event view: defaults to "Problems" (failures + errors); "All Events" or a
-   specific type also selectable. The specific types come from activity_type_options,
-   which the view derives from the ActivityType enum (single source of truth — the
-   list can't drift). The empty placeholder maps to Problems too. #}
-{% set show_options = [{"value": "all", "label": "All Events"}] + activity_type_options %}
+   specific type also selectable. show_options comes from the view, which derives
+   the types from the ActivityType enum (single source of truth — the list can't
+   drift). The empty placeholder maps to Problems too. #}
 
 {# Each filter HTMX-swaps the feed in place; hx_attrs keeps this macro-composed
    (no hand-rolled <form>). hx-include pulls every select on any change. #}

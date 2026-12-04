@@ -5,6 +5,7 @@
 {% from "macros/buttons.html" import primary, secondary, icon_button %}
 {% from "macros/cards.html" import section_card %}
 {% from "macros/panels.html" import panel_trigger, panel_shell, panel_section, panel_actions, panel_backdrop, panel_drawer, panel_header, panel_footer %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="panels" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Panels</h2>
@@ -95,27 +96,27 @@
 
                 <!-- Panel Anatomy -->
                 <div class="space-y-4">
-                    <div class="rounded-lg border border-primary-500/30 bg-primary-500/10 p-4">
+                    {% call box(tone='primary') %}
                         <p class="text-xs font-medium text-primary-400 uppercase mb-2">Header</p>
                         <p class="text-sm text-surface-200">Gradient background from primary, title + subtitle, close button</p>
                         <code class="text-xs text-primary-300 mt-2 block">bg-gradient-to-r from-primary-600/20</code>
-                    </div>
-                    <div class="rounded-lg border border-surface-400/30 bg-surface-800/50 p-4">
+                    {% endcall %}
+                    {% call box(tone='nested_strong') %}
                         <p class="text-xs font-medium text-white uppercase mb-2">Content</p>
                         <p class="text-sm text-surface-200">Scrollable area with section_card components</p>
                         <code class="text-xs text-primary-300 mt-2 block">flex-1 overflow-y-auto p-6 space-y-6</code>
-                    </div>
-                    <div class="rounded-lg border border-surface-400/30 bg-surface-800/50 p-4">
+                    {% endcall %}
+                    {% call box(tone='nested_strong') %}
                         <p class="text-xs font-medium text-white uppercase mb-2">Footer</p>
                         <p class="text-sm text-surface-200">Action buttons aligned right</p>
                         <code class="text-xs text-primary-300 mt-2 block">flex justify-end gap-3 border-t px-6 py-4</code>
-                    </div>
+                    {% endcall %}
                 </div>
             </div>
         </div>
 
         {# ===== PANEL COMPONENTS ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-800/50 p-4">
+        {% call box(tone='nested') %}
             <p class="text-xs font-medium text-warning-400 uppercase mb-4">Panel Component Classes</p>
             {% call data_table([{"label": "Component"}, {"label": "Key Classes"}], size='xs') %}
                     <tr>
@@ -139,7 +140,7 @@
                         <td class="py-3 font-mono text-primary-300">border-t border-surface-400/50 px-6 py-4</td>
                     </tr>
             {% endcall %}
-        </div>
+        {% endcall %}
 
         {# ===== PANEL TRIGGER ===== #}
         <div>
@@ -159,27 +160,27 @@
             <div>
                 <p class="text-xs font-medium text-surface-200 uppercase mb-3">Panel Width Options</p>
                 <div class="grid grid-cols-3 gap-3">
-                    <div class="text-center p-4 rounded-lg border border-surface-400/20 bg-surface-800/50">
+                    {% call box(tone='nested', extra_class='text-center') %}
                         <p class="text-sm font-medium text-white mb-1">Narrow</p>
                         <code class="text-xs text-primary-300">32rem</code>
                         <p class="text-[10px] text-surface-200 mt-1">Simple settings</p>
-                    </div>
-                    <div class="text-center p-4 rounded-lg border border-primary-500/30 bg-primary-500/10">
+                    {% endcall %}
+                    {% call box(tone='primary', extra_class='text-center') %}
                         <p class="text-sm font-medium text-white mb-1">Standard</p>
                         <code class="text-xs text-primary-300">44rem</code>
                         <p class="text-[10px] text-surface-200 mt-1">Default</p>
-                    </div>
-                    <div class="text-center p-4 rounded-lg border border-surface-400/20 bg-surface-800/50">
+                    {% endcall %}
+                    {% call box(tone='nested', extra_class='text-center') %}
                         <p class="text-sm font-medium text-white mb-1">Wide</p>
                         <code class="text-xs text-primary-300">56rem</code>
                         <p class="text-[10px] text-surface-200 mt-1">Detail views</p>
-                    </div>
+                    {% endcall %}
                 </div>
             </div>
 
             <div>
                 <p class="text-xs font-medium text-surface-200 uppercase mb-3">Panel Close Methods</p>
-                <div class="rounded-lg bg-surface-800/50 border border-surface-400/20 p-4">
+                {% call box(tone='nested') %}
                     <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>// Panel close is handled by JavaScript
 Panel.close();
 
@@ -188,12 +189,12 @@ Panel.close();
 
 // Click backdrop to close
 &lt;div id="panel-backdrop" onclick="Panel.close()"&gt;&lt;/div&gt;</code></pre>
-                </div>
+                {% endcall %}
             </div>
         </div>
 
         {# ===== CODE EXAMPLE ===== #}
-        <div class="rounded-lg border border-surface-400/20 bg-surface-900/50 p-4">
+        {% call box(tone='code') %}
             <p class="text-xs text-surface-200 mb-2">Panel Template Structure:</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>{% raw %}{# Panel partial loaded via HTMX #}
 {% from "macros/icons.html" import icon %}
@@ -234,7 +235,7 @@ Panel.close();
 
     &lt;/div&gt;
 &lt;/div&gt;{% endraw %}</code></pre>
-        </div>
+        {% endcall %}
 
     </div>
 </div>

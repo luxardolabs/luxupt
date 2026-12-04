@@ -1,4 +1,4 @@
-# luxarch:route-links asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit route-links`.
+# luxarch:route-links asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit route-links`.
 """The runtime net under fw.urls_from_route_names: template links and route names, against the LIVE
 route table.
 
@@ -8,7 +8,10 @@ static reader cannot follow (a loop, a factory, a plugin) is seen too. Two check
 
 - every literal `href` / `action` / `formaction` / `hx-*` path in a web template is served by a route
   for the method it sends (an `href` is a GET, a form's `action` its `method=`, `hx-post` a POST), slash
-  for slash (`/x/` against a route `/x` is a 307 and a lost POST body, so it fails too);
+  for slash (`/x/` against a route `/x` is a 307 and a lost POST body, so it fails too). A macro's
+  keyword named like an htmx attribute (`{{ select("c", hx_get="/x") }}`) is read as the attribute
+  the macro renders (`hx-get`). A Jinja comment `{# … #}` never renders, so Jinja's own lexer drops
+  it before the links are read;
 - every route name resolves to ONE path within its Starlette namespace (a sub-app mounted with
   `name="blog"` resolves as `blog:<name>`). `url_path_for` returns the first route with a name, so a name
   shared by a web page and an API endpoint sends the page's links to the API, with no error. FastAPI's
@@ -33,6 +36,11 @@ TEMPLATE_ROOTS: tuple[str, ...] = ("app/templates/web",)
 
 _LINK = re.compile(
     r"""\b(href|action|formaction|hx-(?:get|post|put|patch|delete|push-url|replace-url))\s*=\s*(["'])(/[^"'{]*)\2""",
+    re.IGNORECASE,
+)
+# `hx_get="/x"`: a macro keyword the macro renders as `hx-get` (an `href=` keyword is `_LINK`'s)
+_KWARG = re.compile(
+    r"""(?<![\w.])(hx_(?:get|post|put|patch|delete|push_url|replace_url))\s*=(?!=)\s*(["'])(/[^"'{]*)\2""",
     re.IGNORECASE,
 )
 _FORM_METHOD = re.compile(r"""\bmethod\s*=\s*["']?(\w+)""", re.IGNORECASE)
@@ -94,7 +102,7 @@ def _pattern(path: str) -> re.Pattern[str]:
 
 
 def _method(attr: str, line: str) -> str:
-    attr = attr.lower()
+    attr = attr.lower().replace("_", "-")
     if attr.startswith("hx-") and attr not in ("hx-push-url", "hx-replace-url"):
         return attr[3:].upper()
     if attr in ("action", "formaction"):
@@ -103,11 +111,38 @@ def _method(attr: str, line: str) -> str:
     return "GET"
 
 
+def _uncommented(source: str) -> str:
+    """The template with every Jinja comment blanked, on its own lines: Jinja's lexer (default
+    delimiters) splits the source, and every other token is kept as written. A template the lexer
+    refuses is read as written, so a link in it still counts."""
+    from jinja2 import Environment, TemplateSyntaxError
+
+    out: list[str] = []
+    line = 1
+    try:
+        for lineno, token, value in Environment(autoescape=True).lexer.tokeniter(
+            source, None
+        ):
+            if (
+                lineno > line
+            ):  # whitespace control (`{%-`) drops newlines; keep the lexer's count
+                out.append("\n" * (lineno - line))
+                line = lineno
+            if token in ("comment_begin", "comment", "comment_end"):
+                continue
+            out.append(value)
+            line += value.count("\n")
+    except TemplateSyntaxError:
+        return source
+    return "".join(out)
+
+
 def _links() -> Iterator[tuple[str, int, str, str]]:
     for root in TEMPLATE_ROOTS:
         for t in sorted((_REPO / root).rglob("*.html")):
-            for i, line in enumerate(t.read_text(encoding="utf-8").splitlines(), 1):
-                for m in _LINK.finditer(line):
+            text = _uncommented(t.read_text(encoding="utf-8"))
+            for i, line in enumerate(text.splitlines(), 1):
+                for m in (*_LINK.finditer(line), *_KWARG.finditer(line)):
                     link = m.group(3).split("#", 1)[0].split("?", 1)[0]
                     if link and not link.startswith(("//", "/static/")):
                         yield (

@@ -110,16 +110,16 @@ class MetricsCoreService:
             # Count by status. The rows are ALREADY loaded for total_cameras, so counting
             # three attributes off that one list is one round-trip; pushing each into its own
             # WHERE would be four, to serve a single Prometheus scrape.
-            # post-db-filter: counted off an already-loaded result set, not a second query
+            # post-db-filter: counted off an already-loaded result set, not a second query (added 2026-09-08)
             active_cameras = sum(1 for c in cameras if c.is_active) if cameras else 0
-            # post-db-filter: same result set as active_cameras above
+            # post-db-filter: same result set as active_cameras above (added 2026-09-08)
             connected_cameras = (
-                # post-db-filter: same already-loaded result set as active_cameras
+                # post-db-filter: same already-loaded result set as active_cameras (added 2026-09-08)
                 sum(1 for c in cameras if c.is_connected) if cameras else 0
             )
-            # post-db-filter: same result set as active_cameras above
+            # post-db-filter: same result set as active_cameras above (added 2026-09-08)
             recording_cameras = (
-                # post-db-filter: same already-loaded result set as active_cameras
+                # post-db-filter: same already-loaded result set as active_cameras (added 2026-09-08)
                 sum(1 for c in cameras if c.is_recording) if cameras else 0
             )
 

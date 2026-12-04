@@ -293,6 +293,10 @@ EXPECT_5XX: frozenset[str] = frozenset(
         # the lifespan in tests would reach the real Protect API. tests/integration/
         # test_pages_render.py::test_health_responds asserts 200-or-503 for this reason.
         "/health",
+        # The container healthcheck's route answers 503 when the database does not answer:
+        # tests/integration/test_sign_in_readiness_and_error_logs.py drives that 503 deliberately
+        # (a silent database_ready) and asserts the 200 on a working database beside it.
+        "/health/ready",
     }
 )
 

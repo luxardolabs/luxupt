@@ -10,12 +10,19 @@ from sqlalchemy import Enum as SAEnum
 
 
 def str_enum(enum_cls: type[StrEnum], length: int = 32) -> SAEnum:
-    """VARCHAR-backed SQLAlchemy Enum type storing member *values* (not names)."""
+    """VARCHAR-backed SQLAlchemy Enum type storing member *values* (not names).
+
+    validate_strings: a string outside the enum is refused at bind time instead of being stored,
+    where every later read of the row would raise LookupError (fw.enum_validates_strings). A
+    comparison against a non-member raises the same way, so filters on these columns stay
+    enum-typed.
+    """
     return SAEnum(
         enum_cls,
         values_callable=lambda e: [m.value for m in e],
         native_enum=False,
         length=length,
+        validate_strings=True,
     )
 
 

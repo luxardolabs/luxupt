@@ -18,14 +18,14 @@ declared = [
 # Ubiquiti controls the set and can extend it in any firmware release; the app only
 # stores and displays them, never branches on members beyond state == "CONNECTED".
 enum_freetext_columns = [
-  { path = "app/models/camera_model.py", column = "state", evidence = "Protect API camera state, vendor-defined set (only CONNECTED is tested; unknown states must not be rejected)" },
-  { path = "app/models/camera_model.py", column = "video_mode", evidence = "Protect API videoMode, vendor-defined set, stored/displayed only" },
-  { path = "app/models/camera_model.py", column = "hdr_type", evidence = "Protect API hdrType, vendor-defined set, stored/displayed only" },
+  { added = "2026-07-16", reviewed = "2026-12-04", path = "app/models/camera_model.py", column = "state", evidence = "Protect API camera state, vendor-defined set: Camera.from_api_response stores camera_data['state'] as sent, and only == 'CONNECTED' is ever compared; unknown states must not be rejected (still so at 73b28e30ab)" },
+  { added = "2026-07-16", reviewed = "2026-12-04", path = "app/models/camera_model.py", column = "video_mode", evidence = "Protect API videoMode, vendor-defined set: stored from camera_data['videoMode'] and displayed, never branched on (still so at 73b28e30ab)" },
+  { added = "2026-07-16", reviewed = "2026-12-04", path = "app/models/camera_model.py", column = "hdr_type", evidence = "Protect API hdrType, vendor-defined set: stored from camera_data['hdrType'] and displayed, never branched on (still so at 73b28e30ab)" },
 ]
 enum_dto_freetext = [
-  { path = "app/schemas/camera_schema.py", field = "state", evidence = "mirrors Camera.state vendor pass-through (see enum_freetext_columns)" },
-  { path = "app/schemas/camera_schema.py", field = "video_mode", evidence = "mirrors Camera.video_mode vendor pass-through" },
-  { path = "app/schemas/camera_schema.py", field = "hdr_type", evidence = "mirrors Camera.hdr_type vendor pass-through" },
+  { added = "2026-07-16", reviewed = "2026-12-04", path = "app/schemas/camera_schema.py", field = "state", evidence = "mirrors Camera.state, the vendor pass-through above (still so at 73b28e30ab)" },
+  { added = "2026-07-16", reviewed = "2026-12-04", path = "app/schemas/camera_schema.py", field = "video_mode", evidence = "mirrors Camera.video_mode, the vendor pass-through above (still so at 73b28e30ab)" },
+  { added = "2026-07-16", reviewed = "2026-12-04", path = "app/schemas/camera_schema.py", field = "hdr_type", evidence = "mirrors Camera.hdr_type, the vendor pass-through above (still so at 73b28e30ab)" },
 ]
 # Transaction owners (fw.no_redundant_commit) — owner-declared 2026-07-16, LUXUPT-30.
 # luxupt is a hybrid: alongside the FastAPI monitor it runs long-lived worker loops

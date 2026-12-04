@@ -67,9 +67,12 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/luxupt
 
-# Install runtime dependencies (cacheable - no ARGs yet). `apt-get upgrade` pulls the base
-# image's OS packages (openssl, libssl, pcre2, ...) up to their fixed versions: the base tag lags
-# its own security updates, and luxaudit's image leg reds every fixable HIGH/CRITICAL it ships.
+# Install runtime dependencies. `apt-get upgrade` pulls the base image's OS packages (openssl,
+# libssl, pcre2, ...) up to their fixed versions: the base tag lags its own security updates, and
+# luxaudit's image leg reds every fixable HIGH/CRITICAL it ships. OS_UPGRADE_DATE (the image block
+# passes today's UTC date) rebuilds this layer on the first build of each day instead of serving it
+# from the cache as first built (repo.os_packages_refreshed).
+ARG OS_UPGRADE_DATE
 RUN apt-get update && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
     ffmpeg \
@@ -115,6 +118,8 @@ COPY --from=builder /app/app ./app
 # context can overwrite it (fw.generated_assets_built_in_image).
 COPY --chmod=644 --from=css /build/app/static/css/app.css ./app/static/css/app.css
 COPY --chmod=755 entrypoint.sh ./
+# The fleet's one Python healthcheck probe (`luxarch --emit healthcheck`), at the path compose runs.
+COPY --chmod=644 scripts/healthcheck.py /app/scripts/healthcheck.py
 
 # Create output directories
 RUN mkdir -p output/images output/videos && \
@@ -127,19 +132,25 @@ RUN /app/.venv/bin/python -m pip uninstall -y pip && python -m pip uninstall -y 
 # Add virtual environment to PATH
 ENV PATH="/app/.venv/bin:$PATH"
 
+# Bytecode, compiled once here (repo.python_bytecode_compiled): Poetry installs without compiling,
+# and the runtime user cannot write __pycache__, so every process would recompile its imports. The
+# installed packages report a file that does not compile without failing on it, as pip does; the
+# app's own code must compile.
+RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" || true; python -m compileall -q -j 0 /app
+
 # Switch to non-root user
 USER appuser
 
-# Health check - uses the /health/live endpoint for liveness
-# start-period allows time for database init and camera discovery
+# Readiness: /health/ready asks the database and answers 503 when it cannot, through the fleet's
+# one Python probe. start-period allows time for the database wait and camera discovery.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-  CMD python -c "import httpx; r = httpx.get('http://localhost:${WEB_PORT:-8080}/health/live', timeout=5); exit(0 if r.status_code == 200 else 1)"
+  CMD ["python", "-I", "-S", "/app/scripts/healthcheck.py", "http", "/health/ready"]
 
 # Default environment (can be overridden)
-# WEB_PORT: Port to listen on (default 8080)
-# UVICORN_RELOAD: Set to "true" for hot reload in dev (default false)
+# WEB_PORT: Port to listen on (default 8080); PORT: the port the healthcheck probe asks (the same)
 # LOG_LEVEL: DEBUG, INFO, WARNING, ERROR (default INFO)
-ENV WEB_PORT=8080
+ENV WEB_PORT=8080 \
+    PORT=8080
 
 # Run via entrypoint script which builds uvicorn command from env vars
 # CLI commands available via: docker exec <container> python -m app.main <command>

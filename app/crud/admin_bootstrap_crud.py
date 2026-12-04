@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap-crud asset v8 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-crud`.
+# luxarch:admin-bootstrap-crud asset v9 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-crud`.
 """The user-table half of the admin bootstrap. `luxarch --emit admin-bootstrap-crud`.
 
 Drop this in at `app/crud/admin_bootstrap_crud.py`. It is the ONLY module of the bootstrap that
@@ -20,6 +20,17 @@ v3: every password set (a recovery reset, a change) ends the user's other sessio
 `_end_sessions` (FLEET-AUTH-SESSION-STANDARD §2.5): an owner resets because someone else got in, and
 v2 left that someone signed in. On SQLite, `lock_first_boot` takes the database's write lock: v2's
 lock was PostgreSQL-only, so two concurrent `/setup` submissions both saw zero users.
+
+v9: `_end_sessions` runs after the set has read the user under its row lock
+(`get_by_login_for_update`), which the app's sign-in reads through too, so whatever it does there
+sees every sign-in that committed first. Its cut-off must be read THERE: the database's `now()` is
+the transaction's START, before the lock (and before the new hash was computed), so a sign-in that
+commits in between carries a later stamp and survives the change (escalated: v8's region comment
+recommended `func.now()` for database-stamped sessions). An app with a session table ends the
+user's rows under the lock instead (revoke or delete them). The lock protects the change only if
+the sign-in takes it too, so the app's login calls `AdminBootstrapCoreService.sign_in`, which
+checks the password on the locked row; the unlocked read is `get_by_login_unlocked_not_for_sign_in`,
+named for what it must not back.
 """
 
 from __future__ import annotations
@@ -30,11 +41,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # isort: split
 # --- EDIT THIS: your user model. The fleet home is app/models/user_model.py, class User. The
 # datetime import is the default `_end_sessions` body's: delete it if you replace that body.
-from app.models.user_model import User, new_session_version
+from app.models import user_model
+from app.models.user_model import new_session_version
+
+# Bound here, not imported: the core annotates sign_in's return as `admin_bootstrap_crud.User`, and
+# the fleet's mypy does not re-export a name a module only imports.
+User = user_model.User
 
 # Any constant works. It names the PostgreSQL advisory lock that serialises first-boot creation, so
 # two workers (or two replicas) starting on an empty database cannot both create a first admin.
 _FIRST_BOOT_LOCK = 7_310_412_908_311_525_401
+
+
+# --- EDIT THIS: a login as the lookup below compares it: the exact text by default. The sign-in
+# throttle keys an unknown login on it, so a spelling the lookup treats as the same login shares its
+# count. An app whose lookup ignores case returns `login.casefold()` here and compares the casefolded
+# column below: edit the two together.
+def login_key(login: str) -> str:
+    # The lookup below compares the login stripped, so ` bob` and `bob` are one login and share a count.
+    return login.strip()
 
 
 # --- EDIT THIS: the condition that finds a user by what they sign in with (the core's LOGIN_KIND:
@@ -42,7 +67,7 @@ _FIRST_BOOT_LOCK = 7_310_412_908_311_525_401
 def _login_matches(login: str) -> ColumnElement[bool]:
     # Logins are stored stripped (one per stripped spelling), so a login typed with whitespace
     # around it matches its stored login, as everywhere else in this app (user_crud.login_matches).
-    matches: ColumnElement[bool] = User.username == login.strip()
+    matches: ColumnElement[bool] = User.username == login_key(login)
     return matches
 
 
@@ -74,6 +99,26 @@ async def _end_sessions(db: AsyncSession, user: User) -> None:
     user.session_version = new_session_version()
     await db.flush()
     await db.refresh(user)
+
+
+# --- EDIT THIS: whether this account may sign in at all: the standard's `is_active` column, which
+# the user model must map (FLEET-ADMIN-BOOTSTRAP-STANDARD). A model without it refuses every
+# sign-in loudly, never silently lets a disabled account in.
+def may_sign_in(user: User) -> bool:
+    if "is_active" not in User.__mapper__.column_attrs:
+        raise RuntimeError(
+            "admin bootstrap: the user model maps no `is_active` column, so a disabled account "
+            "cannot be told apart. Map it (FLEET-ADMIN-BOOTSTRAP-STANDARD), or decide it your "
+            "app's way in the `may_sign_in` EDIT THIS region of app/crud/admin_bootstrap_crud.py"
+        )
+    active: bool = user.is_active
+    return active
+
+
+# --- EDIT THIS: the account's stable identity (its primary key): the sign-in throttle's key.
+def identity_of(user: User) -> object:
+    ident: object = user.id
+    return ident
 
 
 # --- EDIT THIS: the stored hash, for checking the current password on a change.
@@ -108,7 +153,15 @@ async def count_users(db: AsyncSession) -> int:
     return (await db.scalar(select(func.count()).select_from(User))) or 0
 
 
-async def get_by_login(db: AsyncSession, login: str) -> User | None:
+async def get_by_login_unlocked_not_for_sign_in(
+    db: AsyncSession, login: str
+) -> User | None:
+    """The user, read WITHOUT the row lock: the core's own reads that check no password (whether
+    a change is forced, the lockout's count before a change locks the row). Never check a password
+    on what it returns: a sign-in verified on an unlocked read issues its session after a reset
+    that landed meanwhile ended the user's sessions. Sign in through
+    `AdminBootstrapCoreService.sign_in` (v9: this was `get_by_login`, which read as the sign-in's
+    lookup)."""
     return (await db.scalars(select(User).where(_login_matches(login)))).first()
 
 
@@ -148,6 +201,15 @@ async def add_admin(
     db.add(user)
     await db.flush()
     return user
+
+
+async def rehash(db: AsyncSession, user: User, password_hash: str) -> None:
+    """Replace a stored hash made at an older cost with `password_hash` of the same password, on a
+    sign-in: the forced-change flag and every session are left as they are."""
+    _store_password(
+        user, password_hash, must_change_password=password_change_required(user)
+    )
+    await db.flush()
 
 
 async def set_password(

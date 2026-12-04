@@ -27,6 +27,7 @@ from app.core import config
 from app.crud.user_crud import user_crud
 from app.db.database import get_db_context
 from app.models.user_model import User
+from app.services.core.admin_bootstrap_core_service import AdminBootstrapCoreService
 from app.services.views.admin_bootstrap_view_service import AdminBootstrapViewService
 from app.utils.password_hash import hash_password, verify_password
 from app.web.rate_limit import client_ip
@@ -82,26 +83,6 @@ class AuthService:
     def get_password_hash(password: str) -> str:
         """Hash a password."""
         return hash_password(password)
-
-    @staticmethod
-    async def authenticate_user_db(
-        db: AsyncSession, username: str, password: str
-    ) -> tuple[bool, int | None]:
-        """Authenticate user credentials against database.
-
-        Returns (success, user_id) tuple. user_id is set on successful auth.
-        """
-        user = await user_crud.authenticate(db, username, password)
-        if user:
-            return True, user.id
-        return False, None
-
-    @staticmethod
-    async def authenticate_user(
-        db: AsyncSession, username: str, password: str
-    ) -> tuple[bool, int | None]:
-        """Authenticate user credentials against the users table."""
-        return await AuthService.authenticate_user_db(db, username, password)
 
     @staticmethod
     def create_access_token(
@@ -238,9 +219,13 @@ async def login(
     # (app/web/rate_limit.py), which refuses with a 429. This only logs the address.
     address = client_ip(request)
 
-    success, user_id = await AuthService.authenticate_user(db, username, password)
+    # THE sign-in (FLEET-ADMIN-BOOTSTRAP-STANDARD): the password is checked on the row it locks, so
+    # a recovery reset that lands meanwhile refuses this sign-in or ends the session issued here.
+    # Logins are stored stripped, and sign-in accepts any whitespace around one (user_model's
+    # LOGIN_WHITESPACE is str.strip's set): strip before the core's length bound reads it.
+    user = await AdminBootstrapCoreService().sign_in(db, username.strip(), password)
 
-    if not success or user_id is None:
+    if user is None:
         # Never what was typed: a password typed into the username field would be written here,
         # at any length the client chose.
         logger.warning("Failed login attempt", extra={"client_ip": address})
@@ -255,7 +240,7 @@ async def login(
             ),
         )
 
-    signed_in = await user_crud.update_last_login(db, user_id)
+    signed_in = await user_crud.update_last_login(db, user.id)
     if signed_in is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
 

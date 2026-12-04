@@ -2,10 +2,10 @@
 
 `luxarch --doc FLEET-RATE-LIMIT-STANDARD` is the spec; the four decisions it leaves to the repo:
 
-* **It refuses.** A limit that is hit raises ``RateLimitExceeded``, which
-  ``rate_limit_exceeded_handler`` turns into a 429 with ``Retry-After`` (§1.1).
-* **State is per-process memory, on purpose** (§1.2). luxupt runs ONE uvicorn worker
-  (``UVICORN_WORKERS`` defaults to 1 and no deployment raises it) and has no Redis, so a
+* **It refuses.** A limit that is hit raises ``RateLimitExceeded``, which the emitted exception
+  handler turns into a 429 with ``Retry-After`` (§1.1), as app/web/error_pages.py renders it.
+* **State is per-process memory, on purpose** (§1.2). luxupt runs ONE uvicorn process
+  (entrypoint.sh starts no workers) and has no Redis, so a
   process-local store is the shared state. Raising the worker count multiplies every limit by
   it: move the store to Redis first (``storage_uri``).
 * **The key is the real client** (§1.3). The app is ``expose``-only behind nginx, which
@@ -17,12 +17,8 @@
   OPEN.
 """
 
-from typing import cast
-
-from fastapi import Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi import Request
 from slowapi import Limiter
-from slowapi.errors import RateLimitExceeded
 
 from app.core import config
 
@@ -43,38 +39,3 @@ def client_ip(request: Request) -> str:
 
 
 limiter = Limiter(key_func=client_ip)
-
-
-async def rate_limit_exceeded_handler(request: Request, exc: Exception) -> Response:
-    """Refuse an over-limit request: 429 + Retry-After. The login form gets its own page back;
-    any other limited form (/setup, /account/password) gets a plain message, never the login page."""
-    if not isinstance(exc, RateLimitExceeded):
-        raise exc
-    # slowapi always attaches the Limit it refused on; the window is the honest upper bound.
-    retry_after = (
-        exc.limit.limit.get_expiry()
-        if exc.limit is not None
-        else config.WEB_LOGIN_RATE_WINDOW_SECONDS
-    )
-    if request.url.path != request.app.url_path_for("pages.login_page"):
-        refused: Response = HTMLResponse(
-            f"Too many attempts. Please wait {retry_after} seconds and try again.",
-            status_code=429,
-        )
-        refused.headers["Retry-After"] = str(retry_after)
-        return refused
-    templates = request.app.state.templates
-    response = cast(
-        Response,
-        templates.TemplateResponse(
-            request,
-            "pages/login.html",
-            {
-                "success": None,
-                "error": f"Too many login attempts. Please wait {retry_after} seconds.",
-            },
-            status_code=429,
-        ),
-    )
-    response.headers["Retry-After"] = str(retry_after)
-    return response

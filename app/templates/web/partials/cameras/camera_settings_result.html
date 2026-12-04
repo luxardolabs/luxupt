@@ -11,8 +11,7 @@
    than by adding six keys to each of seven call sites. A caller still says which state it
    is by passing that state's flag; everything it does not pass is simply absent.
 #}
-{% from "macros/alerts.html" import alert_block %}
-{% from "macros/icons.html" import icon %}
+{% from "macros/alerts.html" import alert, alert_block %}
 
 {% set success = success | default(false) %}
 {% set detecting = detecting | default(false) %}
@@ -30,16 +29,7 @@
 {% endcall %}
 <div data-init="panel-result-close" data-init-delay="1500" class="hidden"></div>
 {% elif detecting %}
-{# Custom detecting state with spinner - not using macro due to animated icon #}
-<div class="rounded-lg border border-info-500/30 bg-info-500/10 p-4">
-    <div class="flex items-center gap-3">
-        {{ icon('arrow-path', 'w-6 h-6 text-info-400 animate-spin') }}
-        <div>
-            <p class="font-medium text-info-300">Detecting capabilities...</p>
-            <p class="text-sm text-info-200 mt-1">Testing API and RTSP capture methods</p>
-        </div>
-    </div>
-</div>
+{{ alert('Testing API and RTSP capture methods', type="info", title="Detecting capabilities...", icon_name='arrow-path', spin=true) }}
 {% elif detected %}
 {% call alert_block(type="success", title="Detection complete") %}
 <div class="space-y-0.5">

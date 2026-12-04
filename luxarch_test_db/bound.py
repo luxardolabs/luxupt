@@ -1,4 +1,4 @@
-# luxarch:test-db-bound-plugin asset v2 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-bound-plugin`.
+# luxarch:test-db-bound-plugin asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-bound-plugin`.
 """The suite's database, asked of the running suite: every test on its throwaway database, in one
 rolled-back transaction.
 
@@ -54,11 +54,13 @@ What it does:
   `binds=` mapping. The tests run on function-scoped event loops (the canonical pytest config).
 - Under `pytest -n` each worker runs on its own database, `<db>_<worker>`, and this module creates
   it: before the first test, the session fixture `luxarch_worker_database`, in a process xdist
-  started as a worker, connects to the same server's maintenance database (`postgres`) through
-  TEST_DATABASE_URL's own driver, confirms the server is the test stack's, runs `DROP DATABASE IF
-  EXISTS` and `CREATE DATABASE` for that one name, then disposes the engine. The suite's own session
-  fixture then builds the schema in it, and requests `luxarch_worker_database` so it runs after. A
-  serial run, and a SQLite one, create nothing.
+  started as a worker, connects to the same server's maintenance database (`postgres`) with the
+  worker's own TEST_DATABASE_URL (its driver and credentials), confirms the server is the test
+  stack's, runs `DROP DATABASE IF EXISTS` and `CREATE DATABASE` for that one name, then disposes the
+  engine. A worker whose TEST_DATABASE_URL names another database than the run's (any
+  server-choosing parameter added, such as a `hostaddr`) creates nothing and fails. The suite's own
+  session fixture then builds the schema in it, and requests `luxarch_worker_database` so it runs
+  after. A serial run, and a SQLite one, create nothing.
 - At the end of the session it fails the run if any connection was refused, in this process or in
   one it started, or if any engine still alive is on another database (a lifespan's SessionLocal, a
   module-level engine the app uses directly). An xdist worker hands that back to the controller as
@@ -97,7 +99,8 @@ import inspect
 import os
 import re
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from typing import Any, cast
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pytest
@@ -117,9 +120,12 @@ from .identity import (
     _luxarch_test_db_is_postgres,
     _luxarch_test_db_key,
     _luxarch_test_db_logged,
+    _luxarch_test_db_now,
     _luxarch_test_db_pg,
+    _luxarch_test_db_said,
     _luxarch_test_db_scope,
     _luxarch_test_db_target,
+    _LuxarchTestDbKey,
     install,
     refusals_directory,
     report,
@@ -208,21 +214,32 @@ def configure(app: str, dependency: str, factory: str) -> None:
 
 
 def _luxarch_test_db_load(path: str) -> object:
+    """The object `path` (`module:attribute.attribute`) names. What it walks through (a sessionmaker,
+    which prints its engine's URL, a password in its query too) is in no local of this frame when a
+    lookup fails."""
+    obj: object = None
+    try:
+        mod, _, attr = path.partition(":")
+        if not attr:
+            raise ValueError(f"expected 'module:attribute', got {path!r}")
+        obj = importlib.import_module(mod)
+        for part in attr.split("."):
+            obj = getattr(obj, part)
+        return obj
+    finally:
+        obj = None
 
-    mod, _, attr = path.partition(":")
-    if not attr:
-        raise ValueError(f"expected 'module:attribute', got {path!r}")
-    obj: object = importlib.import_module(mod)
-    for part in attr.split("."):
-        obj = getattr(obj, part)
-    return obj
 
-
-def _luxarch_test_db_repointed(now: str) -> bool:
-    """TEST_DATABASE_URL now names another database than it did when the block read it (compared as
-    read, before any xdist worker's suffix)."""
-    first = _LUXARCH_TEST_DB_AT_IMPORT[0] if _LUXARCH_TEST_DB_AT_IMPORT else ""
-    return bool(first) and _luxarch_test_db_key(now) != _luxarch_test_db_key(first)
+def _luxarch_test_db_repointed() -> _LuxarchTestDbKey | None:
+    """The database TEST_DATABASE_URL now names when it is another than the one it named when the
+    block read it (both keys, compared before any xdist worker's suffix); None when it is not. No
+    local holds a URL's text."""
+    if not _LUXARCH_TEST_DB_AT_IMPORT:
+        return None
+    now = _luxarch_test_db_now()
+    if now is None or now == _LUXARCH_TEST_DB_AT_IMPORT[0]:
+        return None
+    return now
 
 
 def _luxarch_test_db_tmp_base() -> str:
@@ -235,9 +252,7 @@ def _luxarch_test_db_tmp_base() -> str:
     return os.path.realpath(str(base)) if base is not None else ""
 
 
-def _luxarch_test_db_ok(
-    got: tuple[str, str | None, int | None, str | None] | None,
-) -> bool:
+def _luxarch_test_db_ok(got: _LuxarchTestDbKey | None) -> bool:
     """`got` is the run's database: the one TEST_DATABASE_URL named, or, for SQLite, a file made for
     the run: in that file's own directory (made for the run, `tempfile.mkdtemp()`), or under this
     run's `tmp_path` base (a per-test copy of the migrated template)."""
@@ -259,14 +274,39 @@ def _luxarch_test_db_ok(
 
 def _luxarch_test_db_bind_url(session: object) -> object:
     """The URL a session's bind is on, whether it is bound to an Engine or to a Connection (the
-    transactional-test fixture: `Session(bind=connection)`)."""
-    getter = getattr(session, "get_bind", None)
-    bind = getter() if callable(getter) else None
-    url = getattr(bind, "url", None)
-    if url is None:
-        url = getattr(getattr(bind, "engine", None), "url", None)
-    # None: no bind at all (a test's recording fake), which is no database, so nothing to judge
-    return url
+    transactional-test fixture: `Session(bind=connection)`). The bind, an Engine that prints its
+    URL (a password in its query too), is dropped from this frame before anything raises past it."""
+    bind: object = None
+    url: object = None
+    try:
+        getter = getattr(session, "get_bind", None)
+        bind = getter() if callable(getter) else None
+        url = getattr(bind, "url", None)
+        if url is None:
+            url = getattr(getattr(bind, "engine", None), "url", None)
+        # None: no bind at all (a test's recording fake), which is no database, so nothing to judge
+        return url
+    finally:
+        bind = url = None
+
+
+def _luxarch_test_db_key_of(url: object) -> _LuxarchTestDbKey | None:
+    """The key of `url` (None: no URL at all), taken in this frame alone: a URL prints a password in
+    its query, and the frame that judges the key never holds it."""
+    try:
+        return _luxarch_test_db_key(url) if url is not None else None
+    finally:
+        url = None
+
+
+def _luxarch_test_db_url_key(holder: object) -> _LuxarchTestDbKey | None:
+    """The key of the database `holder` (an engine) is on (None: it has no URL), with no local of
+    this frame holding the engine or its URL past it: an Engine prints its URL, a password in its
+    query too."""
+    try:
+        return _luxarch_test_db_key_of(getattr(holder, "url", None))
+    finally:
+        holder = None
 
 
 def _luxarch_test_db_files(dbapi_conn: object) -> list[str]:
@@ -287,12 +327,21 @@ def _luxarch_test_db_files(dbapi_conn: object) -> list[str]:
         name, file = str(row[1]), str(row[2] or "")
         if name == "temp" or (not file and name != "main"):
             continue
-        got = ("sqlite", None, None, os.path.realpath(file) if file else ":memory:")
+        got: _LuxarchTestDbKey = (
+            "sqlite",
+            None,
+            None,
+            os.path.realpath(file) if file else ":memory:",
+            (),
+        )
         if not _luxarch_test_db_ok(got):
-            out.append(f"{name} {got}")
+            out.append(f"{name} {_luxarch_test_db_said(got)}")
         elif file and os.path.exists(file) and os.stat(file).st_nlink > 1:
             # a hard link in the run's directory is another file's bytes under a new name
-            out.append(f"{name} {got} (hard-linked: another name holds the same file)")
+            out.append(
+                f"{name} {_luxarch_test_db_said(got)} (hard-linked: another name holds the "
+                "same file)"
+            )
     return out
 
 
@@ -315,7 +364,7 @@ def _luxarch_test_db_attach_ok(file: object) -> bool:
     if name in ("", ":memory:"):
         return True
     path = os.path.realpath(name)
-    if not _luxarch_test_db_ok(("sqlite", None, None, path)):
+    if not _luxarch_test_db_ok(("sqlite", None, None, path, ())):
         return False
     return not (os.path.exists(path) and os.stat(path).st_nlink > 1)
 
@@ -450,7 +499,7 @@ class _LuxarchTestDbDriver:
             )
         if bad:
             conn.close()
-            what = f"a SQLite connection on {', '.join(bad)}, not the TEST_DATABASE_URL database {want}"
+            what = f"a SQLite connection on {', '.join(bad)}, not the TEST_DATABASE_URL database {_luxarch_test_db_said(want)}"
             _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
             raise AssertionError(f"luxarch test-db-bound: refused {what}")
         return conn
@@ -483,14 +532,16 @@ def _luxarch_test_db_listen() -> None:
     """Refuse, and record, every connection an engine opens to another database."""
 
     def _check(conn: object) -> None:
-        engine = getattr(conn, "engine", None)
-        if any(engine is a for a in _LUXARCH_TEST_DB_CREATING):
+        # the engine is never a local here: an Engine prints its URL, a password in its query too
+        if any(getattr(conn, "engine", None) is a for a in _LUXARCH_TEST_DB_CREATING):
             return
-        url = getattr(engine, "url", None)
         want = _luxarch_test_db_target()
-        got = _luxarch_test_db_key(url) if url is not None else None
+        got = _luxarch_test_db_url_key(getattr(conn, "engine", None))
         if not _luxarch_test_db_ok(got):
-            what = f"a connection to {got}, not the TEST_DATABASE_URL database {want}"
+            what = (
+                f"a connection to {_luxarch_test_db_said(got)}, not the TEST_DATABASE_URL "
+                f"database {_luxarch_test_db_said(want)}"
+            )
             _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
             raise AssertionError(f"luxarch test-db-bound: refused {what}")
 
@@ -502,7 +553,7 @@ def _luxarch_test_db_listen() -> None:
             return
         bad = _luxarch_test_db_files(dbapi_conn)
         if bad:
-            what = f"a driver connection on {', '.join(bad)}, not the TEST_DATABASE_URL database {want}"
+            what = f"a driver connection on {', '.join(bad)}, not the TEST_DATABASE_URL database {_luxarch_test_db_said(want)}"
             _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
             raise AssertionError(f"luxarch test-db-bound: refused {what}")
 
@@ -523,7 +574,7 @@ def _luxarch_test_db_listen() -> None:
             )
             target = named.group(1).replace("''", "'") if named else None
             if target is None or not _luxarch_test_db_attach_ok(target):
-                what = f"an ATTACH or VACUUM INTO ({str(statement)[:80]!r}): the run's database is {want}"
+                what = f"an ATTACH or VACUUM INTO ({str(statement)[:80]!r}): the run's database is {_luxarch_test_db_said(want)}"
                 _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
                 raise AssertionError(f"luxarch test-db-bound: refused {what}")
         pooled = getattr(conn, "connection", None)
@@ -532,8 +583,17 @@ def _luxarch_test_db_listen() -> None:
     def _check_held(dbapi_conn: object, *_: object) -> None:
         # a test runs in one transaction: any other connection the pool hands out meanwhile is code
         # that opens its own connection instead of a session from the app's factory, and it commits
-        # outside the rollback
-        if _LUXARCH_TEST_DB_HELD and dbapi_conn is not _LUXARCH_TEST_DB_HELD[0]:
+        # outside the rollback. The driver connection prints its settings (psycopg2's, an
+        # `sslpassword` among them): in no local of this frame when the refusal raises
+        try:
+            other = (
+                bool(_LUXARCH_TEST_DB_HELD)
+                and dbapi_conn is not _LUXARCH_TEST_DB_HELD[0]
+            )
+        finally:
+            dbapi_conn = None
+            _ = ()
+        if other:
             what = (
                 "a connection outside the test's rolled-back transaction: code that opens its own "
                 f"connection or engine instead of a session from {TEST_DB_SESSION_FACTORY}"
@@ -611,34 +671,41 @@ def _luxarch_test_db_listen() -> None:
 
 
 def _luxarch_test_db_session_url(dep: object) -> object:
-    """The URL of the engine behind the session `dep` hands a route."""
+    """The URL of the engine behind the session `dep` hands a route. `dep` (an app's override, which
+    may hold an engine: a `functools.partial`) is dropped from this frame, and from the ones below
+    it, before anything raises past it."""
 
-    if not callable(dep):
-        raise AssertionError(f"{TEST_DB_SESSION_DEPENDENCY} is not callable")
-    if inspect.isasyncgenfunction(dep):
+    try:
+        if not callable(dep):
+            raise AssertionError(f"{TEST_DB_SESSION_DEPENDENCY} is not callable")
+        if inspect.isasyncgenfunction(dep):
 
-        async def _take() -> object:
-            agen = dep()
+            async def _take() -> object:
+                agen = cast("Callable[..., Any]", dep)()
+                try:
+                    session = await agen.__anext__()
+                    return _luxarch_test_db_bind_url(session)
+                finally:
+                    await agen.aclose()
+
+            return asyncio.run(_take())
+        if inspect.isgeneratorfunction(dep):
+            gen = dep()
             try:
-                session = await agen.__anext__()
-                return _luxarch_test_db_bind_url(session)
+                return _luxarch_test_db_bind_url(next(gen))
             finally:
-                await agen.aclose()
+                gen.close()
+        if inspect.iscoroutinefunction(dep):
 
-        return asyncio.run(_take())
-    if inspect.isgeneratorfunction(dep):
-        gen = dep()
-        try:
-            return _luxarch_test_db_bind_url(next(gen))
-        finally:
-            gen.close()
-    if inspect.iscoroutinefunction(dep):
+            async def _call() -> object:
+                return _luxarch_test_db_bind_url(
+                    await cast("Callable[..., Any]", dep)()
+                )
 
-        async def _call() -> object:
-            return _luxarch_test_db_bind_url(await dep())
-
-        return asyncio.run(_call())
-    return _luxarch_test_db_bind_url(dep())
+            return asyncio.run(_call())
+        return _luxarch_test_db_bind_url(dep())
+    finally:
+        dep = None
 
 
 def _luxarch_test_db_is_async() -> bool:
@@ -657,29 +724,42 @@ def _luxarch_test_db_is_async() -> bool:
 def _luxarch_test_db_factory() -> tuple[object, dict[str, object], object]:
     """(the factory, its kw, its engine): TEST_DB_SESSION_FACTORY, checked to be a sessionmaker whose one
     engine is on TEST_DATABASE_URL's database."""
-    factory = _luxarch_test_db_load(TEST_DB_SESSION_FACTORY)
-    kw = getattr(factory, "kw", None)
-    if not isinstance(kw, dict) or not callable(getattr(factory, "configure", None)):
-        raise AssertionError(
-            f"{TEST_DB_SESSION_FACTORY} is not a sessionmaker or async_sessionmaker"
-        )
-    if kw.get("binds"):
-        raise AssertionError(
-            f"{TEST_DB_SESSION_FACTORY} routes models to engines through `binds=`: give it one "
-            "engine (`bind=`), so one transaction can hold every session a test opens"
-        )
-    bind = kw.get("bind")
-    url = getattr(bind, "url", None)
-    if url is None:
-        raise AssertionError(f"{TEST_DB_SESSION_FACTORY} has no engine bound to it")
-    want = _luxarch_test_db_target()
-    got = _luxarch_test_db_key(url)
-    if want is None or got != want:
-        raise AssertionError(
-            f"{TEST_DB_SESSION_FACTORY} is on {got}, not the TEST_DATABASE_URL database {want}: "
-            "configure the app on the test database in the test environment"
-        )
-    return factory, kw, bind
+    # the factory, its kw and its engine each print the engine's URL, a password in its query too:
+    # dropped from this frame before anything raises past it
+    factory: object = None
+    kw: object = None
+    try:
+        factory = _luxarch_test_db_load(TEST_DB_SESSION_FACTORY)
+        kw = getattr(factory, "kw", None)
+        if not isinstance(kw, dict) or not callable(
+            getattr(factory, "configure", None)
+        ):
+            raise AssertionError(
+                f"{TEST_DB_SESSION_FACTORY} is not a sessionmaker or async_sessionmaker"
+            )
+        if kw.get("binds"):
+            raise AssertionError(
+                f"{TEST_DB_SESSION_FACTORY} routes models to engines through `binds=`: give it "
+                "one engine (`bind=`), so one transaction can hold every session a test opens"
+            )
+        got = _luxarch_test_db_url_key(kw.get("bind"))
+        if got is None:
+            raise AssertionError(f"{TEST_DB_SESSION_FACTORY} has no engine bound to it")
+        want = _luxarch_test_db_target()
+        if want is None or got != want:
+            raise AssertionError(
+                f"{TEST_DB_SESSION_FACTORY} is on {_luxarch_test_db_said(got)}, not the "
+                f"TEST_DATABASE_URL database {_luxarch_test_db_said(want)}: configure the app on "
+                "the test database in the test environment"
+            )
+        return factory, kw, kw.get("bind")
+    finally:
+        factory = kw = None
+
+
+def _luxarch_test_db_sync_engine(bind: object) -> object:
+    """The sync Engine behind `bind` (an AsyncEngine's `sync_engine`, or `bind` itself)."""
+    return getattr(bind, "sync_engine", bind)
 
 
 def _luxarch_test_db_empty_sql(dialect: str, rows: list[tuple[str, str]]) -> list[str]:
@@ -853,12 +933,15 @@ def _luxarch_test_db_empty_sqlite(raw: object) -> None:
     cur.close()
 
 
-def _luxarch_test_db_check_held(dialect: str, dbapi: object, identity: object) -> None:
-    """The test's own connection is what the block believes: a SQLite driver inside a transaction, a
-    Postgres server the test stack marked, on the run's database (`identity`, the server's answer to
-    `_luxarch_test_db_identity()` on that connection: a `connect_args`, `creator` or query can point
-    elsewhere)."""
-    if dialect == "sqlite" and not _luxarch_test_db_in_transaction(dbapi):
+def _luxarch_test_db_check_held(
+    dialect: str, in_transaction: bool, identity: object
+) -> None:
+    """The test's own connection is what the block believes: a SQLite driver inside a transaction
+    (`in_transaction`, read from the driver connection, which this frame never holds: it prints its
+    settings), a Postgres server the test stack marked, on the run's database (`identity`, the
+    server's answer to `_luxarch_test_db_identity()` on that connection: a `connect_args`,
+    `creator` or query can point elsewhere)."""
+    if dialect == "sqlite" and not in_transaction:
         raise AssertionError(f"luxarch test-db-bound: {_LUXARCH_TEST_DB_SQLITE_RECIPE}")
     if dialect == "postgresql":
         _luxarch_test_db_confirm(identity)
@@ -872,16 +955,11 @@ def _luxarch_test_db_fail_teardown(what: str) -> None:
     raise AssertionError(f"luxarch test-db-bound: {what}")
 
 
-def _luxarch_test_db_worker_statements(u: object, name: str) -> list[str]:
-    """The statements that make `name` a fresh empty database on TEST_DATABASE_URL's server. `u` is
-    the URL object, never its text: a refusal's traceback prints its arguments, and a URL object
-    prints its password masked."""
+def _luxarch_test_db_worker_statements(run: _LuxarchTestDbKey, name: str) -> list[str]:
+    """The statements that make `name` a fresh empty database on the run's server, whose key is
+    `run` (the run's database, as recorded)."""
 
-    if not isinstance(u, URL):
-        raise TypeError(
-            "luxarch test-db-bound: the worker statements take a URL object"
-        )
-    if not u.database or any(k in u.query for k in ("dbname", "database")):
+    if not run[3] or any(p[0] in ("dbname", "database") for p in run[4]):
         raise AssertionError(
             "luxarch test-db-bound: under pytest -n the block creates each worker's database, so "
             "TEST_DATABASE_URL names its database in the URL's path, once"
@@ -897,11 +975,12 @@ def _luxarch_test_db_worker_statements(u: object, name: str) -> list[str]:
 
 
 def _luxarch_test_db_create_worker_database(config: object) -> str:
-    """This xdist worker's database, `<db>_<worker>`, created fresh on TEST_DATABASE_URL's server
-    through its maintenance database, with TEST_DATABASE_URL's own driver; its name, or "" when there
-    is nothing to create (a serial run, a SQLite database). Only a process xdist started as a worker
-    (`config.workerinput`) creates one: a pytest a worker's test starts inherits the worker's
-    environment, and dropping the worker's database under it would empty it mid-run."""
+    """This xdist worker's database, `<db>_<worker>`, created fresh on the run's server through its
+    maintenance database, with this worker's own TEST_DATABASE_URL (`_luxarch_test_db_own_url`);
+    its name, or "" when there is nothing to create (a serial run, a SQLite database). Only a
+    process xdist started as a worker (`config.workerinput`) creates one: a pytest a worker's test
+    starts inherits the worker's environment, and dropping the worker's database under it would
+    empty it mid-run."""
 
     want = _luxarch_test_db_target()
     workerinput = getattr(config, "workerinput", None)
@@ -920,50 +999,96 @@ def _luxarch_test_db_create_worker_database(config: object) -> str:
         )
 
     name = str(want[3])
-    # a URL object, never its text: the password stays out of every local a traceback can print
-    run_url = make_url(_LUXARCH_TEST_DB_AT_IMPORT[0])
-    statements = _luxarch_test_db_worker_statements(run_url, name)
-    admin_url = run_url.set(database="postgres")
-    if admin_url.get_dialect().is_async:
-        if _LUXARCH_TEST_DB_NO_ASYNC is not None:
-            raise _LUXARCH_TEST_DB_NO_ASYNC
-        aengine = create_async_engine(
+    statements = _luxarch_test_db_worker_statements(_LUXARCH_TEST_DB_AT_IMPORT[0], name)
+    _luxarch_test_db_run_on_maintenance(statements)
+    return name
+
+
+def _luxarch_test_db_own_url() -> URL:
+    """TEST_DATABASE_URL as this process has it, credentials and all, when its key is the run's
+    (every server-choosing parameter included: a `hostaddr` added to it is another server). A
+    worker whose TEST_DATABASE_URL names any other database, or none, is refused: the run's
+    settings carry no credentials, and nothing else may be connected to with them. SQLAlchemy's
+    error for a URL it cannot read quotes the URL: dropped unread."""
+    run = _LUXARCH_TEST_DB_AT_IMPORT[0]
+    own: URL | None = None
+    try:
+        if os.environ.get("TEST_DATABASE_URL"):
+            try:
+                own = make_url(os.environ["TEST_DATABASE_URL"])
+            except Exception:
+                own = None
+        got = _luxarch_test_db_key(own) if own is not None else None
+        if got is not None and own is not None and got == run:
+            return own
+        own = None
+        raise AssertionError(
+            "luxarch test-db-bound: this xdist worker's TEST_DATABASE_URL names "
+            f"{_luxarch_test_db_said(got)}, not the run's database "
+            f"{_luxarch_test_db_said(run)}: a worker creates its database only with a "
+            "TEST_DATABASE_URL that names the run's (the run hands it no credentials); keep "
+            "TEST_DATABASE_URL as the run set it"
+        )
+    finally:
+        own = None
+
+
+def _luxarch_test_db_run_on_maintenance(statements: list[str]) -> None:
+    """Run `statements` on the maintenance database of the run's server, with this process's own
+    TEST_DATABASE_URL (`_luxarch_test_db_own_url`), once the server says it is the test stack's.
+    The URL and the sync Engine that carry the credentials (each prints a password in its query)
+    live in this frame alone, and are dropped from it before anything raises past it; an
+    AsyncEngine prints no URL."""
+
+    admin_url: URL | None = None
+    engine: Engine | None = None
+    try:
+        admin_url = _luxarch_test_db_own_url().set(database="postgres")
+        if admin_url.get_dialect().is_async:
+            if _LUXARCH_TEST_DB_NO_ASYNC is not None:
+                raise _LUXARCH_TEST_DB_NO_ASYNC
+            aengine = create_async_engine(
+                admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
+            )
+            admin_url = None
+            _LUXARCH_TEST_DB_ADMIN.append(aengine.sync_engine)
+            _LUXARCH_TEST_DB_CREATING[:] = [aengine.sync_engine]
+
+            async def _create() -> None:
+                try:
+                    async with aengine.connect() as c:
+                        # the server says it is the test stack's, before any DDL is sent to it
+                        identity = (
+                            await c.execute(text(_luxarch_test_db_identity()))
+                        ).one()
+                        _luxarch_test_db_confirm(tuple(identity), ("postgres",))
+                        for sql in statements:
+                            await c.execute(text(sql))
+                finally:
+                    await aengine.dispose()
+
+            try:
+                asyncio.run(_create())
+            finally:
+                _LUXARCH_TEST_DB_CREATING.clear()
+            return
+        engine = create_engine(
             admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
         )
-        _LUXARCH_TEST_DB_ADMIN.append(aengine.sync_engine)
-        _LUXARCH_TEST_DB_CREATING[:] = [aengine.sync_engine]
-
-        async def _create() -> None:
-            try:
-                async with aengine.connect() as c:
-                    # the server says it is the test stack's, before any DDL is sent to it
-                    identity = (
-                        await c.execute(text(_luxarch_test_db_identity()))
-                    ).one()
-                    _luxarch_test_db_confirm(tuple(identity), ("postgres",))
-                    for sql in statements:
-                        await c.execute(text(sql))
-            finally:
-                await aengine.dispose()
-
+        admin_url = None
+        _LUXARCH_TEST_DB_ADMIN.append(engine)
+        _LUXARCH_TEST_DB_CREATING[:] = [engine]
         try:
-            asyncio.run(_create())
+            with engine.connect() as c:
+                identity = c.execute(text(_luxarch_test_db_identity())).one()
+                _luxarch_test_db_confirm(tuple(identity), ("postgres",))
+                for sql in statements:
+                    c.execute(text(sql))
         finally:
             _LUXARCH_TEST_DB_CREATING.clear()
-        return name
-    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    _LUXARCH_TEST_DB_ADMIN.append(engine)
-    _LUXARCH_TEST_DB_CREATING[:] = [engine]
-    try:
-        with engine.connect() as c:
-            identity = c.execute(text(_luxarch_test_db_identity())).one()
-            _luxarch_test_db_confirm(tuple(identity), ("postgres",))
-            for sql in statements:
-                c.execute(text(sql))
+            engine.dispose()
     finally:
-        _LUXARCH_TEST_DB_CREATING.clear()
-        engine.dispose()
-    return name
+        admin_url = engine = None
 
 
 def _luxarch_test_db_fixtures() -> tuple[object, object, object, object]:
@@ -992,76 +1117,87 @@ def _luxarch_test_db_fixtures() -> tuple[object, object, object, object]:
         if not TEST_DB_SESSION_FACTORY or _luxarch_test_db_is_async():
             yield
             return
+        kw: dict[str, object] | None
+        saved: dict[str, object] | None = None
         _factory, kw, bind = _luxarch_test_db_factory()
-        if not isinstance(bind, Engine):
-            raise AssertionError(
-                f"{TEST_DB_SESSION_FACTORY} is bound to {bind!r}, not an Engine"
-            )
-        saved = dict(kw)
-        commits = "real_commits" in getattr(request, "fixturenames", ())
-        conn = trans = None
-        escaped = False
+        _factory = None
         try:
-            if commits:
-                _LUXARCH_TEST_DB_MODE[:] = ["commits"]
-            else:
-                conn = bind.connect()
-                trans = conn.begin()
-                pg = _luxarch_test_db_pg(bind.dialect)
-                identity = (
-                    tuple(conn.execute(text(_luxarch_test_db_identity())).one())
-                    if pg
-                    else None
+            if not isinstance(bind, Engine):
+                raise AssertionError(
+                    f"{TEST_DB_SESSION_FACTORY} is bound to a {type(bind).__name__}, not an "
+                    "Engine"
                 )
-                _luxarch_test_db_check_held(
-                    "postgresql" if pg else bind.dialect.name,
-                    conn.connection.dbapi_connection,
-                    identity,
-                )
-                held(conn.connection.dbapi_connection)
-                _LUXARCH_TEST_DB_MODE[:] = ["held"]
-                kw.update(bind=conn, join_transaction_mode="create_savepoint")
-            yield
-        finally:
-            # every step runs whatever an earlier one raised: a skipped restore or dispose leaks a
-            # bound factory or a connection into every later test
-            kw.clear()
-            kw.update(saved)
-            _LUXARCH_TEST_DB_HELD.clear()
+            saved = dict(kw)
+            commits = "real_commits" in getattr(request, "fixturenames", ())
+            conn = trans = None
+            escaped = False
             try:
-                if trans is not None and conn is not None:
-                    escaped = not trans.is_active
-                    try:
-                        trans.rollback()
-                    finally:
-                        conn.close()
+                if commits:
+                    _LUXARCH_TEST_DB_MODE[:] = ["commits"]
+                else:
+                    conn = bind.connect()
+                    trans = conn.begin()
+                    pg = _luxarch_test_db_pg(bind.dialect)
+                    identity = (
+                        tuple(conn.execute(text(_luxarch_test_db_identity())).one())
+                        if pg
+                        else None
+                    )
+                    _luxarch_test_db_check_held(
+                        "postgresql" if pg else bind.dialect.name,
+                        _luxarch_test_db_in_transaction(
+                            conn.connection.dbapi_connection
+                        ),
+                        identity,
+                    )
+                    held(conn.connection.dbapi_connection)
+                    _LUXARCH_TEST_DB_MODE[:] = ["held"]
+                    kw.update(bind=conn, join_transaction_mode="create_savepoint")
+                yield
             finally:
+                # every step runs whatever an earlier one raised: a skipped restore or dispose leaks a
+                # bound factory or a connection into every later test
+                kw.clear()
+                kw.update(saved)
+                _LUXARCH_TEST_DB_HELD.clear()
                 try:
-                    bind.dispose()
-                    if commits:
-                        # emptied on a fresh connection, after the test's own are gone
-                        _LUXARCH_TEST_DB_MODE[:] = ["commits"]
+                    if trans is not None and conn is not None:
+                        escaped = not trans.is_active
                         try:
-                            if bind.dialect.name == "sqlite":
-                                raw = bind.raw_connection()
-                                try:
-                                    _luxarch_test_db_empty_sqlite(raw)
-                                finally:
-                                    raw.close()
-                            else:
-                                with bind.begin() as c:
-                                    _luxarch_test_db_empty_server(c)
+                            trans.rollback()
                         finally:
-                            # a failed emptying too: a pooled connection outlives the test
-                            bind.dispose()
+                            conn.close()
                 finally:
-                    _LUXARCH_TEST_DB_MODE.clear()
-            if escaped:
-                what = (
-                    "the test's outer transaction was committed by app code "
-                    "(`Connection.commit()`): commit the session, never its connection"
-                )
-                _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
+                    try:
+                        bind.dispose()
+                        if commits:
+                            # emptied on a fresh connection, after the test's own are gone
+                            _LUXARCH_TEST_DB_MODE[:] = ["commits"]
+                            try:
+                                if bind.dialect.name == "sqlite":
+                                    raw = bind.raw_connection()
+                                    try:
+                                        _luxarch_test_db_empty_sqlite(raw)
+                                    finally:
+                                        raw.close()
+                                else:
+                                    with bind.begin() as c:
+                                        _luxarch_test_db_empty_server(c)
+                            finally:
+                                # a failed emptying too: a pooled connection outlives the test
+                                bind.dispose()
+                    finally:
+                        _LUXARCH_TEST_DB_MODE.clear()
+                if escaped:
+                    what = (
+                        "the test's outer transaction was committed by app code "
+                        "(`Connection.commit()`): commit the session, never its connection"
+                    )
+                    _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
+        finally:
+            # the engine, and the factory's kw and its copy, each print the engine's URL, a
+            # password in its query too: dropped from this frame before anything raises past it
+            kw = saved = bind = None
 
     if _LUXARCH_TEST_DB_NO_PYTEST_ASYNCIO is not None:
         return (
@@ -1077,92 +1213,106 @@ def _luxarch_test_db_fixtures() -> tuple[object, object, object, object]:
             return
         if _LUXARCH_TEST_DB_NO_ASYNC is not None:
             raise _LUXARCH_TEST_DB_NO_ASYNC
+        kw: dict[str, object] | None
+        saved: dict[str, object] | None = None
         _factory, kw, bind = _luxarch_test_db_factory()
-        if not isinstance(bind, AsyncEngine):
-            raise AssertionError(
-                f"{TEST_DB_SESSION_FACTORY} is bound to {bind!r}, not an AsyncEngine"
-            )
-        saved = dict(kw)
-        commits = "real_commits" in getattr(request, "fixturenames", ())
-        conn = trans = None
-        escaped = False
+        _factory = None
         try:
-            if commits:
-                _LUXARCH_TEST_DB_MODE[:] = ["commits"]
-            else:
-                conn = await bind.connect()
-                trans = await conn.begin()
-                raw = await conn.get_raw_connection()
-                pg = _luxarch_test_db_pg(bind.dialect)
-                identity = (
-                    tuple((await conn.execute(text(_luxarch_test_db_identity()))).one())
-                    if pg
-                    else None
+            if not isinstance(bind, AsyncEngine):
+                raise AssertionError(
+                    f"{TEST_DB_SESSION_FACTORY} is bound to a {type(bind).__name__}, not an "
+                    "AsyncEngine"
                 )
-                _luxarch_test_db_check_held(
-                    "postgresql" if pg else bind.dialect.name,
-                    raw.dbapi_connection,
-                    identity,
-                )
-                held(raw.dbapi_connection)
-
-                _LUXARCH_TEST_DB_LOOP[:] = [asyncio.get_running_loop()]
-                _LUXARCH_TEST_DB_MODE[:] = ["held"]
-                kw.update(bind=conn, join_transaction_mode="create_savepoint")
-            yield
-        finally:
-            # every step runs whatever an earlier one raised: a skipped restore or dispose leaks a
-            # bound factory or a connection into every later test
-            kw.clear()
-            kw.update(saved)
-            _LUXARCH_TEST_DB_HELD.clear()
-            _LUXARCH_TEST_DB_LOOP.clear()
+            saved = dict(kw)
+            commits = "real_commits" in getattr(request, "fixturenames", ())
+            conn = trans = None
+            escaped = False
             try:
-                if trans is not None and conn is not None:
-                    escaped = not trans.is_active
-                    try:
-                        await trans.rollback()
-                    finally:
-                        await conn.close()
-            finally:
-                try:
-                    try:
-                        await bind.dispose()
-                    except (
-                        Exception
-                    ):  # a connection of another loop: dropped, and reported
-                        await bind.dispose(close=False)
-                        _LUXARCH_TEST_DB_REFUSED.append(
-                            _luxarch_test_db_in_test(
-                                "a connection opened on another event loop (a sync TestClient) could not be closed "
-                                "from the test's: drive an async app with httpx.AsyncClient"
-                            )
+                if commits:
+                    _LUXARCH_TEST_DB_MODE[:] = ["commits"]
+                else:
+                    conn = await bind.connect()
+                    trans = await conn.begin()
+                    pg = _luxarch_test_db_pg(bind.dialect)
+                    identity = (
+                        tuple(
+                            (
+                                await conn.execute(text(_luxarch_test_db_identity()))
+                            ).one()
                         )
-                    if commits:
-                        # emptied on a fresh connection, after the test's own are gone
-                        _LUXARCH_TEST_DB_MODE[:] = ["commits"]
+                        if pg
+                        else None
+                    )
+                    _luxarch_test_db_check_held(
+                        "postgresql" if pg else bind.dialect.name,
+                        _luxarch_test_db_in_transaction(
+                            (await conn.get_raw_connection()).dbapi_connection
+                        ),
+                        identity,
+                    )
+                    held((await conn.get_raw_connection()).dbapi_connection)
+
+                    _LUXARCH_TEST_DB_LOOP[:] = [asyncio.get_running_loop()]
+                    _LUXARCH_TEST_DB_MODE[:] = ["held"]
+                    kw.update(bind=conn, join_transaction_mode="create_savepoint")
+                yield
+            finally:
+                # every step runs whatever an earlier one raised: a skipped restore or dispose leaks a
+                # bound factory or a connection into every later test
+                kw.clear()
+                kw.update(saved)
+                _LUXARCH_TEST_DB_HELD.clear()
+                _LUXARCH_TEST_DB_LOOP.clear()
+                try:
+                    if trans is not None and conn is not None:
+                        escaped = not trans.is_active
                         try:
-                            if bind.dialect.name == "sqlite":
-                                async with bind.connect() as c:
-                                    await c.run_sync(
-                                        lambda sc: _luxarch_test_db_empty_sqlite(
-                                            sc.connection
-                                        )
-                                    )
-                            else:
-                                async with bind.begin() as c:
-                                    await c.run_sync(_luxarch_test_db_empty_server)
+                            await trans.rollback()
                         finally:
-                            # a failed emptying too: a pooled connection outlives the test's loop
-                            await bind.dispose()
+                            await conn.close()
                 finally:
-                    _LUXARCH_TEST_DB_MODE.clear()
-            if escaped:
-                what = (
-                    "the test's outer transaction was committed by app code "
-                    "(`Connection.commit()`): commit the session, never its connection"
-                )
-                _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
+                    try:
+                        try:
+                            await bind.dispose()
+                        except (
+                            Exception
+                        ):  # a connection of another loop: dropped, and reported
+                            await bind.dispose(close=False)
+                            _LUXARCH_TEST_DB_REFUSED.append(
+                                _luxarch_test_db_in_test(
+                                    "a connection opened on another event loop (a sync TestClient) could not be closed "
+                                    "from the test's: drive an async app with httpx.AsyncClient"
+                                )
+                            )
+                        if commits:
+                            # emptied on a fresh connection, after the test's own are gone
+                            _LUXARCH_TEST_DB_MODE[:] = ["commits"]
+                            try:
+                                if bind.dialect.name == "sqlite":
+                                    async with bind.connect() as c:
+                                        await c.run_sync(
+                                            lambda sc: _luxarch_test_db_empty_sqlite(
+                                                sc.connection
+                                            )
+                                        )
+                                else:
+                                    async with bind.begin() as c:
+                                        await c.run_sync(_luxarch_test_db_empty_server)
+                            finally:
+                                # a failed emptying too: a pooled connection outlives the test's loop
+                                await bind.dispose()
+                    finally:
+                        _LUXARCH_TEST_DB_MODE.clear()
+                if escaped:
+                    what = (
+                        "the test's outer transaction was committed by app code "
+                        "(`Connection.commit()`): commit the session, never its connection"
+                    )
+                    _LUXARCH_TEST_DB_REFUSED.append(_luxarch_test_db_in_test(what))
+        finally:
+            # the engine, and the factory's kw and its copy, each print the engine's URL, a
+            # password in its query too: dropped from this frame before anything raises past it
+            kw = saved = bind = None
 
     try:
         # the connection belongs to the loop that opened it: the test's own, function-scoped one
@@ -1192,25 +1342,33 @@ def _luxarch_test_db_problems() -> list[str]:
 
     out = list(_LUXARCH_TEST_DB_REFUSED[_LUXARCH_TEST_DB_REPORTED[0] :])
     _LUXARCH_TEST_DB_REPORTED[0] = len(_LUXARCH_TEST_DB_REFUSED)
-    now = os.environ.get("TEST_DATABASE_URL") or ""
-    if now and _luxarch_test_db_repointed(now):
+    now = _luxarch_test_db_repointed()
+    if now is not None:
         out.append(
-            f"TEST_DATABASE_URL was re-pointed during the run, to {_luxarch_test_db_key(now)}: the run's "
-            f"database is {want}"
+            f"TEST_DATABASE_URL was re-pointed during the run, to "
+            f"{_luxarch_test_db_said(now)}: the run's database is {_luxarch_test_db_said(want)}"
         )
-    app = _luxarch_test_db_load(TEST_DB_APP_IMPORT)
-    dep = _luxarch_test_db_load(TEST_DB_SESSION_DEPENDENCY)
-    overrides = getattr(app, "dependency_overrides", {})
-    used = overrides.get(dep, dep)
-    url = _luxarch_test_db_session_url(used)
-    got = _luxarch_test_db_key(url) if url is not None else None
-    if url is not None and not _luxarch_test_db_ok(got):
-        out.append(
-            f"the session the app's {TEST_DB_SESSION_DEPENDENCY} hands a route is on {got}, not the "
-            f"TEST_DATABASE_URL database {want}"
-            + ("" if used is not dep else " (the app holds no override for it)")
-        )
-    return out
+    # the app, its overrides and the dependency in use may hold an engine (a `functools.partial`
+    # override), which prints its URL, a password in its query too: dropped from this frame before
+    # anything raises past it; the URL itself is keyed where it is read, and never held here
+    app: object = None
+    dep: object = None
+    used: object = None
+    try:
+        app = _luxarch_test_db_load(TEST_DB_APP_IMPORT)
+        dep = _luxarch_test_db_load(TEST_DB_SESSION_DEPENDENCY)
+        used = getattr(app, "dependency_overrides", {}).get(dep, dep)
+        got = _luxarch_test_db_key_of(_luxarch_test_db_session_url(used))
+        if got is not None and not _luxarch_test_db_ok(got):
+            out.append(
+                f"the session the app's {TEST_DB_SESSION_DEPENDENCY} hands a route is on "
+                f"{_luxarch_test_db_said(got)}, not the TEST_DATABASE_URL database "
+                f"{_luxarch_test_db_said(want)}"
+                + ("" if used is not dep else " (the app holds no override for it)")
+            )
+        return out
+    finally:
+        app = dep = used = None
 
 
 def _luxarch_test_db_bound(item: object, teardown: bool = False) -> None:
@@ -1244,8 +1402,11 @@ def _luxarch_test_db_bound(item: object, teardown: bool = False) -> None:
                 "and replaces it for this test: remove or rename it"
             )
     if TEST_DB_SESSION_FACTORY and not _LUXARCH_TEST_DB_APP_ENGINE:
-        _f, _kw, app_bind = _luxarch_test_db_factory()
-        _LUXARCH_TEST_DB_APP_ENGINE.append(getattr(app_bind, "sync_engine", app_bind))
+        # straight into the record: the engine prints its URL, a password in its query too, and
+        # no local of this frame, which a refusal below raises past, holds it
+        _LUXARCH_TEST_DB_APP_ENGINE.append(
+            _luxarch_test_db_sync_engine(_luxarch_test_db_factory()[2])
+        )
     before = _LUXARCH_TEST_DB_CURRENT[0]
     _LUXARCH_TEST_DB_CURRENT[0] = str(getattr(item, "nodeid", ""))
     problems = _luxarch_test_db_problems()
@@ -1285,6 +1446,32 @@ def pytest_runtest_teardown(item: object, nextitem: object) -> None:
     _luxarch_test_db_bound(item, teardown=True)
 
 
+def _luxarch_test_db_stray_engines(want: _LuxarchTestDbKey | None) -> list[str]:
+    """Every Engine still alive in this process (the block's own maintenance ones aside) that is on
+    another database than the run's. Judged by its type alone: `isinstance` also reads an object's
+    `__class__`, which can run code (torch's deprecated `reduce_op` warns there, an error under
+    `filterwarnings = error`). No local holds an Engine when anything raises past this frame: an
+    Engine prints its URL, a password in its query too."""
+
+    out: set[str] = set()
+    e: object = None
+    try:
+        for e in gc.get_objects():
+            if not issubclass(type(e), Engine) or any(
+                e is a for a in _LUXARCH_TEST_DB_ADMIN
+            ):
+                continue
+            got = _luxarch_test_db_url_key(e)
+            if not _luxarch_test_db_ok(got):
+                out.add(
+                    f"an engine this process built is on {_luxarch_test_db_said(got)}, not the "
+                    f"TEST_DATABASE_URL database {_luxarch_test_db_said(want)}"
+                )
+        return sorted(out)
+    finally:
+        e = None
+
+
 def pytest_sessionfinish(session: object, exitstatus: object) -> None:
     """The end-of-run check: every refusal of the run (this process's, and each one a process it
     started recorded), TEST_DATABASE_URL re-pointed, and every engine still alive that is on another
@@ -1293,25 +1480,14 @@ def pytest_sessionfinish(session: object, exitstatus: object) -> None:
 
     want = _luxarch_test_db_target()
     problems = sorted(set(_LUXARCH_TEST_DB_REFUSED) | set(_luxarch_test_db_logged()))
-    now = os.environ.get("TEST_DATABASE_URL") or ""
-    if want is not None and now and _luxarch_test_db_repointed(now):
+    now = _luxarch_test_db_repointed() if want is not None else None
+    if now is not None:
         problems.append(
-            f"TEST_DATABASE_URL was re-pointed during the run, to {_luxarch_test_db_key(now)}: "
-            f"the run's database is {want}"
+            f"TEST_DATABASE_URL was re-pointed during the run, to "
+            f"{_luxarch_test_db_said(now)}: the run's database is {_luxarch_test_db_said(want)}"
         )
     if _LUXARCH_TEST_DB_CONFIG:
-        # judged by its type alone: `isinstance` also reads an object's `__class__`, which can run
-        # code (torch's deprecated `reduce_op` warns there, an error under `filterwarnings = error`)
-        problems += sorted(
-            {
-                f"an engine this process built is on {_luxarch_test_db_key(e.url)}, not the "
-                f"TEST_DATABASE_URL database {want}"
-                for e in gc.get_objects()
-                if issubclass(type(e), Engine)
-                and not any(e is a for a in _LUXARCH_TEST_DB_ADMIN)
-                and not _luxarch_test_db_ok(_luxarch_test_db_key(e.url))
-            }
-        )
+        problems += _luxarch_test_db_stray_engines(want)
     report(session, problems)
 
 

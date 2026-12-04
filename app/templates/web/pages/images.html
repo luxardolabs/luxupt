@@ -53,7 +53,7 @@
 
     <!-- Pagination -->
     <div class="mt-4">
-        {{ pagination_controls(pagination, page_urls.grid, {"camera": filters.camera, "date": filters.date|string if filters.date else none, "interval": filters.interval, "per_page": pagination.per_page}, target="image-grid") }}
+        {{ pagination_controls(pagination, page_urls.grid, query_params, target="image-grid") }}
     </div>
     {% else %}
     {{ empty_state('photo', 'No images found', 'Try adjusting your filters or wait for captures') }}

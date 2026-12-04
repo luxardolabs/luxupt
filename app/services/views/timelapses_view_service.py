@@ -77,6 +77,24 @@ class TimelapsesViewService:
         }
         return {key: str(self.path(name)) for key, name in names.items()}
 
+    def _tabs(self) -> list[dict[str, str]]:
+        """The Browser / Jobs tab bar the two timelapse pages share, in display order."""
+        page_urls = self._page_urls()
+        return [
+            {
+                "id": "browser",
+                "label": "Browser",
+                "href": page_urls["browser"],
+                "icon_name": "film",
+            },
+            {
+                "id": "jobs",
+                "label": "Jobs",
+                "href": page_urls["jobs"],
+                "icon_name": "queue-list",
+            },
+        ]
+
     def end_at_for(
         self, day: date, end_t: time, now_local: datetime, lag_seconds: int = 60
     ) -> datetime:
@@ -802,9 +820,9 @@ class TimelapsesViewService:
 
         # Split active jobs into running and pending. This is a 2-way partition of one
         # already-fetched list — two queries to avoid one pass over it would be slower.
-        # post-db-filter: partitions an already-fetched result set
+        # post-db-filter: partitions an already-fetched result set (added 2026-09-08)
         running_jobs = [j for j in active_jobs if j.status == "running"]
-        # post-db-filter: the other half of the partition above
+        # post-db-filter: the other half of the partition above (added 2026-09-08)
         pending_jobs = [j for j in active_jobs if j.status == "pending"]
 
         return {
@@ -828,6 +846,13 @@ class TimelapsesViewService:
                 "status": status,
             },
             "pagination": build_pagination(page=page, per_page=per_page, total=total),
+            "query_params": {
+                "camera": camera,
+                "date": timelapse_date.isoformat() if timelapse_date else None,
+                "interval": interval,
+                "status": status,
+            },
+            "tabs": self._tabs(),
         }
 
     async def get_jobs_context(self) -> dict[str, Any]:
@@ -839,9 +864,9 @@ class TimelapsesViewService:
 
         # Split active jobs into running and pending. This is a 2-way partition of one
         # already-fetched list — two queries to avoid one pass over it would be slower.
-        # post-db-filter: partitions an already-fetched result set
+        # post-db-filter: partitions an already-fetched result set (added 2026-09-08)
         running_jobs = [j for j in active_jobs if j.status == "running"]
-        # post-db-filter: the other half of the partition above
+        # post-db-filter: the other half of the partition above (added 2026-09-08)
         pending_jobs = [j for j in active_jobs if j.status == "pending"]
 
         # Cap display columns at 4 for running jobs
@@ -854,6 +879,7 @@ class TimelapsesViewService:
             "completed_job_cards": build_job_cards(self.path, completed_jobs),
             "summary": summary,
             "concurrent_jobs": concurrent_jobs,
+            "tabs": self._tabs(),
         }
 
     async def get_create_timelapse_context(

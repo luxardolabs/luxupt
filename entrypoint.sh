@@ -1,35 +1,13 @@
-#!/bin/bash
-# LuxUPT entrypoint script
-# Builds uvicorn command from environment variables
+#!/bin/sh
+# LuxUPT start: the web server in ONE process, exec'd so it is PID 1 and docker stop's SIGTERM
+# reaches it (repo.entrypoint_execs, FLEET-BUILD-DEPLOY-STANDARD "Exec form"). `python -m app.web`
+# configures the fleet logging module, then runs uvicorn with log_config=None and no setting read
+# from the environment (repo.logging_canonical). Port: WEB_PORT. Level: LOG_LEVEL.
+#
+# One process on purpose: the login rate limit's store is per-process memory (app/web/rate_limit.py),
+# and there is no hot reload: a stack runs the image's own code. CLI modes run beside it:
+# docker exec <container> python -m app.main <mode>
 
 set -e
 
-# Default values
-HOST="${UVICORN_HOST:-0.0.0.0}"
-PORT="${WEB_PORT:-8080}"
-WORKERS="${UVICORN_WORKERS:-1}"
-
-# Map LOG_LEVEL to uvicorn log level
-case "${LOG_LEVEL:-INFO}" in
-    DEBUG)   UVICORN_LOG_LEVEL="debug" ;;
-    INFO)    UVICORN_LOG_LEVEL="info" ;;
-    WARNING) UVICORN_LOG_LEVEL="warning" ;;
-    ERROR)   UVICORN_LOG_LEVEL="error" ;;
-    *)       UVICORN_LOG_LEVEL="info" ;;
-esac
-
-# Build base command
-CMD="uvicorn app.web.main:app --host $HOST --port $PORT --log-level $UVICORN_LOG_LEVEL"
-
-# Add reload for development (mount source code and set UVICORN_RELOAD=true)
-if [ "${UVICORN_RELOAD:-false}" = "true" ]; then
-    CMD="$CMD --reload --reload-dir /app/luxupt"
-else
-    # Production: use multiple workers if specified
-    if [ "$WORKERS" -gt 1 ]; then
-        CMD="$CMD --workers $WORKERS"
-    fi
-fi
-
-echo "Starting LuxUPT: $CMD"
-exec $CMD
+exec python -m app.web

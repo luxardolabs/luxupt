@@ -3,6 +3,7 @@
    ========================================================================= #}
 {% from "macros/icons.html" import icon %}
 {% from "macros/buttons.html" import ghost %}
+{% from "macros/surfaces.html" import box %}
 
 <div id="colors" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Color System</h2>
@@ -42,7 +43,7 @@
             <p class="text-xs font-medium text-primary-400 uppercase mb-4">Icon Colors</p>
             <div class="grid md:grid-cols-3 gap-4">
                 <!-- Active/Clickable -->
-                <div class="rounded-lg border border-primary-500/30 bg-primary-500/10 p-4">
+                {% call box(tone='primary') %}
                     <div class="flex items-center gap-3 mb-3">
                         {{ icon('eye', 'w-6 h-6 text-primary-400') }}
                         {{ icon('pencil-square', 'w-6 h-6 text-primary-400') }}
@@ -52,9 +53,9 @@
                     <p class="text-sm font-medium text-white">Active / Clickable</p>
                     <code class="text-xs text-primary-300">text-primary-400</code>
                     <p class="text-xs text-surface-200 mt-2">View, Edit, Settings, Add - anything you can click</p>
-                </div>
+                {% endcall %}
                 <!-- Decorative/Neutral -->
-                <div class="rounded-lg border border-surface-400/30 bg-surface-800/50 p-4">
+                {% call box(tone='nested_strong') %}
                     <div class="flex items-center gap-3 mb-3">
                         {{ icon('camera', 'w-6 h-6 text-white') }}
                         {{ icon('film', 'w-6 h-6 text-white') }}
@@ -64,9 +65,9 @@
                     <p class="text-sm font-medium text-white">Decorative / Labels</p>
                     <code class="text-xs text-primary-300">text-white</code>
                     <p class="text-xs text-surface-200 mt-2">Card headers, stat icons, non-interactive labels</p>
-                </div>
+                {% endcall %}
                 <!-- Disabled -->
-                <div class="rounded-lg border border-surface-400/30 bg-surface-800/50 p-4">
+                {% call box(tone='nested_strong') %}
                     <div class="flex items-center gap-3 mb-3">
                         {{ icon('eye', 'w-6 h-6 text-surface-200') }}
                         {{ icon('pencil-square', 'w-6 h-6 text-surface-200') }}
@@ -76,14 +77,14 @@
                     <p class="text-sm font-medium text-white">Disabled</p>
                     <code class="text-xs text-primary-300">text-surface-200</code>
                     <p class="text-xs text-surface-200 mt-2">Can't be clicked, unavailable, inactive state</p>
-                </div>
+                {% endcall %}
             </div>
         </div>
 
         {# ===== TEXT HIERARCHY ===== #}
         <div>
             <p class="text-xs font-medium text-primary-400 uppercase mb-4">Text Hierarchy (2 levels only)</p>
-            <div class="rounded-lg border border-surface-400/30 bg-surface-800/50 p-4 space-y-4">
+            {% call box(tone='nested_strong', extra_class='space-y-4') %}
                 <div class="flex items-center gap-6">
                     <code class="text-xs text-primary-300 font-mono w-36 shrink-0">text-white</code>
                     <span class="text-white font-medium">Headings, important labels, card titles</span>
@@ -92,7 +93,7 @@
                     <code class="text-xs text-primary-300 font-mono w-36 shrink-0">text-surface-200</code>
                     <span class="text-surface-200">Everything else - body text, metadata, descriptions, labels</span>
                 </div>
-            </div>
+            {% endcall %}
             <div class="mt-4 p-3 rounded-lg border border-success-500/30 bg-success-500/10">
                 <p class="text-sm text-white font-medium">Keep it simple: white for emphasis, surface-200 for everything else</p>
                 <p class="text-xs text-surface-200 mt-1">No surface-300 or surface-400 for text. If it needs to be read, it needs to be visible.</p>
@@ -102,7 +103,7 @@
         {# ===== LINKS & INTERACTIVE TEXT ===== #}
         <div>
             <p class="text-xs font-medium text-primary-400 uppercase mb-4">Links & Interactive Text</p>
-            <div class="rounded-lg border border-surface-400/30 bg-surface-800/50 p-4 space-y-3">
+            {% call box(tone='nested_strong', extra_class='space-y-3') %}
                 <div class="flex items-center gap-4">
                     <a href="#" class="text-primary-400 hover:text-primary-300">This is a link</a>
                     <code class="text-xs text-primary-300">text-primary-400 hover:text-primary-300</code>
@@ -111,7 +112,7 @@
                     {{ ghost('Clickable text button', size='sm') }}
                     <code class="text-xs text-primary-300">text-primary-400 hover:text-primary-300</code>
                 </div>
-            </div>
+            {% endcall %}
             <p class="text-xs text-surface-200 mt-3">
                 All clickable text uses primary color, not gray or white
             </p>
@@ -124,38 +125,38 @@
                 Only use these for <strong class="text-white">status indicators</strong>, not for general UI elements
             </p>
             <div class="grid md:grid-cols-4 gap-4">
-                <div class="rounded-lg border border-success-500/30 bg-success-500/10 p-4 text-center">
+                {% call box(tone='success', extra_class='text-center') %}
                     <div class="flex justify-center gap-2 mb-2">
                         {{ icon('check-circle', 'w-6 h-6 text-success-400') }}
                         {{ icon('signal', 'w-6 h-6 text-success-400') }}
                     </div>
                     <p class="text-sm font-medium text-success-400">Success</p>
                     <p class="text-xs text-surface-200 mt-1">Connected, completed, active</p>
-                </div>
-                <div class="rounded-lg border border-warning-500/30 bg-warning-500/10 p-4 text-center">
+                {% endcall %}
+                {% call box(tone='warning', extra_class='text-center') %}
                     <div class="flex justify-center gap-2 mb-2">
                         {{ icon('clock', 'w-6 h-6 text-warning-400') }}
                         {{ icon('exclamation-triangle', 'w-6 h-6 text-warning-400') }}
                     </div>
                     <p class="text-sm font-medium text-warning-400">Warning</p>
                     <p class="text-xs text-surface-200 mt-1">Pending, needs attention</p>
-                </div>
-                <div class="rounded-lg border border-danger-500/30 bg-danger-500/10 p-4 text-center">
+                {% endcall %}
+                {% call box(tone='danger', extra_class='text-center') %}
                     <div class="flex justify-center gap-2 mb-2">
                         {{ icon('x-circle', 'w-6 h-6 text-danger-400') }}
                         {{ icon('trash', 'w-6 h-6 text-danger-400') }}
                     </div>
                     <p class="text-sm font-medium text-danger-400">Danger</p>
                     <p class="text-xs text-surface-200 mt-1">Error, failed, delete</p>
-                </div>
-                <div class="rounded-lg border border-info-500/30 bg-info-500/10 p-4 text-center">
+                {% endcall %}
+                {% call box(tone='info', extra_class='text-center') %}
                     <div class="flex justify-center gap-2 mb-2">
                         {{ icon('information-circle', 'w-6 h-6 text-info-400') }}
                         {{ icon('arrow-path', 'w-6 h-6 text-info-400') }}
                     </div>
                     <p class="text-sm font-medium text-info-400">Info</p>
                     <p class="text-xs text-surface-200 mt-1">Information, loading</p>
-                </div>
+                {% endcall %}
             </div>
         </div>
 
@@ -212,7 +213,7 @@
         </div>
 
         {# ===== QUICK REFERENCE ===== #}
-        <div class="rounded-lg border border-primary-500/30 bg-surface-900/50 p-4">
+        {% call box(tone='accent') %}
             <p class="text-xs font-medium text-primary-400 uppercase mb-3">Quick Reference</p>
             <pre class="text-xs text-surface-200 font-mono overflow-x-auto"><code>ICONS
   Clickable:     text-primary-400
@@ -230,7 +231,7 @@ BACKGROUNDS
   Page:          bg-surface-900
   Card:          bg-surface-500/50
   Nested:        bg-surface-800/50</code></pre>
-        </div>
+        {% endcall %}
 
     </div>
 </div>
