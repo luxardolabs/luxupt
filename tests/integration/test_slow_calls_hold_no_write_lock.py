@@ -101,7 +101,9 @@ def _connected_camera(n: int) -> Camera:
     )
 
 
-@pytest.mark.parametrize("route", ["health.health_check", "health.readiness_check"])
+# /health/ready asks no camera at all: test_readiness_never_asks_protect
+# (tests/integration/test_sign_in_readiness_and_error_logs.py) holds it to that.
+@pytest.mark.parametrize("route", ["health.health_check"])
 async def test_health_probes_ask_the_cameras_outside_a_transaction(
     client: AsyncClient,
     write_lock_free: LockProbe,
