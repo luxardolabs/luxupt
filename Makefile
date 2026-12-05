@@ -5521,11 +5521,15 @@ PROD_VIDEO_ROOT ?= /mnt/video/Timelapse
 PROD_NODE_SSH = ssh -o BatchMode=yes $(PROD_NODE)
 
 .PHONY: prod-init
-prod-init: ## [PROD] One-time: create tiered storage dirs (uid 1000) + network + $(PROD_DIR) on $(PROD_NODE)
+prod-init: ## [PROD] Create the missing tiered storage dirs (uid 1000) + network + $(PROD_DIR) on $(PROD_NODE); changes nothing that exists
 	@echo '$(BLUE)Preparing $(PROD_NODE)...$(NC)'
+	@# An existing folder is left as it is: on an NFS export with root squash, root cannot chown it,
+	@# even to the owner it already has. One not owned by the app user (uid 1000) is refused by name.
 	@$(PROD_NODE_SSH) 'set -e; \
-	  install -d -o 1000 -g 1000 $(PROD_DATA_ROOT)/$(PROD_SITE)/data $(PROD_DATA_ROOT)/$(PROD_SITE)/images $(PROD_DATA_ROOT)/$(PROD_SITE)/thumbnails; \
-	  install -d -o 1000 -g 1000 $(PROD_VIDEO_ROOT)/$(PROD_SITE); \
+	  for d in $(PROD_DATA_ROOT)/$(PROD_SITE)/data $(PROD_DATA_ROOT)/$(PROD_SITE)/images $(PROD_DATA_ROOT)/$(PROD_SITE)/thumbnails $(PROD_VIDEO_ROOT)/$(PROD_SITE); do \
+	    [ -d "$$d" ] || install -d -o 1000 -g 1000 "$$d"; \
+	    [ "$$(stat -c %u "$$d")" = 1000 ] || { echo "REFUSING: $$d is owned by uid $$(stat -c %u "$$d"), not the app user (uid 1000)"; exit 1; }; \
+	  done; \
 	  docker network inspect luxupt-network >/dev/null 2>&1 || docker network create luxupt-network; \
 	  mkdir -p $(PROD_DIR)'
 	@echo '$(GREEN)Prod host ready.$(NC)'
