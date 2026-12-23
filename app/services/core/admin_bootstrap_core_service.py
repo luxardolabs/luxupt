@@ -469,10 +469,8 @@ class _Hold:
 # whose secret setting has another name, or lives elsewhere, edits this one function to return it. Text
 # shorter than 32 characters, or a missing setting, turns device cookies off and is logged.
 def device_cookie_secret() -> str:
-    # The session secret. Unset, each start makes its own (app/web/auth.py) and none reaches here:
-    # device cookies are off, and the log says so.
-    config = importlib.import_module("app.core.config")
-    return str(config.WEB_SESSION_SECRET)
+    # The session secret, set or kept in the data folder, at a length the key takes.
+    return str(importlib.import_module("app.core.session_secret").device_secret())
 
 
 # --- EDIT THIS: the name of this app, which the device cookies' key is bound to, so two apps that share a

@@ -124,7 +124,7 @@ async def get_db_context() -> AsyncIterator[AsyncSession]:
 
 
 MIGRATE_COMMAND = (
-    "docker compose run --rm <service> alembic -c app/alembic.ini upgrade head"
+    "docker compose run --rm luxupt alembic -c app/alembic.ini upgrade head"
 )
 
 

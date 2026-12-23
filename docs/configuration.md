@@ -56,14 +56,14 @@ ______________________________________________________________________
 
 ### Authentication
 
-| Variable                        | Description                                        | Default          |
-| ------------------------------- | -------------------------------------------------- | ---------------- |
-| `WEB_USERNAME`                  | Admin username — if set, skips setup wizard        | —                |
-| `WEB_PASSWORD`                  | Admin password — if set, skips setup wizard        | —                |
-| `WEB_SESSION_SECRET`            | Session encryption key — auto-generated if not set | Random           |
-| `ACCESS_TOKEN_EXPIRE_MINUTES`   | Session duration in minutes                        | `10080` (7 days) |
-| `WEB_LOGIN_RATE_LIMIT`          | Maximum login attempts before rate limiting        | `5`              |
-| `WEB_LOGIN_RATE_WINDOW_SECONDS` | Rate limit window in seconds                       | `60`             |
+| Variable                        | Description                                                                         | Default          |
+| ------------------------------- | ----------------------------------------------------------------------------------- | ---------------- |
+| `WEB_USERNAME`                  | Admin username — if set, skips setup wizard                                         | —                |
+| `WEB_PASSWORD`                  | Admin password — if set, skips setup wizard                                         | —                |
+| `WEB_SESSION_SECRET`            | Signs sessions and trusted browsers. Unset, one is made and kept in the data folder | Generated        |
+| `ACCESS_TOKEN_EXPIRE_MINUTES`   | Session duration in minutes                                                         | `10080` (7 days) |
+| `WEB_LOGIN_RATE_LIMIT`          | Maximum login attempts before rate limiting                                         | `5`              |
+| `WEB_LOGIN_RATE_WINDOW_SECONDS` | Rate limit window in seconds                                                        | `60`             |
 
 ### UniFi Protect Connection
 
@@ -203,6 +203,26 @@ LuxUPT automatically detects HTTPS when running behind a proxy by reading standa
 | `X-Forwarded-Proto` | Detects if original request was HTTPS |
 | `X-Forwarded-For`   | Gets real client IP                   |
 | `X-Real-IP`         | Alternative for client IP             |
+
+The sign-in slows down each address that guesses wrong. For that it needs each visitor's own address, so tell LuxUPT which proxy to believe. With the proxy on the same machine as LuxUPT, give the container network a fixed range, publish the port to that machine only, and name the network's gateway, which is the address your proxy arrives from:
+
+```yaml
+services:
+  luxupt:
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      FORWARDED_ALLOW_IPS: "172.30.88.1"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.88.0/24
+          gateway: 172.30.88.1
+```
+
+Without it every visitor looks like one address, and a stranger's wrong guesses slow down your sign-in from a new browser. A browser you have signed in from before is not affected.
 
 ### Cookie Security
 

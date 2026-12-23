@@ -14,7 +14,6 @@ Security features:
 """
 
 import logging
-import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -24,6 +23,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
+from app.core.session_secret import session_secret
 from app.crud.user_crud import user_crud
 from app.db.database import get_db_context
 from app.models.user_model import User
@@ -39,15 +39,7 @@ logger = logging.getLogger(__name__)
 
 # Password hashing lives in one home — app/utils/password_hash.py (argon2, no length limit).
 
-# JWT settings - use persistent secret from config, or generate one
-if config.WEB_SESSION_SECRET:
-    SECRET_KEY = config.WEB_SESSION_SECRET
-else:
-    SECRET_KEY = secrets.token_urlsafe(32)
-    logger.info(
-        "Using auto-generated session secret (sessions reset on container restart)",
-        extra={"tip": "Set WEB_SESSION_SECRET for persistent sessions"},
-    )
+SECRET_KEY = session_secret()
 ALGORITHM = "HS256"
 COOKIE_NAME = f"access_token_{config.WEB_PORT}"
 
@@ -226,9 +218,9 @@ async def login(
     # a recovery reset that lands meanwhile refuses this sign-in or ends the session issued here.
     # Logins are stored stripped, and sign-in accepts any whitespace around one (user_model's
     # LOGIN_WHITESPACE is str.strip's set): strip before the core's length bound reads it.
-    # Each address has its own throttle schedule (uvicorn reads it from the proxy it trusts,
-    # FORWARDED_ALLOW_IPS), and a browser that signed in before keeps its
-    # trust, so a stranger's guesses cannot hold the owner out.
+    # Each address uvicorn sees has its own throttle schedule. Behind a proxy that is the visitor's
+    # only when FORWARDED_ALLOW_IPS names the proxy (docs/configuration.md); a browser that signed in
+    # before keeps its trust either way.
     user = await AdminBootstrapCoreService().sign_in(
         db,
         username.strip(),

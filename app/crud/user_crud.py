@@ -53,6 +53,8 @@ class CRUDUser(CRUDBase[User, UserCreate, UserCreate]):
             password_hash=password_hash,
             is_admin=is_admin,
             must_change_password=must_change_password,
+            # SQLite gives a deleted user's id out again: a device cookie of theirs is older.
+            devices_valid_after=datetime.now(UTC),
         )
         db.add(user)
         await db.flush()
@@ -83,6 +85,7 @@ class CRUDUser(CRUDBase[User, UserCreate, UserCreate]):
             user.username = username
         if password_hash is not None:
             user.password_hash = password_hash
+            user.devices_valid_after = datetime.now(UTC)
         if must_change_password is not None:
             user.must_change_password = must_change_password
         if is_admin is not None:

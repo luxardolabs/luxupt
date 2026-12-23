@@ -56,6 +56,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # isort: split
 # --- EDIT THIS: your user model. The fleet home is app/models/user_model.py, class User. The
 # datetime import is the default `_end_sessions` body's: delete it if you replace that body.
+from datetime import UTC, datetime
+
 from app.models.user_model import User, new_session_version
 
 if TYPE_CHECKING:
@@ -97,6 +99,7 @@ def _new_admin(login: str, password_hash: str, *, must_change_password: bool) ->
         password_hash=password_hash,
         is_admin=True,
         must_change_password=must_change_password,
+        devices_valid_after=datetime.now(UTC),
     )
 
 
