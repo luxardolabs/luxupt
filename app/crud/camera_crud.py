@@ -1,7 +1,7 @@
 """CRUD operations for Camera model."""
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,15 @@ from app.models.capture_model import Capture
 from app.models.timelapse_model import Timelapse
 from app.schemas.camera_schema import CameraCreate, CameraUpdate
 from app.utils.timezones import business_day
+
+
+class CameraCounts(NamedTuple):
+    """How many cameras are in each state; one camera can be in several."""
+
+    total: int
+    active: int
+    connected: int
+    recording: int
 
 
 class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
@@ -45,6 +54,19 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
             select(Camera).where(Camera.is_active.is_(True)).order_by(Camera.name)
         )
         return list(result.scalars().all())
+
+    async def count_by_state(self, db: AsyncSession) -> CameraCounts:
+        """How many cameras there are, and are active, connected and recording, in one query."""
+        result = await db.execute(
+            select(
+                func.count(Camera.id),
+                func.count(Camera.id).filter(Camera.is_active.is_(True)),
+                func.count(Camera.id).filter(Camera.is_connected.is_(True)),
+                func.count(Camera.id).filter(Camera.is_recording.is_(True)),
+            )
+        )
+        total, active, connected, recording = result.one()
+        return CameraCounts(total, active, connected, recording)
 
     async def get_inactive(self, db: AsyncSession) -> list[Camera]:
         """Get all inactive (disabled) cameras."""

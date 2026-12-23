@@ -103,30 +103,12 @@ class MetricsCoreService:
         metrics = []
 
         try:
-            # Get all cameras (use get_multi with high limit to get all)
-            cameras = await camera_crud.get_multi(db, limit=1000)
-            total_cameras = len(cameras) if cameras else 0
-
-            # Count by status. The rows are ALREADY loaded for total_cameras, so counting
-            # three attributes off that one list is one round-trip; pushing each into its own
-            # WHERE would be four, to serve a single Prometheus scrape.
-            # post-db-filter: counted off an already-loaded result set, not a second query (added 2026-09-08)
-            active_cameras = sum(1 for c in cameras if c.is_active) if cameras else 0
-            # post-db-filter: same result set as active_cameras above (added 2026-09-08)
-            connected_cameras = (
-                # post-db-filter: same already-loaded result set as active_cameras (added 2026-09-08)
-                sum(1 for c in cameras if c.is_connected) if cameras else 0
-            )
-            # post-db-filter: same result set as active_cameras above (added 2026-09-08)
-            recording_cameras = (
-                # post-db-filter: same already-loaded result set as active_cameras (added 2026-09-08)
-                sum(1 for c in cameras if c.is_recording) if cameras else 0
-            )
+            counts = await camera_crud.count_by_state(db)
 
             metrics.append(
                 self._format_metric(
                     "unifi_timelapse_cameras_total",
-                    total_cameras,
+                    counts.total,
                     "gauge",
                     "Total number of cameras",
                 )
@@ -134,7 +116,7 @@ class MetricsCoreService:
             metrics.append(
                 self._format_metric(
                     "unifi_timelapse_cameras_active",
-                    active_cameras,
+                    counts.active,
                     "gauge",
                     "Number of active cameras",
                 )
@@ -142,7 +124,7 @@ class MetricsCoreService:
             metrics.append(
                 self._format_metric(
                     "unifi_timelapse_cameras_connected",
-                    connected_cameras,
+                    counts.connected,
                     "gauge",
                     "Number of connected cameras",
                 )
@@ -150,7 +132,7 @@ class MetricsCoreService:
             metrics.append(
                 self._format_metric(
                     "unifi_timelapse_cameras_recording",
-                    recording_cameras,
+                    counts.recording,
                     "gauge",
                     "Number of recording cameras",
                 )
