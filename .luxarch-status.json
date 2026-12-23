@@ -418,7 +418,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (11 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
+          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (13 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -1478,13 +1478,13 @@
         },
         {
           "rule": "fw.web_routers_single_surface",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.100.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "target is web_only (no JSON-API surface) \u2014 nothing to split to",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -1917,7 +1917,7 @@
           "unjudged": [
             ".",
             "Makefile",
-            "compose.yml:95"
+            "compose.yml:106"
           ],
           "fix": "",
           "example": ""
@@ -2301,13 +2301,13 @@
         },
         {
           "rule": "fw.optional_header_empty_safe",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.374.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no route or dependency declares a Header() or Cookie() param \u2014 nothing to check",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2496,52 +2496,52 @@
         },
         {
           "rule": "fw.api_contract_spec",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.379.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.api_contract_envelope",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.379.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.api_contract_errors",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.379.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.api_contract_paths",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.379.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no module under app/api/v<N>/routers/ registers a route, so there is no JSON API contract to judge",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2587,11 +2587,11 @@
         }
       ],
       "summary": {
-        "PASS": 156,
+        "PASS": 162,
         "FAIL": 0,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 42
+        "INERT": 36
       },
       "unrendered_bodies": 48
     }
@@ -3798,12 +3798,12 @@
     }
   },
   "summary": {
-    "PASS": 237,
+    "PASS": 243,
     "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 52
+    "INERT": 46
   },
-  "commit": "6d6f59e151e41226cb494ac0660a040400beab2d",
-  "generated_at": "2026-12-23T11:20:13Z"
+  "commit": "2fd4b82818c84a7355fccb675266c45b94f42004",
+  "generated_at": "2026-12-23T16:12:44Z"
 }
