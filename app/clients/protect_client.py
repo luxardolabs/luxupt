@@ -39,7 +39,12 @@ ProgressCallback = Callable[[int, int | None], Awaitable[None]]
 
 
 class ProtectAuthError(RuntimeError):
-    pass
+    """Protect did not sign this account in. `status` is its answer: 401 or 403 refuses the
+    account, 429 asks for a pause, and anything else is Protect itself failing."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class ProtectRequestError(RuntimeError):
@@ -127,7 +132,8 @@ class ProtectClient:
             )
             if resp.status_code >= 400:
                 raise ProtectAuthError(
-                    f"login failed: HTTP {resp.status_code} - {resp.text[:200]}"
+                    f"login failed: HTTP {resp.status_code} - {resp.text[:200]}",
+                    resp.status_code,
                 )
             self._logged_in = True
             logger.info(
@@ -248,24 +254,26 @@ class ProtectClient:
             async with self._client.stream(
                 "GET", url, params=params, headers={"Accept": "video/mp4"}
             ) as resp:
-                if resp.status_code == 401:
+                page = resp.headers.get("content-type", "").startswith(
+                    ("text/", "application/json")
+                )
+                if resp.status_code in (401, 403) or (resp.status_code < 400 and page):
+                    # A session that ended, whichever way it is said: refused, or answered with a
+                    # sign-in page. One new sign-in, then it is an error.
                     self._logged_in = False
-                    if attempt:
+                    if attempt and resp.status_code >= 400:
                         raise ProtectAuthError(
-                            f"video/export for {camera_id} refused a fresh sign-in"
+                            f"video/export for {camera_id} refused a fresh sign-in",
+                            resp.status_code,
+                        )
+                    if attempt:
+                        raise ProtectRequestError(
+                            f"video/export for {camera_id} answered with a page, not video"
                         )
                 elif resp.status_code >= 400:
                     body = await resp.aread()
                     raise ProtectRequestError(
                         f"video/export failed for {camera_id}: HTTP {resp.status_code} - {body[:200]!r}"
-                    )
-                elif resp.headers.get("content-type", "").startswith(
-                    ("text/", "application/json")
-                ):
-                    # A page (an update notice, a sign-in form) answered with a 200.
-                    raise ProtectRequestError(
-                        f"video/export for {camera_id} answered "
-                        f"{resp.headers['content-type']!r}, not video"
                     )
                 else:
                     await self._stream_to_file(

@@ -7,6 +7,8 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from limits import parse
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core import config
 from app.db.database import get_db_context
@@ -39,13 +41,13 @@ def _token(request: Request) -> str | None:
     return token.strip() or None if scheme.lower() == "bearer" else None
 
 
-async def require_api_key(request: Request, db: DbSession) -> ApiKeyRead:
-    """The live key in `Authorization: Bearer <key>`, held to its own request limit."""
-    token = _token(request)
+async def _checked_key(
+    request: Request, db: AsyncSession, token: str | None
+) -> ApiKeyRead:
+    """The live key a token is, held to its own request limit."""
     key = await ApiKeyCoreService(db).verify(token) if token else None
     if key is None:
         raise await refused_key(request)
-    request.state.api_key_checked = True
     if not limiter.limiter.hit(parse(API_RATE), "api_key", str(key.id)):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -53,6 +55,12 @@ async def require_api_key(request: Request, db: DbSession) -> ApiKeyRead:
             headers={"Retry-After": "60"},
         )
     return key
+
+
+async def require_api_key(request: Request, db: DbSession) -> ApiKeyRead:
+    """The live key in `Authorization: Bearer <key>`."""
+    request.state.api_key_checked = True
+    return await _checked_key(request, db, _token(request))
 
 
 class KeyFirstRoute(APIRoute):
@@ -72,13 +80,13 @@ class KeyFirstRoute(APIRoute):
                 raise await refused_key(request)
             try:
                 return await handle(request)
-            except RequestValidationError:
+            # Starlette's class: FastAPI raises that one, not its own, for an unreadable body.
+            except RequestValidationError, StarletteHTTPException:
                 if not getattr(request.state, "api_key_checked", False):
-                    # The body did not parse, so no dependency ran and no session is open.
+                    # The body could not be read as JSON, so no dependency ran and no session is
+                    # open. The key is still checked and counted, before the body is answered for.
                     async with get_db_context() as db:
-                        key = await ApiKeyCoreService(db).verify(token)
-                    if key is None:
-                        raise await refused_key(request) from None
+                        await _checked_key(request, db, token)
                 raise
 
         return key_first

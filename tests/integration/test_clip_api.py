@@ -408,7 +408,7 @@ async def test_a_day_of_footage_is_the_most_one_key_saves(
     now = datetime.now(UTC)
     whole_hour = ClipTrigger(identifier="x", past_minutes=60, future_minutes=0)
     refused = 0
-    for _ in range(40):
+    for _ in range(60):
         try:
             await service.trigger(None, whole_hour, now=now)
         except TooManyEventsError:
@@ -419,4 +419,4 @@ async def test_a_day_of_footage_is_the_most_one_key_saves(
         await db.flush()
 
     # The trigger that finds the day exactly full is the last one taken.
-    assert refused == 40 - (config.CLIP_MAX_DAILY_MINUTES // 60 + 1)
+    assert refused == 60 - (config.CLIP_MAX_DAILY_MINUTES // 60 + 1)

@@ -115,7 +115,7 @@ If you mount each folder separately ([tiered storage](#tiered-storage-nvme--hddn
 | `CLIP_DEFAULT_FUTURE_MINUTES` | Minutes saved after a trigger that does not say                    | `5`     |
 | `CLIP_MAX_OPEN_EVENTS`        | Events one API key may have recording at once                      | `10`    |
 | `CLIP_MAX_WAITING_MINUTES`    | Minutes of footage one key may have waiting to be saved            | `600`   |
-| `CLIP_MAX_DAILY_MINUTES`      | Minutes of footage one key may save in 24 hours                    | `1440`  |
+| `CLIP_MAX_DAILY_MINUTES`      | Minutes of footage one key may save in 24 hours                    | `2880`  |
 | `CLIP_MAX_ATTEMPTS`           | Tries, over most of a day, before a clip is marked failed          | `8`     |
 | `CLIP_EXPORT_TIMEOUT_SECONDS` | Longest one download from Protect may take                         | `900`   |
 | `API_KEY_RATE_LIMIT`          | API requests per minute with one key, and refused ones per address | `60`    |

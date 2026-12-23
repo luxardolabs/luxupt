@@ -31,6 +31,13 @@ PRUNE_INTERVAL = timedelta(hours=1)
 RETRY_MINUTES = (1, 5, 15, 60, 180, 360, 720)
 # How long to leave Protect alone after it refused a sign-in: it limits them.
 SIGN_IN_PAUSE = timedelta(minutes=5)
+_REFUSED = "Protect refused the account. Check its username, password and permissions"
+# The sign-in answers that hold for every clip, and what the page says about them.
+_PAUSES = {
+    401: _REFUSED,
+    403: _REFUSED,
+    429: "Protect is limiting sign-ins. The export is tried again shortly",
+}
 # Protect answers a stretch it holds no footage for with a tiny, empty file.
 MIN_CLIP_BYTES = 300
 
@@ -103,8 +110,9 @@ class ClipService:
             await ClipCoreService(db).close_due(now)
         if self._pruned_at is None or now - self._pruned_at > PRUNE_INTERVAL:
             async with get_db_context() as db:
-                await ClipCoreService(db).prune(now)
-            self._pruned_at = now
+                pruned = await ClipCoreService(db).prune(now)
+            # A batch a step until none is left, then not for a while.
+            self._pruned_at = None if pruned else now
         if await self._signed_out(now):
             return False
         async with get_db_context() as db:
@@ -193,9 +201,11 @@ class ClipService:
         wait = RETRY_MINUTES[min(export.attempts, len(RETRY_MINUTES)) - 1]
         if isinstance(exc, ClipExportError):
             error = str(exc)
-        elif isinstance(exc, ProtectAuthError):
+        elif isinstance(exc, ProtectAuthError) and exc.status in _PAUSES:
             self._refused_at = datetime.now(UTC)
-            error = "Protect refused the sign-in. Check its username and password"
+            error = _PAUSES[exc.status]
+            async with get_db_context() as db:
+                await clip_crud.hold_waiting(db, error)
         elif isinstance(exc, TimeoutError):
             error = "The export from Protect took too long"
         else:

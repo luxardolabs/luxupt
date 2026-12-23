@@ -10,7 +10,7 @@ LuxUPT needs a Protect username and password for this (Cameras, Fetch Settings),
 - Another trigger with the same `identifier`, while the event is recording, moves its end to 5 minutes after that trigger. Pressing a button three times gives one longer clip, not three.
 - One video is at most 60 minutes long. If triggers keep coming, the event continues in a second video from the moment the first ends.
 - A repeat trigger moves only the end. `past_minutes` counts on the first one.
-- Once a key has saved more than 24 hours of footage in a day, or has 10 hours waiting to be saved, new events are refused with a 409.
+- Once a key has saved more than 48 hours of footage in a day (overlapping clips each count), or has 10 hours waiting to be saved, new events are refused with a 409.
 - About a minute after the event ends, LuxUPT saves one video per camera. A failed export is tried again for most of a day, so a Protect update or restart only delays it. One that still fails is shown as failed on the Clips page.
 
 ## Create an API key

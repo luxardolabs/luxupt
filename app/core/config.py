@@ -60,9 +60,10 @@ CLIP_MAX_MINUTES = max(1, min(60, int(os.getenv("CLIP_MAX_MINUTES", "60"))))
 # How many events one API key may have recording at once.
 CLIP_MAX_OPEN_EVENTS = int(os.getenv("CLIP_MAX_OPEN_EVENTS", "10"))
 # Minutes of footage one API key may have waiting to be saved, and may save in 24 hours. They bound
-# what a leaked key or a stuck button can put in the queue and on the disk.
+# what a leaked key or a stuck button can put in the queue and on the disk. A day is more than 24
+# hours: a sensor's events overlap by the minutes before each trigger, up to twice the real time.
 CLIP_MAX_WAITING_MINUTES = int(os.getenv("CLIP_MAX_WAITING_MINUTES", "600"))
-CLIP_MAX_DAILY_MINUTES = int(os.getenv("CLIP_MAX_DAILY_MINUTES", "1440"))
+CLIP_MAX_DAILY_MINUTES = int(os.getenv("CLIP_MAX_DAILY_MINUTES", "2880"))
 # Days a finished clip is kept; 0 keeps every clip.
 CLIP_RETENTION_DAYS = max(0, int(os.getenv("CLIP_RETENTION_DAYS", "90")))
 CLIP_MAX_ATTEMPTS = max(1, int(os.getenv("CLIP_MAX_ATTEMPTS", "8")))

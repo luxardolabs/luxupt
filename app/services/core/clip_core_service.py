@@ -102,10 +102,9 @@ class ClipCoreService:
             return await self._extend(event, key, trigger, now, future)
 
         all_cameras, camera_ids = await self._resolve_cameras(key, trigger)
-        # A window longer than the longest event is saved as this one and its continuation.
-        longest = timedelta(minutes=config.CLIP_MAX_MINUTES)
+        # A window longer than the longest event is saved as this one and its continuations.
         start_at = now - timedelta(minutes=past)
-        wanted_until = now + min(timedelta(minutes=future), longest)
+        wanted_until = now + timedelta(minutes=future)
         opened = await self._open(
             api_key_id=api_key_id,
             identifier=trigger.identifier,
@@ -180,7 +179,7 @@ class ClipCoreService:
         moment, so no minute the trigger asked for is dropped.
         """
         longest = timedelta(minutes=config.CLIP_MAX_MINUTES)
-        asked = now + min(timedelta(minutes=future), longest)
+        asked = now + timedelta(minutes=future)
         wanted_until = max(event.wanted_until, asked)
         all_cameras, camera_ids = event.all_cameras, list(event.camera_ids)
         if trigger.cameras is not None:
@@ -368,10 +367,11 @@ class ClipCoreService:
         return True
 
     async def prune(self, now: datetime) -> int:
-        """Delete finished clips past the retention limit. Returns how many."""
+        """Delete a batch of clips past the retention limit. Returns how many: 0 when none is left."""
         if config.CLIP_RETENTION_DAYS == 0:
             return 0
-        before = now - timedelta(days=config.CLIP_RETENTION_DAYS)
+        # Held to a century, which a date can still go back.
+        before = now - timedelta(days=min(config.CLIP_RETENTION_DAYS, 36500))
         expired = await clip_crud.list_expired(self.db, before)
         for clip in expired:
             await self.delete_clip(clip.clip_id)

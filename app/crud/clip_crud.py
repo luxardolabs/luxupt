@@ -117,11 +117,13 @@ class CRUDClip:
                     ClipEvent.status == ClipEventStatus.RECORDING,
                     exists().where(
                         Clip.event_id == ClipEvent.event_id,
-                        # Not one that was tried and waits to be retried: a camera that is
-                        # offline all day would otherwise hold the caller at the limit.
+                        # Not one held back by a failure (it has an error): a camera offline all
+                        # day, or a refused sign-in, would hold the caller at the limit.
                         or_(
                             Clip.status == ClipStatus.EXPORTING,
-                            and_(Clip.status == ClipStatus.PENDING, Clip.attempts == 0),
+                            and_(
+                                Clip.status == ClipStatus.PENDING, Clip.error.is_(None)
+                            ),
                         ),
                     ),
                 ),
@@ -310,6 +312,15 @@ class CRUDClip:
             update(Clip)
             .where(Clip.clip_id == clip_id, Clip.status == ClipStatus.EXPORTING)
             .values(status=status, error=error, next_attempt_at=next_attempt_at),
+        )
+
+    async def hold_waiting(self, db: AsyncSession, error: str) -> int:
+        """Say why the clips not tried yet are held back. They stay due."""
+        return await execute_rowcount(
+            db,
+            update(Clip)
+            .where(Clip.status == ClipStatus.PENDING, Clip.error.is_(None))
+            .values(error=error),
         )
 
     async def requeue_interrupted(self, db: AsyncSession) -> int:
