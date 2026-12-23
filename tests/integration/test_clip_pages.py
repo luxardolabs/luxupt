@@ -179,3 +179,44 @@ async def test_a_non_admin_sees_clips_but_no_controls_or_keys(
     assert "/clips/create" not in page.text
     for path in ("/clips/create", "/system/api-keys", "/system/api-keys/partials/form"):
         assert (await client.get(path)).status_code == 403, path
+
+
+async def test_a_failed_clip_says_why_and_offers_no_video(
+    auth_client: AsyncClient, db: AsyncSession, clip: Clip
+) -> None:
+    clip.status = ClipStatus.FAILED
+    clip.error = "Protect has no <recording> for this time"
+    clip.file_path = None
+    clip.file_size = None
+    db.add(clip)
+    await db.commit()
+
+    page = await auth_client.get("/clips/partials/list?camera_id=&status=failed")
+
+    assert page.status_code == 200
+    assert "Protect has no &lt;recording&gt; for this time" in page.text
+    assert "Play clip" not in page.text
+
+
+async def test_the_pages_say_what_to_expect_before_the_first_clip_and_key(
+    auth_client: AsyncClient,
+) -> None:
+    clips = await auth_client.get("/clips")
+    keys = await auth_client.get("/system/api-keys")
+
+    assert "No clips yet" in clips.text
+    assert "No API keys" in keys.text
+
+
+async def test_a_key_no_one_has_used_says_so(
+    auth_client: AsyncClient, clip: Clip
+) -> None:
+    created = await auth_client.post(
+        "/system/api-keys", data={"name": "Doorbell", "camera_ids": ["cam"]}
+    )
+    assert created.status_code == 200
+
+    keys = await auth_client.get("/system/api-keys/partials/list")
+
+    assert "Doorbell" in keys.text
+    assert "Never" in keys.text

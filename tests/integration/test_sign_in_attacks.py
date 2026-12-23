@@ -431,7 +431,7 @@ def test_control_the_migration_keeps_users_and_their_login_index(
     assert "('bob', None)" in rows.stdout
     twin = _run(tmp_path, "-c", _SQL, db_file, insert.replace("'bob'", "' bob'"))
     assert sqlite3.IntegrityError.__name__ in twin.stderr
-    _alembic(tmp_path, "downgrade", "-1")
+    _alembic(tmp_path, "downgrade", "b7d24f0e9c61")
     index = _run(
         tmp_path,
         "-c",

@@ -1,7 +1,7 @@
 """api_keys, clip_events and clips: footage saved around a trigger
 
 Revision ID: c5a1e7d93b48
-Revises: b7d24f0e9c61
+Revises: 3f6b9c2e8a17
 """
 
 from collections.abc import Sequence
@@ -11,7 +11,7 @@ from alembic import op
 from sqlalchemy.dialects import sqlite
 
 revision: str = "c5a1e7d93b48"
-down_revision: str | None = "b7d24f0e9c61"
+down_revision: str | None = "3f6b9c2e8a17"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

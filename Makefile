@@ -7309,7 +7309,7 @@ API_IMPORT_ROOT := /app/luxupt
 # release's, or the committed spec would go stale at every release.
 API_ENV := -e ALLOWED_HOSTS=api-spec.invalid -e BUILD_VERSION=v1
 
-# luxarch:api-contract asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit api-contract`.
+# luxarch:api-contract asset v2 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit api-contract`.
 # ── The JSON API's contract: a committed OpenAPI spec the code generates, and no break within a version ──
 # Emitted by `luxarch --emit api-contract`; paste it below the build core (`luxarch --emit build-core`,
 # whose `img_context`, `img_dockerfile` and `sq` it uses) and the guard-run block, and add
@@ -7335,7 +7335,9 @@ API_ENV := -e ALLOWED_HOSTS=api-spec.invalid -e BUILD_VERSION=v1
 #                      writes the version's baseline from the code once the code breaks nothing in
 #                      it: run it when the version is first published, and when a release adds to it,
 #                      so what was added is held too. It refuses while `breaking` finds an error, and
-#                      it never writes a new baseline where the repo's history holds one.
+#                      it never writes a new baseline over one a consumer can have read: one the
+#                      default branch's history or a tag holds. A baseline only an unlanded branch
+#                      ever held is not published, and is written anew.
 # The iOS contract stage reads the committed spec: `OPENAPI=<path to openapi.json>` in its facts.
 #
 # Settings, above the block:
@@ -7380,12 +7382,16 @@ override api_clean = trap 'trap "" HUP INT TERM; for i in $$imgs; do docker imag
 #                              default branch's merge base when this is a branch; on the default branch,
 #                              as HEAD holds it when the working tree changed it, else as it was before
 #                              the last commit that changed it.
+#   published PATH             the newest commit of the default branch (origin's HEAD, main, master:
+#                              each that exists) or of a tag that holds PATH: what a consumer can
+#                              have read. Every ref's history only when no default branch resolves.
 override api_tools = git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
 	  || { echo "REFUSING: the breaking check reads each baseline as the repo's history holds it: run it in a git checkout"; exit 2; }; \
 	printf 'response-optional-property-removed err\nrequest-property-removed err\n' > "$$D/levels.txt"; \
 	od() { docker run --rm --network none $(if $(value guard_caps),$(guard_caps)) -v "$$D":/run:ro -v "$$(cd "$$(dirname "$$1")" && pwd -P)":/base:ro -v "$$(cd "$$(dirname "$$2")" && pwd -P)":/rev:ro $(OASDIFF_IMAGE) breaking "/base/$$(basename "$$1")" "/rev/$$(basename "$$2")" --match-path "^/api/$$3/" --severity-levels /run/levels.txt --fail-on ERR; }; \
-	head=$$(git rev-parse -q --verify HEAD || true); base=; \
-	for c in $$(git symbolic-ref -q --short refs/remotes/origin/HEAD || true) main master; do git rev-parse -q --verify "$$c^{commit}" >/dev/null || continue; base=$$(git merge-base HEAD "$$c" || true); break; done; \
+	head=$$(git rev-parse -q --verify HEAD || true); base=; pubrefs=; \
+	for c in $$(git symbolic-ref -q --short refs/remotes/origin/HEAD || true) main master; do git rev-parse -q --verify "$$c^{commit}" >/dev/null || continue; pubrefs="$$pubrefs $$c"; [ -n "$$base" ] || base=$$(git merge-base HEAD "$$c" || true); done; \
+	published() { if [ -n "$$pubrefs" ]; then git log -1 --format=%H $$pubrefs --tags -- "$$1" 2>/dev/null; else git log --all -1 --format=%H -- "$$1" 2>/dev/null; fi; }; \
 	prev() { if [ -n "$$base" ] && [ "$$base" != "$$head" ]; then git show "$$base:./$$1" 2>/dev/null; elif ! git diff --quiet HEAD -- "$$1" 2>/dev/null; then git show "HEAD:./$$1" 2>/dev/null; else c=$$(git log -1 --format=%H -- "$$1" 2>/dev/null); [ -n "$$c" ] && git show "$$c^:./$$1" 2>/dev/null; fi; };
 # Fails (sets `fail`) when API $(1)'s generated spec breaks a baseline (as committed now, and as the
 # history held it before this change), when a baseline was rewritten over a break or removed, and
@@ -7430,7 +7436,7 @@ api-baseline: ## write API version V's baseline (openapi/$(V).json) from the cod
 	$(foreach a,$(API_IMAGES),$(call api_gen,$(a)) \
 	  b=$(call sq,$(call api_dir,$(a))/openapi/$(V).json); rb=$${b#./}; \
 	  if ! grep -q "^    \"/api/$(V)/" "$$D/$(a)/openapi.json"; then echo "REFUSING: the code of API $(a) serves no /api/$(V)/ path"; exit 2; fi; \
-	  if [ ! -f "$$b" ] && [ -n "$$(git log --all -1 --format=%H -- "./$$rb" 2>/dev/null)" ]; then echo "REFUSING: $$b is in the repo's history: restore it (git checkout <rev> -- $$b) rather than write a new one over what consumers read"; exit 2; fi; \
+	  if [ ! -f "$$b" ] && [ -n "$$(published "./$$rb")" ]; then echo "REFUSING: $$b is in the default branch's history or a tag's: restore it (git checkout <rev> -- $$b) rather than write a new one over what consumers read"; exit 2; fi; \
 	  if [ -f "$$b" ]; then od "$$b" "$$D/$(a)/openapi.json" $(V) \
 	    || { echo "REFUSING: the code breaks $(V) (above); a baseline is never rewritten over a break"; exit 1; }; fi; \
 	  if prev "$$rb" > "$$D/prev.json" && [ -s "$$D/prev.json" ]; then od "$$D/prev.json" "$$D/$(a)/openapi.json" $(V) \
