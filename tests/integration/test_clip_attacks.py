@@ -584,7 +584,7 @@ async def test_the_api_limit_and_the_login_limit_are_separate(
 ) -> None:
     for _ in range(config.API_KEY_RATE_LIMIT + 1):
         api = await client.get(URL, headers={"Authorization": "Bearer wrong"})
-    form = {"username": "nobody", "password": "wrong-password"}
+    form = {"username": "beside-the-api", "password": "wrong-password"}
     logins = [
         (await client.post("/login", data=form)).status_code
         for _ in range(config.WEB_LOGIN_RATE_LIMIT + 1)

@@ -25,6 +25,7 @@ from app.schemas.clip_schema import (
     ClipTrigger,
 )
 from app.services.core._path_security import saved_clip_path
+from app.services.core._protect_calls_durable import read_clip_file
 from app.utils.async_fs import remove_file
 
 logger = logging.getLogger(__name__)
@@ -354,6 +355,11 @@ class ClipCoreService:
         """One clip."""
         clip = await clip_crud.get_clip(self.db, clip_id)
         return ClipRead.model_validate(clip) if clip else None
+
+    async def get_clip_path(self, clip_id: str) -> str | None:
+        """A saved clip's file, when it is there. The row is read in its own committed
+        transaction, so the disk check runs with none open."""
+        return await read_clip_file(clip_id)
 
     async def delete_clip(self, clip_id: str) -> bool:
         """Delete a clip, then its file once the row's delete is committed."""

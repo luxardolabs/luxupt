@@ -3,7 +3,7 @@
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import Depends, HTTPException, Request, Response, status
+from fastapi import Depends, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from limits import parse
@@ -35,9 +35,9 @@ async def refused_key(request: Request) -> HTTPException:
     )
 
 
-def _token(request: Request) -> str | None:
-    """The bearer token, when the header has one."""
-    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+def _token(authorization: str | None) -> str | None:
+    """The bearer token in an Authorization header, when it has one."""
+    scheme, _, token = (authorization or "").partition(" ")
     return token.strip() or None if scheme.lower() == "bearer" else None
 
 
@@ -57,10 +57,14 @@ async def _checked_key(
     return key
 
 
-async def require_api_key(request: Request, db: DbSession) -> ApiKeyRead:
-    """The live key in `Authorization: Bearer <key>`."""
+async def require_api_key(
+    request: Request,
+    db: DbSession,
+    authorization: Annotated[str | None, Header()] = None,
+) -> ApiKeyRead:
+    """The live key in `Authorization: Bearer <key>`: a parameter, so the published spec has it."""
     request.state.api_key_checked = True
-    return await _checked_key(request, db, _token(request))
+    return await _checked_key(request, db, _token(authorization))
 
 
 class KeyFirstRoute(APIRoute):
@@ -75,7 +79,7 @@ class KeyFirstRoute(APIRoute):
         handle = super().get_route_handler()
 
         async def key_first(request: Request) -> Response:
-            token = _token(request)
+            token = _token(request.headers.get("Authorization"))
             if token is None:
                 raise await refused_key(request)
             try:

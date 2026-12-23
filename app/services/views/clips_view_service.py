@@ -11,7 +11,6 @@ from app.core import config
 from app.models.enum_model import ClipStatus
 from app.schemas.clip_schema import ClipTrigger
 from app.schemas.pagination_schema import build_pagination
-from app.services.core._protect_calls_durable import read_clip_file
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.clip_core_service import ClipCoreService, ClipRefusedError
 
@@ -108,7 +107,6 @@ class ClipsViewService:
             "future_minutes": min(
                 config.CLIP_DEFAULT_FUTURE_MINUTES, config.CLIP_MAX_MINUTES
             ),
-            "max_minutes": config.CLIP_MAX_MINUTES,
             "clip_post_url": str(self.path("clips.create_clip")),
         }
 
@@ -151,7 +149,7 @@ class ClipsViewService:
 
     async def get_clip_file(self, clip_id: str) -> tuple[str, str] | None:
         """(path, download name) of a saved clip whose file is there."""
-        file_path = await read_clip_file(clip_id)
+        file_path = await self.clip_service.get_clip_path(clip_id)
         return (file_path, Path(file_path).name) if file_path else None
 
     async def delete_clip(self, clip_id: str, deleted_by: str) -> bool:

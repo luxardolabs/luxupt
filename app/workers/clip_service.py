@@ -17,8 +17,8 @@ from app.crud.clip_crud import clip_crud
 from app.db.database import get_db_context
 from app.models.enum_model import ClipStatus
 from app.schemas.clip_schema import ClipExport
-from app.services.core._protect_calls_durable import read_protect_credentials
 from app.services.core.clip_core_service import ClipCoreService
+from app.services.core.settings_core_service import SettingsCoreService
 from app.utils import async_fs
 from app.utils.timezones import to_display
 
@@ -44,6 +44,12 @@ MIN_CLIP_BYTES = 300
 
 class ClipExportError(Exception):
     """An export that produced no usable footage. Its text is shown on the page."""
+
+
+async def read_protect_credentials() -> tuple[str, str, str, bool]:
+    """The Protect account in effect, read in a transaction that ends before any call to it."""
+    async with get_db_context() as db:
+        return await SettingsCoreService(db).get_protect_credentials()
 
 
 def clip_file(export: ClipExport) -> Path:
@@ -135,6 +141,10 @@ class ClipService:
                 raise ClipExportError("Protect has no footage for this time")
             await asyncio.to_thread(partial.replace, target)
         except Exception as exc:
+            logger.exception(
+                "Clip export failed",
+                extra={"clip_id": export.clip_id, "attempt": export.attempts},
+            )
             # The disk may be what failed: the clean-up must not stop the failure being recorded.
             with suppress(OSError):
                 await async_fs.path_unlink(partial, missing_ok=True)
@@ -210,11 +220,6 @@ class ClipService:
             error = "The export from Protect took too long"
         else:
             error = "The export from Protect failed. See the log."
-        logger.warning(
-            "Clip export failed",
-            extra={"clip_id": export.clip_id, "attempt": export.attempts, "last": last},
-            exc_info=exc,
-        )
         async with get_db_context() as db:
             await clip_crud.set_back(
                 db,
