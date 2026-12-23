@@ -134,7 +134,8 @@ class DatabaseNotMigratedError(RuntimeError):
     def __init__(self, found: str | None) -> None:
         super().__init__(
             f"The database is {f'at revision {found}' if found else 'empty'}, and this version "
-            f"needs a newer one. Run: {MIGRATE_COMMAND}, then start again."
+            f"needs a newer one. Run: {MIGRATE_COMMAND}, then start again. "
+            "(luxupt is the service's name in the compose file: use yours if it differs.)"
         )
 
 

@@ -39,10 +39,11 @@ services:
       - ./output:/app/luxupt/output
     environment:
       TZ: America/Chicago
+      ALLOWED_HOSTS: luxupt.example.com  # The name you type in the browser
 
-      # Authentication (skip setup wizard)
-      WEB_USERNAME: admin
-      WEB_PASSWORD: your-secure-password
+      # The first administrator (skips the setup page)
+      INITIAL_ADMIN_USERNAME: admin
+      INITIAL_ADMIN_PASSWORD: your-secure-password
 
       # UniFi Protect connection
       UNIFI_PROTECT_API_KEY: your-api-key
@@ -58,8 +59,8 @@ ______________________________________________________________________
 
 | Variable                        | Description                                                                         | Default          |
 | ------------------------------- | ----------------------------------------------------------------------------------- | ---------------- |
-| `WEB_USERNAME`                  | Admin username — if set, skips setup wizard                                         | —                |
-| `WEB_PASSWORD`                  | Admin password — if set, skips setup wizard                                         | —                |
+| `INITIAL_ADMIN_USERNAME`        | The first administrator, created once while there are no users                      | —                |
+| `INITIAL_ADMIN_PASSWORD`        | Their first password, changed at the first sign-in                                  | —                |
 | `WEB_SESSION_SECRET`            | Signs sessions and trusted browsers. Unset, one is made and kept in the data folder | Generated        |
 | `ACCESS_TOKEN_EXPIRE_MINUTES`   | Session duration in minutes                                                         | `10080` (7 days) |
 | `WEB_LOGIN_RATE_LIMIT`          | Maximum login attempts before rate limiting                                         | `5`              |
@@ -103,12 +104,12 @@ That second part is not cosmetic. Images and videos are filed in folders by date
 
 ### Web Server
 
-| Variable                  | Description                                                           | Default               |
-| ------------------------- | --------------------------------------------------------------------- | --------------------- |
-| `WEB_PORT`                | Port for the web interface                                            | `8080`                |
-| `WEB_CORS_ORIGINS`        | Allowed CORS origins (comma-separated)                                | —                     |
-| `WEB_TRUST_PROXY_HEADERS` | Trust X-Forwarded-\* headers from reverse proxy                       | `true`                |
-| `ALLOWED_HOSTS`           | Comma list of Host headers the app answers; any other Host gets a 400 | `localhost,127.0.0.1` |
+| Variable                  | Description                                                                                                                           | Default |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `WEB_PORT`                | Port for the web interface                                                                                                            | `8080`  |
+| `WEB_CORS_ORIGINS`        | Allowed CORS origins (comma-separated)                                                                                                | —       |
+| `WEB_TRUST_PROXY_HEADERS` | Trust X-Forwarded-\* headers from reverse proxy                                                                                       | `true`  |
+| `ALLOWED_HOSTS`           | Required. Comma list of the names you reach it by, without ports; any other gets a 400. Unset, empty or `*`, the app refuses to start | —       |
 
 ### Logging
 
@@ -155,9 +156,11 @@ services:
       - ./output-home:/app/luxupt/output
     environment:
       TZ: America/Chicago
+      ALLOWED_HOSTS: luxupt.example.com
+      PORT: "8081"
       WEB_PORT: "8081"
-      WEB_USERNAME: admin
-      WEB_PASSWORD: home-password
+      INITIAL_ADMIN_USERNAME: admin
+      INITIAL_ADMIN_PASSWORD: your-home-password
       UNIFI_PROTECT_API_KEY: home-api-key
       UNIFI_PROTECT_BASE_URL: https://192.168.1.1/proxy/protect/integration/v1
       UNIFI_PROTECT_VERIFY_SSL: "false"
@@ -172,9 +175,11 @@ services:
       - ./output-office:/app/luxupt/output
     environment:
       TZ: America/Chicago
+      ALLOWED_HOSTS: luxupt.example.com
+      PORT: "8082"
       WEB_PORT: "8082"
-      WEB_USERNAME: admin
-      WEB_PASSWORD: office-password
+      INITIAL_ADMIN_USERNAME: admin
+      INITIAL_ADMIN_PASSWORD: your-office-password
       UNIFI_PROTECT_API_KEY: office-api-key
       UNIFI_PROTECT_BASE_URL: https://10.0.0.1/proxy/protect/integration/v1
       UNIFI_PROTECT_VERIFY_SSL: "false"
@@ -186,7 +191,7 @@ Each instance needs:
 - Different port mapping
 - Different output directory (volume mount)
 - Its own API credentials
-- **Different `WEB_PORT` value** — Session cookies include the port number (`access_token_{WEB_PORT}`), so each instance must have a unique port to prevent login conflicts when accessing multiple instances from the same browser
+- **Different `WEB_PORT` value, with `PORT` set to the same number** — The session and trusted-browser cookies include the port number, so each instance must have a unique port to prevent login conflicts when accessing multiple instances from the same browser
 
 ______________________________________________________________________
 
@@ -488,6 +493,16 @@ docker compose up -d
 ```
 
 The app never migrates its database itself. If you skip the `alembic` line, LuxUPT refuses to start and its log names the command to run.
+
+`luxupt` is the service's name in the compose file. With [more than one instance](#multiple-unifi-protect-systems), each has its own database, so migrate each one, before its first start too:
+
+```bash
+docker compose pull
+docker compose stop luxupt-home luxupt-office
+docker compose run --rm luxupt-home alembic -c app/alembic.ini upgrade head
+docker compose run --rm luxupt-office alembic -c app/alembic.ini upgrade head
+docker compose up -d
+```
 
 LuxUPT uses SQLite for metadata storage. The database file is at `output/timelapse.db`.
 

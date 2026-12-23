@@ -7,10 +7,10 @@ INITIAL_ADMIN_* or /setup, and a locked-out owner recovers with
 A user on a seeded, reset or admin-assigned password is sent to the change form at sign-in.
 
 Security features:
-- Auto-detects HTTPS (via X-Forwarded-Proto or request scheme) for cookie security
+- Secure cookies: a browser keeps the session over HTTPS only
 - Rate limiting on login attempts to prevent brute force
 - HTTPOnly cookies to prevent XSS token theft
-- SameSite=Strict for CSRF protection
+- SameSite=Lax cookies for CSRF protection
 """
 
 import logging

@@ -71,7 +71,7 @@ The app never migrates its database itself: run the `alembic` line above before 
 
 ### About `ALLOWED_HOSTS`
 
-LuxUPT only answers requests addressed to a name you list, so nobody can point another name at it. List every way you reach it: a hostname, the machine's IP address, or both (`localhost` is always allowed). If it is missing, the browser shows **"Invalid host header"** on every page, while `docker ps` still reports the container healthy; the container log says `ALLOWED_HOSTS is not set` at startup.
+LuxUPT only answers requests addressed to a name you list, so nobody can point another name at it. List every way you reach it, without ports: a hostname, the machine's IP address, or both. It is required: without it LuxUPT refuses to start, and the container log says why. If the browser shows **"Invalid host header"**, the name you typed is not on the list.
 
 ### About `TZ`
 
@@ -104,10 +104,11 @@ Point your reverse proxy at port 8080. When you first access LuxUPT through it (
 
 ### Step 1: Create Admin Account
 
-If you haven't set `WEB_USERNAME` and `WEB_PASSWORD` in your compose file, you'll see the setup wizard:
+If you haven't set `INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD` in your compose file, you'll see the setup page. It asks for a one-time token, so that only someone who can read the container's log can create the first account:
 
+1. Copy the token from the log (`docker logs luxupt`) and enter it
 1. Enter your desired username
-1. Enter a password (minimum 8 characters recommended)
+1. Enter a password (at least 12 characters)
 1. Confirm the password
 1. Click **Create Account**
 
@@ -174,14 +175,14 @@ If you prefer to pre-configure credentials, add them to your compose file:
 ```yaml
 environment:
   TZ: America/Chicago
-  WEB_USERNAME: admin
-  WEB_PASSWORD: your-secure-password
+  INITIAL_ADMIN_USERNAME: admin
+  INITIAL_ADMIN_PASSWORD: your-secure-password
   UNIFI_PROTECT_API_KEY: your-api-key
   UNIFI_PROTECT_BASE_URL: https://your-protect-host/proxy/protect/integration/v1
   UNIFI_PROTECT_VERIFY_SSL: "false"
 ```
 
-With these set, you can log in immediately and cameras will be discovered automatically.
+With these set, you can log in immediately and cameras will be discovered automatically. The account is created once, while there are no users, and you choose a new password at the first sign-in.
 
 ## Verifying It's Working
 

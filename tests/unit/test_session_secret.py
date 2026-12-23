@@ -53,11 +53,22 @@ def test_a_folder_that_cannot_be_written_still_gives_one_secret(
     assert session_secret.session_secret() == session_secret.session_secret()
 
 
-def test_a_short_secret_is_stretched_for_device_cookies_alone(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_short_secret_signs_sessions_and_never_device_cookies(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(config, "WEB_SESSION_SECRET", "my-own-secret")
 
     assert session_secret.session_secret() == "my-own-secret"
-    assert len(device_secret()) >= 32
-    assert "my-own-secret" not in device_secret()
+    assert device_secret() == (folder / KEPT_IN).read_text()
+
+
+def test_the_published_placeholder_signs_nothing(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = "changeme-generate-with-token_urlsafe-32"
+    monkeypatch.setattr(config, "WEB_SESSION_SECRET", published)
+
+    kept = session_secret.session_secret()
+
+    assert kept == device_secret() == (folder / KEPT_IN).read_text()
+    assert kept != published

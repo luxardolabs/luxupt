@@ -444,25 +444,13 @@ ______________________________________________________________________
 
 **Symptom:** Can't log in, don't remember password.
 
-**If you set credentials in compose file:**
+**Solution:** Reset it from the machine LuxUPT runs on. The command prints a temporary password, and you choose a new one when you sign in with it:
 
-- Check your compose.yaml for `WEB_USERNAME` and `WEB_PASSWORD`
-
-**If you created credentials in setup wizard:**
-
-- You'll need to reset the database or add credentials to compose file
-
-**Reset by adding env vars:**
-
-Add to your compose.yaml:
-
-```yaml
-environment:
-  WEB_USERNAME: admin
-  WEB_PASSWORD: new-password
+```bash
+docker exec luxupt python -m app.cli reset-password <username>
 ```
 
-Restart the container. The env var credentials take priority.
+Another administrator can also set you a new password on the **Users** page.
 
 ______________________________________________________________________
 

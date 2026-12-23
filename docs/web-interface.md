@@ -718,7 +718,6 @@ Click the delete icon to remove a user:
 
 **Notes:**
 
-- If `WEB_USERNAME` and `WEB_PASSWORD` are set in environment variables, that account takes priority over database users
 - Multiple users can be logged in simultaneously
 - Each user session is independent
 
