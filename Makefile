@@ -7288,7 +7288,8 @@ prod-init: ## [PROD] Create the missing tiered storage dirs (uid 1000) + network
 	    [ -d "$$d" ] || install -d -o 1000 -g 1000 "$$d"; \
 	    [ "$$(stat -c %u "$$d")" = 1000 ] || { echo "REFUSING: $$d is owned by uid $$(stat -c %u "$$d"), not the app user (uid 1000)"; exit 1; }; \
 	  done; \
-	  docker network inspect luxupt-network >/dev/null 2>&1 || docker network create luxupt-network; \
+	  docker network inspect luxupt-network >/dev/null 2>&1 || docker network create \
+	    --subnet 172.28.48.0/24 --ip-range 172.28.48.128/25 --gateway 172.28.48.1 luxupt-network; \
 	  mkdir -p $(PROD_DIR)'
 	@echo '$(GREEN)Prod host ready.$(NC)'
 
