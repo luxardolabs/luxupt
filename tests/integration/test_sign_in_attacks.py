@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clients.camera_manager import CameraManager, CameraManagerSettings
 from app.core import config
 from app.crud.user_crud import user_crud
+from app.db.database import get_db_context
 from app.services.core import admin_bootstrap_core_service as core
 from app.services.core.admin_bootstrap_core_service import (
     DEVICE_COOKIE_NAME,
@@ -53,8 +54,35 @@ class Clock:
         return time.time()
 
 
+async def _forget_expired(fake: Clock, db: AsyncSession) -> None:
+    """Move past every count's window, so the store drops them all as it takes the next one."""
+    fake.now += 2 * core.SIGN_IN_ACCOUNT_WINDOW_SECONDS
+    await core.sign_in_reserve(db, "sweep")
+    await core.sign_in_cleared(db, "sweep")
+    if await core.sign_in_count_reserve("sweep", "sweep"):
+        await core.sign_in_count_released("sweep", "sweep")
+
+
+async def locked(user_id: int) -> bool:
+    """Whether the account takes no attempt now."""
+    key = f"account:{user_id}"
+    if await core.sign_in_count_reserve(key, "probe"):
+        await core.sign_in_count_released(key, "probe")
+        return False
+    return True
+
+
+async def account_id(username: str) -> int:
+    async with get_db_context() as session:
+        user = await user_crud.get_by_username(session, username)
+    assert user
+    return user.id
+
+
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clock]:
+async def clock(
+    monkeypatch: pytest.MonkeyPatch, db: AsyncSession
+) -> AsyncIterator[Clock]:
     fake = Clock()
 
     async def waited(
@@ -66,11 +94,9 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clock]:
 
     monkeypatch.setattr(core, "time", fake)
     monkeypatch.setattr(AdminBootstrapCoreService, "_waited", waited)
-    for store in (core._sign_in_failures, core._sign_in_counts, core._sign_in_holds):
-        store.clear()
+    await _forget_expired(fake, db)
     yield fake
-    for store in (core._sign_in_failures, core._sign_in_counts, core._sign_in_holds):
-        store.clear()
+    await _forget_expired(fake, db)
 
 
 @asynccontextmanager
@@ -212,12 +238,13 @@ async def test_control_a_password_change_keeps_the_other_accounts_trust(
 async def _a_day_of_guessing(clock: Clock, username: str) -> float:
     """One visitor, one address, inside the login limit (5 a minute), until 100 guesses count."""
     began = clock.now
+    user_id = await account_id(username)
     async with browser("203.0.113.9", "203.0.113.9") as attacker:
         for _ in range(1000):
             limiter.reset()
             await sign_in(attacker, username, "wrong-guess")
             clock.now += 12
-            if any(entry[2] > clock.now for entry in core._sign_in_counts.values()):
+            if await locked(user_id):
                 break
     limiter.reset()
     return clock.now - began

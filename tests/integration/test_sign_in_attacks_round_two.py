@@ -8,7 +8,7 @@ import secrets
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -20,6 +20,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.core import config, session_secret
 from app.crud.user_crud import user_crud
+from app.db.database import get_db_context
 from app.services.core import admin_bootstrap_core_service as core
 from app.services.core.admin_bootstrap_core_service import AdminBootstrapCoreService
 from app.services.core.user_core_service import UserCoreService
@@ -47,13 +48,35 @@ class Clock:
         return time.time()
 
 
-def _clear() -> None:
-    for store in (core._sign_in_failures, core._sign_in_counts, core._sign_in_holds):
-        store.clear()
+async def _forget_expired(fake: Clock, db: AsyncSession) -> None:
+    """Move past every count's window, so the store drops them all as it takes the next one."""
+    fake.now += 2 * core.SIGN_IN_ACCOUNT_WINDOW_SECONDS
+    await core.sign_in_reserve(db, "sweep")
+    await core.sign_in_cleared(db, "sweep")
+    if await core.sign_in_count_reserve("sweep", "sweep"):
+        await core.sign_in_count_released("sweep", "sweep")
+
+
+async def locked(user_id: int) -> bool:
+    """Whether the account takes no attempt now."""
+    key = f"account:{user_id}"
+    if await core.sign_in_count_reserve(key, "probe"):
+        await core.sign_in_count_released(key, "probe")
+        return False
+    return True
+
+
+async def account_id(username: str) -> int:
+    async with get_db_context() as session:
+        user = await user_crud.get_by_username(session, username)
+    assert user
+    return user.id
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clock]:
+async def clock(
+    monkeypatch: pytest.MonkeyPatch, db: AsyncSession
+) -> AsyncIterator[Clock]:
     fake = Clock()
 
     async def waited(
@@ -64,9 +87,9 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clock]:
 
     monkeypatch.setattr(core, "time", fake)
     monkeypatch.setattr(AdminBootstrapCoreService, "_waited", waited)
-    _clear()
+    await _forget_expired(fake, db)
     yield fake
-    _clear()
+    await _forget_expired(fake, db)
 
 
 def as_site(monkeypatch: pytest.MonkeyPatch, port: int, secret: str) -> None:
@@ -101,11 +124,12 @@ async def sign_in(
 
 async def stranger_locks(clock: Clock, username: str) -> None:
     """One visitor, one address, five guesses a minute, until the account's lockout starts."""
+    user_id = await account_id(username)
     async with browser("203.0.113.9") as attacker:
         for _ in range(1000):
             await sign_in(attacker, username, "wrong-guess")
             clock.now += 12
-            if any(entry[2] > clock.now for entry in core._sign_in_counts.values()):
+            if await locked(user_id):
                 clock.now += 3600  # an hour after the guessing stopped
                 return
     pytest.fail("the lockout never started")
@@ -250,7 +274,7 @@ async def test_one_instances_device_cookie_is_not_trusted_by_another(
 def kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("DATABASE_DIR", str(tmp_path))
     monkeypatch.setattr(config, "WEB_SESSION_SECRET", "")
-    monkeypatch.setattr(session_secret, "_unsaved", [])
+    monkeypatch.setattr(session_secret, "unsaved", [])
     return tmp_path / session_secret.KEPT_IN
 
 

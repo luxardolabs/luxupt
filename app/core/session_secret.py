@@ -25,7 +25,7 @@ _PLACEHOLDER = "changeme"
 _FULL_LENGTH = 32
 _WHOLE = re.compile(rf"[A-Za-z0-9_-]{{{_FULL_LENGTH},}}")
 # For a data folder that cannot be written: one secret for the life of the process.
-_unsaved: list[str] = []
+unsaved: list[str] = []
 
 
 def _folder() -> Path:
@@ -78,12 +78,12 @@ def _kept() -> str:
         reason: OSError | None = None
     except OSError as exc:
         reason = exc
-    if not _unsaved:
+    if not unsaved:
         logger.warning(
             "session_secret_not_saved", extra={"path": str(path)}, exc_info=reason
         )
-        _unsaved.append(secrets.token_urlsafe(_FULL_LENGTH))
-    return _unsaved[0]
+        unsaved.append(secrets.token_urlsafe(_FULL_LENGTH))
+    return unsaved[0]
 
 
 def _configured() -> str:

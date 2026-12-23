@@ -10,7 +10,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -52,13 +52,28 @@ class Clock:
         return time.time()
 
 
-def _clear() -> None:
-    for store in (core._sign_in_failures, core._sign_in_counts, core._sign_in_holds):
-        store.clear()
+async def _forget_expired(fake: Clock, db: AsyncSession) -> None:
+    """Move past every count's window, so the store drops them all as it takes the next one."""
+    fake.now += 2 * core.SIGN_IN_ACCOUNT_WINDOW_SECONDS
+    await core.sign_in_reserve(db, "sweep")
+    await core.sign_in_cleared(db, "sweep")
+    if await core.sign_in_count_reserve("sweep", "sweep"):
+        await core.sign_in_count_released("sweep", "sweep")
+
+
+async def locked(user_id: int) -> bool:
+    """Whether the account takes no attempt now."""
+    key = f"account:{user_id}"
+    if await core.sign_in_count_reserve(key, "probe"):
+        await core.sign_in_count_released(key, "probe")
+        return False
+    return True
 
 
 @pytest.fixture
-def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clock]:
+async def clock(
+    monkeypatch: pytest.MonkeyPatch, db: AsyncSession
+) -> AsyncIterator[Clock]:
     fake = Clock()
 
     async def waited(
@@ -69,9 +84,9 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Clock]:
 
     monkeypatch.setattr(core, "time", fake)
     monkeypatch.setattr(AdminBootstrapCoreService, "_waited", waited)
-    _clear()
+    await _forget_expired(fake, db)
     yield fake
-    _clear()
+    await _forget_expired(fake, db)
 
 
 @asynccontextmanager
@@ -148,7 +163,7 @@ async def test_control_a_private_secret_cannot_be_forged(
     await db.commit()
 
     assert await guess_past_the_limit(clock, "b3-private", user_id, PUBLISHED) == 400
-    assert core._sign_in_counts[f"account:{user_id}"][2] > clock.now  # locked
+    assert await locked(user_id)
 
 
 # PyJWT warns of a short key and signs with it; only this suite turns the warning into an error.
@@ -184,10 +199,11 @@ async def test_a_short_secret_read_off_ones_own_session_makes_no_trusted_browser
 
 
 # ── 2. who can clear a lockout ───────────────────────────────────────────────────────────────────
-def lock(clock: Clock, user_id: int) -> list[float]:
-    entry = [100.0, clock.now, clock.now + core.SIGN_IN_ACCOUNT_WINDOW_SECONDS]
-    core._sign_in_counts[f"account:{user_id}"] = entry
-    return entry
+async def lock(user_id: int) -> None:
+    key = f"account:{user_id}"
+    for n in range(core.SIGN_IN_ACCOUNT_MAX_FAILURES):
+        assert await core.sign_in_count_reserve(key, str(n))
+        await core.sign_in_count_failed(key, str(n))
 
 
 async def test_control_a_non_admin_cannot_clear_a_lockout(
@@ -201,8 +217,8 @@ async def test_control_a_non_admin_cannot_clear_a_lockout(
     await db.commit()
     async with browser("198.51.100.61") as own:
         assert await sign_in(own, "b3-nonadmin", TEMPORARY) == 302
-        locks = {i: lock(clock, i) for i in (admin_id, viewer_id)}
-        for user_id in locks:
+        for user_id in (admin_id, viewer_id):
+            await lock(user_id)
             resp = await own.post(
                 str(app.url_path_for("system.update_user", user_id=user_id)),
                 data={
@@ -223,8 +239,8 @@ async def test_control_a_non_admin_cannot_clear_a_lockout(
         )
         assert changed.status_code == 303, changed.text[:300]
 
-    for user_id, entry in locks.items():
-        assert core._sign_in_counts[f"account:{user_id}"] is entry
+    assert await locked(admin_id)
+    assert await locked(viewer_id)
 
 
 # ── 3. the kept secret's folder ──────────────────────────────────────────────────────────────────
@@ -232,13 +248,13 @@ async def test_control_a_non_admin_cannot_clear_a_lockout(
 def kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("DATABASE_DIR", str(tmp_path))
     monkeypatch.setattr(config, "WEB_SESSION_SECRET", "")
-    monkeypatch.setattr(session_secret, "_unsaved", [])
+    monkeypatch.setattr(session_secret, "unsaved", [])
     return tmp_path / session_secret.KEPT_IN
 
 
 def across_a_restart(monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
     first = session_secret.session_secret()
-    monkeypatch.setattr(session_secret, "_unsaved", [])  # a new process
+    monkeypatch.setattr(session_secret, "unsaved", [])  # a new process
     return first, session_secret.session_secret()
 
 

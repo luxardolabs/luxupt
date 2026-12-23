@@ -13,7 +13,7 @@ from app.core.session_secret import KEPT_IN, device_secret
 def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("DATABASE_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(config, "WEB_SESSION_SECRET", "")
-    monkeypatch.setattr(session_secret, "_unsaved", [])
+    monkeypatch.setattr(session_secret, "unsaved", [])
     return tmp_path / "data"
 
 
