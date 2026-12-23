@@ -854,13 +854,13 @@
         },
         {
           "rule": "fw.admin_endpoints_rbac",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.2.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "declare [rbac].admin_url_patterns and [rbac].require_names to enforce that admin-tier mutating routes carry an RBAC dependency; until then this rule does not run.",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -1796,7 +1796,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "declare [rbac].require_names (the same list the route-level RBAC rules use) to enforce that a mutating core method taking a `user` actually checks that user's permission. Until then this rule does not run.",
+          "inert_reason": "0 mutating core methods take a user (actor, current_user, requesting_user, user or a `*User` type), so no permission check was judged. 2 mutating method(s) take a `user_id` instead, which this rule cannot read as an actor (it is as often an owner filter). NOT a clearance: an id-only actor is checked nowhere here.",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2587,11 +2587,11 @@
         }
       ],
       "summary": {
-        "PASS": 162,
+        "PASS": 163,
         "FAIL": 0,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 36
+        "INERT": 35
       },
       "unrendered_bodies": 48
     }
@@ -3798,12 +3798,12 @@
     }
   },
   "summary": {
-    "PASS": 243,
+    "PASS": 244,
     "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 46
+    "INERT": 45
   },
-  "commit": "2fd4b82818c84a7355fccb675266c45b94f42004",
-  "generated_at": "2026-12-23T16:12:44Z"
+  "commit": "aa68920f92c9de253e0cf66fa6957d83c4000ff7",
+  "generated_at": "2026-12-23T16:23:44Z"
 }
