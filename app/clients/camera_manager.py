@@ -366,11 +366,14 @@ class CameraManager:
             return self.cameras
 
         except httpx.RequestError as e:
-            logger.exception("Failed to fetch cameras", extra={"error": str(e)})
+            logger.exception(
+                "Failed to fetch cameras", extra={"error_type": type(e).__name__}
+            )
             raise
         except Exception as e:
             logger.exception(
-                "Unexpected error fetching cameras", extra={"error": str(e)}
+                "Unexpected error fetching cameras",
+                extra={"error_type": type(e).__name__},
             )
             raise
 
@@ -552,14 +555,22 @@ class CameraManager:
             error_msg = "Network error"
             logger.exception(
                 "Capture network error",
-                extra={"camera": camera.name, "interval": interval, "error": str(e)},
+                extra={
+                    "camera": camera.name,
+                    "interval": interval,
+                    "error_type": type(e).__name__,
+                },
             )
             return make_result(False, error=error_msg)
         except Exception as e:
             error_msg = "Capture failed"
             logger.exception(
                 "Capture unexpected error",
-                extra={"camera": camera.name, "interval": interval, "error": str(e)},
+                extra={
+                    "camera": camera.name,
+                    "interval": interval,
+                    "error_type": type(e).__name__,
+                },
             )
             return make_result(False, error=error_msg)
 
@@ -632,7 +643,7 @@ class CameraManager:
         except Exception as e:
             logger.exception(
                 "Error getting RTSPS URL",
-                extra={"camera": camera.name, "error": str(e)},
+                extra={"camera": camera.name, "error_type": type(e).__name__},
             )
             return None
 
@@ -881,7 +892,8 @@ class CameraManager:
                 except OSError as kill_error:
                     logger.warning(
                         "Could not kill timed-out capture process",
-                        extra={"error": str(kill_error)},
+                        extra={"error_type": type(kill_error).__name__},
+                        exc_info=True,
                     )
                 return make_result(False, error=error_msg)
 
@@ -889,7 +901,11 @@ class CameraManager:
             error_msg = "RTSP capture failed"
             logger.exception(
                 "RTSP capture error",
-                extra={"camera": camera.name, "interval": interval, "error": str(e)},
+                extra={
+                    "camera": camera.name,
+                    "interval": interval,
+                    "error_type": type(e).__name__,
+                },
             )
             return make_result(False, error=error_msg)
 
@@ -958,7 +974,8 @@ class CameraManager:
         except Exception as e:
             logger.warning(
                 "API capture test failed",
-                extra={"camera": camera.name, "error": str(e)},
+                extra={"camera": camera.name, "error_type": type(e).__name__},
+                exc_info=True,
             )
 
         # Test RTSP capture
@@ -1003,7 +1020,8 @@ class CameraManager:
         except Exception as e:
             logger.warning(
                 "RTSP capture test failed",
-                extra={"camera": camera.name, "error": str(e)},
+                extra={"camera": camera.name, "error_type": type(e).__name__},
+                exc_info=True,
             )
 
         # Determine recommended method

@@ -72,7 +72,7 @@ def _create_monitored_task(coro: Any, name: str) -> asyncio.Task[Any]:
             logger.error(
                 "Background task '%s' failed with exception",
                 name,
-                extra={"task_name": name, "error": str(exc)},
+                extra={"task_name": name, "error_type": type(exc).__name__},
                 exc_info=exc,
             )
 
@@ -113,7 +113,9 @@ async def log_database_settings() -> None:
             )
         except Exception as e:
             logger.warning(
-                "Could not load database settings for logging", extra={"error": str(e)}
+                "Could not load database settings for logging",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
 
 
@@ -190,7 +192,8 @@ async def sync_cameras_to_db(camera_manager: CameraManager) -> None:
                 except Exception as e:
                     logger.warning(
                         "Failed to detect capabilities",
-                        extra={"camera": camera.name, "error": str(e)},
+                        extra={"camera": camera.name, "error_type": type(e).__name__},
+                        exc_info=True,
                     )
 
             async with get_db_context() as db:
@@ -215,7 +218,11 @@ async def sync_cameras_to_db(camera_manager: CameraManager) -> None:
                     except Exception as e:
                         logger.warning(
                             "Failed to store detected capabilities",
-                            extra={"camera": camera.name, "error": str(e)},
+                            extra={
+                                "camera": camera.name,
+                                "error_type": type(e).__name__,
+                            },
+                            exc_info=True,
                         )
                         continue
                     logger.info(
@@ -232,7 +239,9 @@ async def sync_cameras_to_db(camera_manager: CameraManager) -> None:
             logger.info("Capability detection complete for new cameras")
 
     except Exception as e:
-        logger.exception("Failed to sync cameras to database", extra={"error": str(e)})
+        logger.exception(
+            "Failed to sync cameras to database", extra={"error_type": type(e).__name__}
+        )
 
 
 # Configure logging at module load: uvicorn imports this module as the service entrypoint
@@ -356,7 +365,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             )
             await session.commit()
     except Exception as e:
-        logger.warning("Failed to log service stop", extra={"error": str(e)})
+        logger.warning(
+            "Failed to log service stop",
+            extra={"error_type": type(e).__name__},
+            exc_info=True,
+        )
 
     # Stop background services
     await fetch_service.stop()

@@ -54,6 +54,11 @@ class User(Base, TimestampMixin):
     session_version: Mapped[int] = mapped_column(
         Integer, default=new_session_version, server_default="0", nullable=False
     )
+    # Before this moment no device cookie of this user counts (the sign-in throttle's trusted
+    # browsers). Only a password set stamps it; null revokes nothing.
+    devices_valid_after: Mapped[datetime | None] = mapped_column(
+        UtcDateTime, nullable=True
+    )
     last_login_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
     def __repr__(self) -> str:

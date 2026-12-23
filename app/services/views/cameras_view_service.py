@@ -611,18 +611,22 @@ class CamerasViewService:
             }
         except ProtectAuthError as e:
             logger.warning(
-                "Protect connection test failed (auth)", extra={"error": str(e)}
+                "Protect connection test failed (auth)",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
             return {"ok": False, "error": f"Auth failed: {str(e)[:200]}"}
         except ProtectRequestError as e:
             logger.warning(
-                "Protect connection test failed (request)", extra={"error": str(e)}
+                "Protect connection test failed (request)",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
             return {"ok": False, "error": f"Request failed: {str(e)[:200]}"}
         except Exception as e:
             logger.exception(
                 "Protect connection test failed",
-                extra={"error": str(e), "type": type(e).__name__},
+                extra={"error_type": type(e).__name__, "type": type(e).__name__},
             )
             return {"ok": False, "error": f"Error ({type(e).__name__}): {str(e)[:200]}"}
 
@@ -768,7 +772,8 @@ class CamerasViewService:
                 return False, "Failed to delete camera"
         except Exception as e:
             logger.exception(
-                "Error deleting camera", extra={"camera_id": camera_id, "error": str(e)}
+                "Error deleting camera",
+                extra={"camera_id": camera_id, "error_type": type(e).__name__},
             )
             return False, str(e)
 

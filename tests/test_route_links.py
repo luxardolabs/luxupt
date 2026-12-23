@@ -1,4 +1,4 @@
-# luxarch:route-links asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit route-links`.
+# luxarch:route-links asset v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit route-links`.
 """The runtime net under fw.urls_from_route_names: template links and route names, against the LIVE
 route table.
 
@@ -11,7 +11,11 @@ static reader cannot follow (a loop, a factory, a plugin) is seen too. Two check
   for slash (`/x/` against a route `/x` is a 307 and a lost POST body, so it fails too). A macro's
   keyword named like an htmx attribute (`{{ select("c", hx_get="/x") }}`) is read as the attribute
   the macro renders (`hx-get`). A Jinja comment `{# … #}` never renders, so Jinja's own lexer drops
-  it before the links are read;
+  it before the links are read. A template a `[templates].exempt` row of `.luxarch.toml` names (a
+  component showcase whose example paths are demo values on the owner's word) is skipped, read as
+  fw.urls_from_route_names reads it: the row's `page` (or `match`) found in the template's path, the
+  target's own `[templates]` table or else the top-level one, of the fastapi-web target the
+  template belongs to (the one whose `app` is the longest prefix of its resolved path);
 - every route name resolves to ONE path within its Starlette namespace (a sub-app mounted with
   `name="blog"` resolves as `blog:<name>`). `url_path_for` returns the first route with a name, so a name
   shared by a web page and an API endpoint sends the page's links to the API, with no error. FastAPI's
@@ -25,9 +29,12 @@ from __future__ import annotations
 
 import importlib
 import re
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+from jinja2 import Environment, TemplateSyntaxError
 
 # --- EDIT THIS: how your app object is imported (the thing that owns the route table). ---
 APP_IMPORT = "app.web.main:app"  # "package.module:attribute"
@@ -49,6 +56,7 @@ _FASTAPI_OWN = frozenset(
 )
 _PARAM = re.compile(r"\{(\w+)(?::(\w+))?\}")
 _REPO = Path(__file__).resolve().parents[1]
+_UNREADABLE = (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError)
 
 
 def _app() -> Any:
@@ -91,6 +99,70 @@ def _walk(
             yield path.rstrip("/") + "/{rest:path}", None, frozenset({"GET"})
 
 
+def _key_dir() -> Path | None:
+    """The directory of the repo's `.luxarch.toml`: this file's repo root or the nearest one above it
+    (an app under `apps/backend/`), never past the git checkout's root. With no checkout found, only
+    the repo root itself."""
+    checkout = next((d for d in (_REPO, *_REPO.parents) if (d / ".git").exists()), None)
+    if checkout is None:
+        return _REPO if (_REPO / ".luxarch.toml").is_file() else None
+    for d in (_REPO, *_REPO.parents):
+        if (d / ".luxarch.toml").is_file():
+            return d
+        if d == checkout:
+            return None
+    return None
+
+
+_Exempt = tuple[Path, list[tuple[Path, list[str]]]]
+
+
+def _exempt() -> _Exempt | None:
+    """The key's directory and, per fastapi-web target, its resolved `app` dir and the `page` (or
+    `match`) of each of its `[templates].exempt` rows: the target's own table, else the top-level one.
+    No `.luxarch.toml`, or one that does not parse, exempts nothing."""
+    root = _key_dir()
+    if root is None:
+        return None
+    try:
+        raw = tomllib.loads((root / ".luxarch.toml").read_text(encoding="utf-8"))
+    except _UNREADABLE:
+        return None
+    targets = raw.get("target")
+    out: list[tuple[Path, list[str]]] = []
+    for target in targets if isinstance(targets, list) else []:
+        if not isinstance(target, dict) or target.get("kind") != "fastapi-web":
+            continue  # the rule reads [templates] for a fastapi-web target only
+        section = target.get("templates")
+        if not isinstance(section, dict):
+            section = raw.get("templates")
+        found = section.get("exempt") if isinstance(section, dict) else None
+        rows = [
+            text
+            for row in (found if isinstance(found, list) else [])
+            if isinstance(row, dict)
+            and (text := str(row.get("page", "") or row.get("match", "") or ""))
+        ]
+        out.append(((root / str(target.get("app", "app"))).resolve(), rows))
+    return root.resolve(), out
+
+
+def _is_exempt(t: Path, exempt: _Exempt | None) -> bool:
+    """Only the rows of the target the template belongs to: the one whose `app` is the longest
+    prefix of its resolved path, as luxarch reads each template under one target."""
+    if exempt is None:
+        return False
+    root, targets = exempt
+    real = t.resolve()
+    owners = [(app, rows) for app, rows in targets if real.is_relative_to(app)]
+    if not owners or not real.is_relative_to(root):
+        return False
+    _app_dir, rows = max(owners, key=lambda o: len(o[0].parts))
+    # luxarch reads the repo mounted at /repo, so a row is found in that same path
+    shown = "/repo/" + real.relative_to(root).as_posix()
+    return any(text in shown for text in rows)
+
+
 def _pattern(path: str) -> re.Pattern[str]:
     parts, last = [], 0
     for m in _PARAM.finditer(path):
@@ -115,8 +187,6 @@ def _uncommented(source: str) -> str:
     """The template with every Jinja comment blanked, on its own lines: Jinja's lexer (default
     delimiters) splits the source, and every other token is kept as written. A template the lexer
     refuses is read as written, so a link in it still counts."""
-    from jinja2 import Environment, TemplateSyntaxError
-
     out: list[str] = []
     line = 1
     try:
@@ -138,8 +208,11 @@ def _uncommented(source: str) -> str:
 
 
 def _links() -> Iterator[tuple[str, int, str, str]]:
+    exempt = _exempt()
     for root in TEMPLATE_ROOTS:
         for t in sorted((_REPO / root).rglob("*.html")):
+            if _is_exempt(t, exempt):
+                continue
             text = _uncommented(t.read_text(encoding="utf-8"))
             for i, line in enumerate(text.splitlines(), 1):
                 for m in (*_LINK.finditer(line), *_KWARG.finditer(line)):

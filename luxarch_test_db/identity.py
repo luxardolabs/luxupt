@@ -1,4 +1,4 @@
-# luxarch:test-db-identity asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-identity`.
+# luxarch:test-db-identity asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-identity`.
 """Where a Postgres connection really is, asked of the server on that connection.
 
 TEST_DATABASE_URL's text does not say where the driver lands: a query `host`, a `hostaddr` in a
@@ -100,7 +100,7 @@ import re
 import sys
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from typing import Protocol, TypeGuard, cast, runtime_checkable
 
 from sqlalchemy import event, make_url
@@ -1042,27 +1042,49 @@ def _luxarch_test_db_is_session(session: object) -> TypeGuard[_LuxarchTestDbSess
     )
 
 
-def report(session: object, problems: list[str]) -> None:
-    """Fail the run on `problems`, through pytest's terminal reporter (standard error when it is off);
-    an xdist worker hands them to the controller as its `shouldfail`, the one thing a worker's run
-    reports that the controller stops on. The failure is recorded on the session before anything
-    that can raise, the check that it is pytest's Session included (a test can rename that class):
-    an xdist worker whose session-finish hook raises reports nothing to the controller, and its
-    run would pass."""
+def _luxarch_test_db_workeroutput(session: object) -> dict[str, object] | None:
+    """What an xdist worker hands the controller when its run ends (None outside a worker)."""
+    workeroutput = getattr(getattr(session, "config", None), "workeroutput", None)
+    return workeroutput if isinstance(workeroutput, dict) else None
+
+
+def report(
+    session: object, problems: list[str], raised: BaseException | None = None
+) -> None:
+    """Fail the run on `problems`, and on `raised` (what the run's other session-finish hooks
+    raised), through pytest's terminal reporter (standard error when it is off); an xdist worker
+    hands them to the controller as its `shouldfail`, the one thing a worker's run reports that the
+    controller stops on. The failure is recorded on the session before the check that it is pytest's
+    Session (a test can rename that class), and an xdist worker never raises here: a worker whose
+    session-finish hook raises reports nothing to the controller, which then passes the run, so a
+    worker hands that refusal over as its `shouldfail` too. `raised` is named by its type alone: its
+    message is the suite's and may carry a secret."""
     text = (
         "luxarch test-db-bound: FAIL — the suite is not on its throwaway database:\n  - "
         + "\n  - ".join(problems)
+        if problems
+        else ""
     )
-    if problems and isinstance(session, _LuxarchTestDbSession):
-        workeroutput = getattr(session.config, "workeroutput", None)
-        if isinstance(workeroutput, dict):
+    if raised is not None:
+        kind = type(raised)
+        note = (
+            f"luxarch test-db-bound: FAIL — a pytest_sessionfinish hook raised "
+            f"{kind.__module__}.{kind.__qualname__}, so the run's end was not checked whole"
+        )
+        text = f"{text}\n{note}" if text else note
+    workeroutput = _luxarch_test_db_workeroutput(session)
+    if text and isinstance(session, _LuxarchTestDbSession):
+        if workeroutput is not None:
             workeroutput["shouldfail"] = text
         session.exitstatus = 1
     if not _luxarch_test_db_is_session(session):
-        raise AssertionError(
-            f"luxarch test-db-bound: pytest handed {session!r}, not its Session"
-        )
-    if not problems:
+        refusal = f"luxarch test-db-bound: pytest handed {session!r}, not its Session"
+        if workeroutput is None:
+            raise AssertionError(refusal)
+        workeroutput["shouldfail"] = f"{text}\n{refusal}" if text else refusal
+        sys.stderr.write(f"\n{workeroutput['shouldfail']}\n")
+        return
+    if not text:
         return
     manager = getattr(session.config, "pluginmanager", None)
     reporter = manager.get_plugin("terminalreporter") if manager is not None else None
@@ -1083,13 +1105,60 @@ def pytest_configure(config: object) -> None:
     refusals_directory()
 
 
-def pytest_sessionfinish(session: object, exitstatus: object) -> None:
+def finish(
+    session: object, problems: Callable[[], list[str]]
+) -> Generator[None, object, object]:
+    """The body of a session-finish wrapper: the run's other session-finish hooks run at its
+    `yield`, then `problems()` is reported whether or not they raised. A suite's own hook (a
+    per-worker database cleanup) runs before this module's would, and when it raises, pluggy calls
+    no later hook: a wrapper is the one place that still runs. Marked `trylast`, it sits inside
+    xdist's own wrapper, so what it records in a worker's `shouldfail` is still sent to the
+    controller. What the other hooks raised is reported with the problems; in an xdist worker it is
+    not raised again (a worker whose session-finish raises reports nothing to the controller, which
+    then passes the run), outside one it is."""
+    raised: BaseException | None = None
+    result: object = None
+    try:
+        result = yield
+    except (
+        BaseException
+    ) as error:  # every hook's failure, recorded below before anything else
+        raised = error
+    try:
+        found = problems()
+    except (
+        BaseException
+    ) as error:  # a check that cannot finish fails the run, in a worker too
+        found = []
+        raised = raised or error
+    report(session, found, raised)
+    if raised is not None and _luxarch_test_db_workeroutput(session) is None:
+        raise raised
+    return result
+
+
+# What `pytest.hookimpl(wrapper=True, trylast=True)` sets on a hook, set here without importing
+# pytest (`sitecustomize` loads this module into every process the run starts). Needs pluggy 1.2.
+_LUXARCH_TEST_DB_FINISH_WRAPPER = {"wrapper": True, "trylast": True}
+
+
+def pytest_sessionfinish(
+    session: object, exitstatus: object
+) -> Generator[None, object, object]:
     """Every refusal of the run, this process's and its children's. Under luxarch_test_db.bound its
     own end-of-run check reports them, with the rest of what it judges."""
     config = getattr(session, "config", None)
     manager = getattr(config, "pluginmanager", None)
     if manager is not None and manager.has_plugin("luxarch_test_db.bound"):
-        return
-    report(
-        session, sorted(set(_LUXARCH_TEST_DB_REFUSED) | set(_luxarch_test_db_logged()))
+        return (yield)
+    return (
+        yield from finish(
+            session,
+            lambda: sorted(
+                set(_LUXARCH_TEST_DB_REFUSED) | set(_luxarch_test_db_logged())
+            ),
+        )
     )
+
+
+pytest_sessionfinish.__dict__["pytest_impl"] = dict(_LUXARCH_TEST_DB_FINISH_WRAPPER)

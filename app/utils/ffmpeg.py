@@ -132,7 +132,11 @@ async def drain_stderr(stderr: asyncio.StreamReader) -> str:
         # The drain task is cancelled when the process ends -- expected, not a failure.
         pass
     except OSError as read_error:
-        logger.warning("Failed reading ffmpeg stderr", extra={"error": str(read_error)})
+        logger.warning(
+            "Failed reading ffmpeg stderr",
+            extra={"error_type": type(read_error).__name__},
+            exc_info=True,
+        )
     return "".join(chunks)
 
 
@@ -160,7 +164,9 @@ async def read_progress(
         # Normal when the process completes
         pass
     except Exception as e:
-        logger.exception("Error tracking FFmpeg progress", extra={"error": str(e)})
+        logger.exception(
+            "Error tracking FFmpeg progress", extra={"error_type": type(e).__name__}
+        )
 
 
 async def probe_video_metadata(
@@ -208,7 +214,11 @@ async def probe_video_metadata(
                         frame_count = int(duration_seconds * frame_rate)
                     break
     except Exception as e:
-        logger.warning("Could not probe video metadata", extra={"error": str(e)})
+        logger.warning(
+            "Could not probe video metadata",
+            extra={"error_type": type(e).__name__},
+            exc_info=True,
+        )
 
     return duration_seconds, resolution, frame_count
 
@@ -249,7 +259,11 @@ async def generate_thumbnail(
             return str(thumb_path)
         logger.warning("Thumbnail generation failed", extra={"stderr": result.stderr})
     except Exception as e:
-        logger.warning("Could not generate thumbnail", extra={"error": str(e)})
+        logger.warning(
+            "Could not generate thumbnail",
+            extra={"error_type": type(e).__name__},
+            exc_info=True,
+        )
 
     return None
 

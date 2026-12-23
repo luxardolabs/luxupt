@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap-cli asset v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-cli`.
+# luxarch:admin-bootstrap-cli asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-cli`.
 """The two non-request owners of the admin bootstrap: the startup hook and the recovery CLI.
 
 `luxarch --emit admin-bootstrap-cli`. Drop this in at `app/cli.py`. The standard is
@@ -12,8 +12,8 @@ proof of ownership; no email is involved, because a self-hosted box often has no
 
 The reset is on record where the owner looks later: the command configures the fleet logging
 (`luxarch --emit logging`) and sends its lines to the container's log, so `docker logs` (or
-`docker compose logs`) shows the `password_reset_to_temporary` line with the login it reset, and no
-password or hash. A `docker exec` command is not the container's main process, so its own output
+`docker compose logs`) shows the `password_reset_to_temporary` line with the id of the account it
+reset (a login that is an email is blanked by a log's redaction), and no password or hash. A `docker exec` command is not the container's main process, so its own output
 reaches only the terminal that ran it; the container's log is PID 1's output. Where that cannot be
 opened (off a container, or as a user who cannot open PID 1's output) the line stays on this
 command's output and stderr says the container's log has no record. The command closes the

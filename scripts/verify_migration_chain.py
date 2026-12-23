@@ -1,5 +1,5 @@
-# luxarch:migration-chain asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit migration-chain`.
-# luxarch:migration-chain verifier v5 — DO NOT edit the marker line above (repo.migrations_build_schema finds it).
+# luxarch:migration-chain asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit migration-chain`.
+# luxarch:migration-chain verifier v6 — DO NOT edit the marker line above (repo.migrations_build_schema finds it).
 #
 # WHAT THIS ANSWERS
 # Two questions, one comparison (the database's schema against `Base.metadata`), failing on any
@@ -26,10 +26,11 @@
 # that transaction, so two values that match today read as one default (`now() + '1 mon'` and
 # `now() + '30 days'` in a 30-day month; `'1 day'` and `'24 hours'`, which `=` calls equal). It compares column types, nullability and server defaults, tables,
 # indexes, unique and foreign-key constraints, and PostgreSQL enum types (their labels, in order), in
-# the schemas alembic reads by default. It does not compare primary keys, CHECK or EXCLUDE constraints,
+# the default schema and each schema a model names. It does not compare primary keys, CHECK or EXCLUDE constraints,
 # a partial index's WHERE, generated-column expressions, or the labels of an enum inside an ARRAY or a
 # TypeDecorator. Each drift prints as `table.column: db=<what the database has> model=<what the models
-# say>`. Comment-only diffs are ignored. Exit 0: no drift; 1: drift; 2: refused (no URL, an unreachable
+# say>`. Comment-only diffs are ignored, and so is exactly what a `[[migrations.contract]]` row of
+# .luxarch.toml names (the contract rows, below). Exit 0: no drift; 1: drift; 2: refused (no URL, an unreachable
 # database, an unsupported dialect, the test database, models with no tables, or any failure of its
 # own), never a pass.
 #
@@ -47,6 +48,8 @@ import json
 import os
 import re
 import sys
+import tomllib
+from datetime import date
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -81,6 +84,145 @@ _ANY_LOAD_FAILURE: tuple[type[BaseException], ...] = (Exception, SystemExit)
 
 class Refused(Exception):
     """The comparison cannot run, so it has no verdict: the caller exits EXIT_REFUSED."""
+
+
+# --- contract rows (the same text in the migration-chain verifier and the schema-drift asserter) ------
+# An expand release leaves a column, an index or a constraint in the database that no model maps, for the
+# build still running, and the next release's migration drops it. `.luxarch.toml` names each one:
+#
+#   [[migrations.contract]]
+#   table = "comments"            # "schema.table" outside the default schema
+#   column = "is_deleted"         # or `index = "..."`, or `constraint = "..."` (a foreign key too)
+#   evidence = "the running build reads it until the next release"
+#   added = "2026-12-18"
+#
+# The make target hands the file over as LUXARCH_KEY, and the day it is judged on as LUXARCH_KEY_DAY
+# (HEAD's commit day, or today for a file not committed as it is). A row takes exactly the drop it names
+# out of the comparison. A malformed row, one past its window, one the database does not hold or a model
+# still maps, and a column no insert can leave out are refusals.
+_CONTRACT_WINDOW = 30
+_CONTRACT_KINDS = ("column", "index", "constraint")
+
+
+def _contract_day(row: dict[str, object], name: str, shown: str) -> date | None:
+    value = row.get(name)
+    if value is None and name == "reviewed":
+        return None
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError:
+        raise Refused(f"{shown}: `{name}` is not a YYYY-MM-DD date") from None
+
+
+def _contract_rows() -> dict[tuple[str, str, str], str]:
+    """(kind, table, name) of each row, with the day it was added."""
+    try:
+        key = tomllib.loads(os.environ.get("LUXARCH_KEY", ""))
+    except tomllib.TOMLDecodeError as exc:
+        raise Refused(f".luxarch.toml does not parse: {exc}") from None
+    found: list[object] = []
+    targets = key.get("target", [])
+    for each_scope in [key, *(targets if isinstance(targets, list) else [])]:
+        section = each_scope.get("migrations") if isinstance(each_scope, dict) else None
+        rows = section.get("contract", []) if isinstance(section, dict) else []
+        if not isinstance(rows, list):
+            raise Refused("[migrations].contract is not an array of [[...]] rows")
+        found += rows
+    out: dict[tuple[str, str, str], str] = {}
+    for each_row in found:
+        if not isinstance(each_row, dict):
+            raise Refused("a [migrations].contract entry is not a table")
+        kinds = [k for k in _CONTRACT_KINDS if k in each_row]
+        texts = [each_row.get(k) for k in ("table", "evidence", *kinds)]
+        extra = set(each_row) - {"table", "evidence", "added", "reviewed", *kinds}
+        if len(kinds) != 1 or extra or not all(isinstance(t, str) and t for t in texts):
+            raise Refused(
+                f"the [migrations].contract row {each_row} needs `table`, `evidence`, `added` and exactly "
+                "one of `column`, `index`, `constraint`, and takes nothing else but `reviewed`"
+            )
+        spot = (kinds[0], str(each_row["table"]), str(each_row[kinds[0]]))
+        shown = f"the contract row for {spot[0]} {spot[1]}.{spot[2]}"
+        if spot in out:
+            raise Refused(f"{shown} is written twice")
+        today = _contract_day(
+            {"LUXARCH_KEY_DAY": os.environ.get("LUXARCH_KEY_DAY", "")},
+            "LUXARCH_KEY_DAY",
+            shown,
+        )
+        stamps = [_contract_day(each_row, n, shown) for n in ("added", "reviewed")]
+        ages = [(today - d).days for d in stamps if d is not None and today is not None]
+        if min(ages) < 0:
+            raise Refused(f"{shown} is dated after {today}")
+        if min(ages) > _CONTRACT_WINDOW:
+            raise Refused(
+                f"{shown} is past its {_CONTRACT_WINDOW}-day window: ship the migration that drops "
+                "it and delete the row"
+            )
+        out[spot] = str(each_row["added"])
+    return out
+
+
+def _contract_spot(op: tuple[object, ...]) -> tuple[str, str, str] | None:
+    """What a drop takes out of the database, as a row names it."""
+    kind = str(op[0]).removeprefix("remove_")
+    if kind == "fk":
+        kind = "constraint"
+    if kind == str(op[0]) or kind not in _CONTRACT_KINDS:
+        return None
+    if kind == "column":
+        schema, table, obj = op[1], op[2], op[3]
+    else:
+        obj = op[1]
+        parent = getattr(obj, "table", None)
+        schema, table = getattr(parent, "schema", None), getattr(parent, "name", None)
+    return (
+        kind,
+        f"{schema}.{table}" if schema else str(table),
+        str(getattr(obj, "name", "")),
+    )
+
+
+def _without_contracted(
+    ops: list[tuple[object, ...]], metadata: MetaData
+) -> list[tuple[object, ...]]:
+    """`ops` less each drop a contract row names; every row must name one."""
+    rows = _contract_rows()
+    drops = {spot: op for op in ops if (spot := _contract_spot(op)) in rows}
+    for each_kind, each_table, each_name in rows:
+        shown = f"the contract row for {each_kind} {each_table}.{each_name}"
+        op = drops.get((each_kind, each_table, each_name))
+        model = metadata.tables.get(each_table)
+        mapped: dict[str, list[object]] = {}
+        if model is not None:
+            mapped = {
+                "column": [c.name for c in model.columns],
+                "index": [i.name for i in model.indexes],
+                "constraint": [c.name for c in model.constraints],
+            }
+        if each_name in mapped.get(each_kind, []):
+            raise Refused(f"{shown}: a model still maps it, so nothing awaits a drop")
+        if op is None:
+            raise Refused(
+                f"{shown}: the comparison finds no such {each_kind} left over in the database, so "
+                "delete the row"
+            )
+        col = op[3] if each_kind == "column" else None
+        if getattr(col, "nullable", True) is False and not any(
+            getattr(col, a, None) is not None
+            for a in ("server_default", "identity", "computed")
+        ):
+            raise Refused(
+                f"{shown}: it is NOT NULL with no default, so no insert of the build that does not "
+                "map it can succeed: give it a server default in the expand migration"
+            )
+    if rows:
+        print(f"awaiting their contract migration: {len(rows)}")
+        for (each_kind, each_table, each_name), each_added in rows.items():
+            print(f"  {each_kind} {each_table}.{each_name} (row added {each_added})")
+    return [op for op in ops if _contract_spot(op) not in rows]
+
+
+# --- end contract rows -------------------------------------------------------------------------------
 
 
 def _load(path: str) -> object:
@@ -460,15 +602,25 @@ def _compare_sync(conn: Connection, metadata: MetaData) -> list[str]:
 
     _read_only(conn)
     _use_planned_defaults()
+    # the default schema, and each one a model names: alembic reads the default alone unless told to
+    schemas = {None, *(t.schema for t in metadata.tables.values())}
     ctx = MigrationContext.configure(
-        conn, opts={"compare_type": True, "compare_server_default": True}
+        conn,
+        opts={
+            "compare_type": True,
+            "compare_server_default": True,
+            "include_schemas": True,
+            "include_name": lambda name, type_, _parent: (
+                type_ != "schema" or name in schemas
+            ),
+        },
     )
     ops = [
         o
         for o in _ops(list(compare_metadata(ctx, metadata)))
         if "comment" not in str(o[0])
     ]
-    renamed, rest = _renames(ops)
+    renamed, rest = _renames(_without_contracted(ops, metadata))
     return (
         [_describe(o, conn.dialect) for o in rest]
         + renamed

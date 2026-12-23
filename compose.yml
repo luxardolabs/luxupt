@@ -91,6 +91,8 @@ services:
       # LOGGING (startup-time only)
       # =============================================================================
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      # The one proxy whose X-Forwarded-For the server believes: the front's pinned address.
+      FORWARDED_ALLOW_IPS: "172.28.48.10"
       LOG_FORMAT: "${LOG_FORMAT:-json}"
 
       WEB_PORT: "${WEB_PORT:?}"
@@ -108,8 +110,11 @@ services:
       start_period: 60s
 
     # luxupt-network behind the host's nginx (prod); luxupt_front behind nginx-dev on the dev host.
+    # There nginx-dev reaches each site's app at its pinned address (APP_FRONT_ADDRESS), never by a
+    # name another container could claim (repo.front_upstream_pinned).
     networks:
-      - ${APP_NETWORK:-luxupt-network}
+      app:
+        ipv4_address: ${APP_FRONT_ADDRESS:-}
 
   # =============================================================================
   # NGINX SSL TERMINATION  (profile: nginx)
@@ -133,8 +138,10 @@ services:
     ports:
       - "${NGINX_PORT_PRIMARY:?set NGINX_PORT_PRIMARY}:${NGINX_PORT_PRIMARY:?set NGINX_PORT_PRIMARY}"
       - "${NGINX_PORT_SECONDARY:?set NGINX_PORT_SECONDARY}:${NGINX_PORT_SECONDARY:?set NGINX_PORT_SECONDARY}"
+    # The app's own network, at the address the app believes for the client (FORWARDED_ALLOW_IPS).
     networks:
-      - luxupt-network
+      app:
+        ipv4_address: 172.28.48.10
     restart: unless-stopped
 
   # =============================================================================
@@ -159,7 +166,7 @@ services:
       - ./deploy:/etc/luxupt-nginx:ro
       - ${CERT_ROOT:?set CERT_ROOT in .env.<env>}:/etc/nginx/ssl:ro
     networks:
-      luxupt_front:
+      app:
         ipv4_address: 172.28.48.10
       dev-edge:
         ipv4_address: 172.30.0.28
@@ -171,15 +178,12 @@ services:
     restart: unless-stopped
 
 networks:
-  luxupt-network:
-    name: luxupt-network
-    # Shared across every site stack on the host. Created once via `make network` so a
-    # `docker compose down` on one site never removes it from under another.
-    external: true
-  luxupt_front:
-    # The dev host's front network (172.28.48.0/24, apps in the upper half), shared by both site
-    # stacks. Created once there via `make dev-network`.
-    name: luxupt_front
+  # The network an app and its front share, one per host and shared by every site stack on it, so it
+  # is external: a `docker compose down` on one site never removes it from under another.
+  # Prod: luxupt-network (`make network`). The dev host: luxupt_front (`make dev-network`;
+  # APP_NETWORK in the dev env files). Both are 172.28.48.0/24 with the front at .10, on two hosts.
+  app:
+    name: ${APP_NETWORK:-luxupt-network}
     external: true
   dev-edge:
     # The dev host's edge network; its edge routes each dev name to a pinned address on it.

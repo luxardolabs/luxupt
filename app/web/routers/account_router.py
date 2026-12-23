@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Form, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.services.views.account_view_service import AccountViewService
+from app.services.views.admin_bootstrap_view_service import AdminBootstrapViewService
 from app.web.auth import get_current_user
 from app.web.deps import DbSession, TemplatesDep
 from app.web.rate_limit import LOGIN_RATE, limiter
@@ -51,7 +52,11 @@ async def change_password_submit(
         request, db, user, current_password, new_password, confirm_password
     )
     if outcome.redirect:
-        return RedirectResponse(outcome.redirect, status_code=status.HTTP_303_SEE_OTHER)
+        response = RedirectResponse(
+            outcome.redirect, status_code=status.HTTP_303_SEE_OTHER
+        )
+        AdminBootstrapViewService().set_device_cookie(response, outcome.user)
+        return response
     return templates.TemplateResponse(
         request,
         TEMPLATE,

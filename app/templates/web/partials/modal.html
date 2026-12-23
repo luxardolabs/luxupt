@@ -31,32 +31,3 @@
         </div>
     </div>
 </div>
-
-<style>
-#modal-container {
-    transition: opacity 0.2s ease-out;
-}
-#modal-container.showing {
-    display: block;
-    opacity: 0;
-}
-#modal-container.shown {
-    display: block;
-    opacity: 1;
-}
-#modal-container.hiding {
-    display: block;
-    opacity: 0;
-}
-[data-modal-panel] {
-    transition: transform 0.2s ease-out, opacity 0.2s ease-out;
-}
-#modal-container.showing [data-modal-panel] {
-    transform: scale(0.95);
-    opacity: 0;
-}
-#modal-container.shown [data-modal-panel] {
-    transform: scale(1);
-    opacity: 1;
-}
-</style>

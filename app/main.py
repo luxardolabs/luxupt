@@ -52,5 +52,5 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         logger.info("Interrupted by user")
     except Exception as e:
-        logger.exception("Unexpected error", extra={"error": str(e)})
+        logger.exception("Unexpected error", extra={"error_type": type(e).__name__})
         sys.exit(1)

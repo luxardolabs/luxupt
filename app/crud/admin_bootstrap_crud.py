@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap-crud asset v10 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-crud`.
+# luxarch:admin-bootstrap-crud asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap-crud`.
 """The user-table half of the admin bootstrap. `luxarch --emit admin-bootstrap-crud`.
 
 Drop this in at `app/crud/admin_bootstrap_crud.py`. It is the ONLY module of the bootstrap that
@@ -14,7 +14,9 @@ regions onto a newer version. The model-import region also imports the clock the
 `count_users` is deliberately NOT editable. "There are no users" is the fact the whole standard
 turns on: the seed applies only then, `/setup` exists only then. A count with a filter on it (no
 ADMIN users, no user with THIS id) is a different fact. With it, an install whose admins were all
-removed would re-create one from an environment password that is still set.
+removed would re-create one from an environment password that is still set. It counts soft-deleted
+rows too (v11): through the soft-delete asset's session filter v10 counted live users only, so an
+install whose users were all soft-deleted read as a first boot, re-seeded and reopened `/setup`.
 
 v3: every password set (a recovery reset, a change) ends the user's other sessions through
 `_end_sessions` (FLEET-AUTH-SESSION-STANDARD §2.5): an owner resets because someone else got in, and
@@ -31,17 +33,35 @@ user's rows under the lock instead (revoke or delete them). The lock protects th
 the sign-in takes it too, so the app's login calls `AdminBootstrapCoreService.sign_in`, which
 checks the password on the locked row; the unlocked read is `get_by_login_unlocked_not_for_sign_in`,
 named for what it must not back.
+
+An app holding credentials beside the session that act as the user (API tokens, app passwords)
+ends them in `_end_other_credentials`, which every password set runs after the sessions and device
+cookies end, in the same transaction under the user's row lock (§2.5: whoever got in before a
+recovery reset holds none of them after it).
 """
 
 from __future__ import annotations
 
-from sqlalchemy import ColumnElement, delete, false, func, select
+import contextlib
+import re
+import traceback
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING
+
+from sqlalchemy import ColumnElement, delete, event, false, func, select
+from sqlalchemy.engine import ExceptionContext
+from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # isort: split
 # --- EDIT THIS: your user model. The fleet home is app/models/user_model.py, class User. The
 # datetime import is the default `_end_sessions` body's: delete it if you replace that body.
 from app.models.user_model import User, new_session_version
+
+if TYPE_CHECKING:
+    # the set's own name for the time the core passes a password set: a type only, so an app that
+    # ends sessions its own way, with no clock import, still type-checks
+    from datetime import datetime as Stamp
 
 # Any constant works. It names the PostgreSQL advisory lock that serialises first-boot creation, so
 # two workers (or two replicas) starting on an empty database cannot both create a first admin.
@@ -100,6 +120,51 @@ async def _end_sessions(db: AsyncSession, user: User) -> None:
     await db.refresh(user)
 
 
+# --- EDIT THIS: revoke every device cookie of this user (the sign-in throttle's device-cookie
+# protocol). Only a password set (a recovery reset, a change) runs it, in the same transaction as the
+# new hash: a logout ends sessions and keeps the browser trusted, and a rehash revokes nothing. The
+# fleet default stores `at` (an aware timestamp from the app's clock, which the core passes) in a
+# `devices_valid_after` column of its own: never `sessions_valid_after`, which a logout moves too.
+# The cut-off keeps its microseconds as PostgreSQL's timestamptz does; a column that truncates to the
+# second would trust a cookie minted earlier in that second.
+async def _revoke_devices(db: AsyncSession, user: User, at: Stamp) -> None:
+    if "devices_valid_after" not in User.__mapper__.column_attrs:
+        raise RuntimeError(
+            "admin bootstrap: the user model has no mapped `devices_valid_after` column, so a "
+            "password set would revoke no device cookie. Map the column (a nullable aware "
+            "timestamp), or revoke them your app's way in the `_revoke_devices` EDIT THIS region "
+            "of app/crud/admin_bootstrap_crud.py"
+        )
+    user.devices_valid_after = at
+
+
+# --- EDIT THIS: end every other credential of this user that acts as them: an API token, an app
+# password, a grant to another client (FLEET-AUTH-SESSION-STANDARD §2.5: a change to how the account
+# signs in ends the account's other sessions). Every password set (a recovery reset, a change) runs it
+# after `_end_sessions` and `_revoke_devices`, in the same transaction as the new hash, under the
+# user's row lock; a logout and a rehash do not. Revoke or delete the rows here:
+# `await db.execute(update(ApiToken).where(ApiToken.user_id == user.id,
+# ApiToken.revoked_at.is_(None)).values(revoked_at=func.clock_timestamp()))`. A raise here rolls the
+# password set back. The default is an app with no such credential.
+# The path that CREATES such a credential takes the same lock: this row's lock does not hold back an
+# insert, so a token made by a request the gate let in before the set would outlive it. Before it makes
+# one, and in the same transaction, it awaits the session gate's `signed_in_locked(request, db)`, which
+# locks this row and refuses a session the set has ended; an app with a session layer of its own reads
+# the user through `get_by_login_for_update`, then checks its session again on that read. That lock comes first: a route an API token signs in
+# locks this row before it writes any credential's (a last-used stamp too), as a set does, or the two
+# wait on each other and PostgreSQL fails one. The set itself
+# runs at READ COMMITTED (`_require_read_committed`), or a credential committed while it waited for the row
+# would be invisible to the revoke here.
+async def _end_other_credentials(db: AsyncSession, user: User) -> None:
+    return None
+
+
+# --- EDIT THIS: the moment before which no device cookie of this user counts: the cut-off
+# `_revoke_devices` sets. An aware timestamp (a naive one is read as UTC); None revokes nothing.
+def devices_valid_after(user: User) -> object:
+    return getattr(user, "devices_valid_after", None)
+
+
 # --- EDIT THIS: whether this account may sign in at all: the standard's `is_active` column, which
 # the user model must map (FLEET-ADMIN-BOOTSTRAP-STANDARD). A model without it refuses every
 # sign-in loudly, never silently lets a disabled account in.
@@ -148,8 +213,12 @@ async def lock_first_boot(db: AsyncSession) -> None:
 
 
 async def count_users(db: AsyncSession) -> int:
-    """Every row of the user table, unfiltered. Zero means a first boot."""
-    return (await db.scalar(select(func.count()).select_from(User))) or 0
+    """Every row of the user table, unfiltered: a soft-deleted one too (`include_deleted`, the soft-delete
+    asset's opt-out of its session filter, which no other session reads). Zero means a first boot."""
+    statement = (
+        select(func.count()).select_from(User).execution_options(include_deleted=True)
+    )
+    return (await db.scalar(statement)) or 0
 
 
 async def get_by_login_unlocked_not_for_sign_in(
@@ -193,13 +262,106 @@ async def get_by_login_for_update(db: AsyncSession, login: str) -> User | None:
     return (await db.scalars(statement)).first()
 
 
+class RefusedRowError(ValueError):
+    """The app's users table, or its model, refused the first admin's row for what it holds. The message
+    is safe to show: the error's `kind`, never the statement, whose parameters hold the hash. `where`,
+    for the log, is the line that raised: a validator that refuses this login, or a mistake in
+    `_new_admin` that refuses every one."""
+
+    def __init__(self, kind: str, where: str) -> None:
+        super().__init__(f"the app's users table refused this account ({kind})")
+        self.kind = kind
+        self.where = where
+
+
+# What a table answers to a value it will not hold. PostgreSQL's SQLSTATEs (its manual, appendix A): too
+# long, characters the database's encoding lacks, a CHECK or a domain's, an exclusion, a trigger's RAISE.
+# SQLite's names for a CHECK and a trigger's RAISE. Never a NOT NULL or a foreign key: those are a column
+# `_new_admin` leaves out, the same for every login, and stop startup.
+_REFUSALS = frozenset(
+    {"22001", "22021", "22P05", "23514", "23P01", "P0001"}
+    | {"SQLITE_CONSTRAINT_CHECK", "SQLITE_CONSTRAINT_TRIGGER"}
+)
+_ROW_ERRORS = (StatementError, ValueError, AssertionError)
+
+
+def _refusal(exc: StatementError | ValueError | AssertionError) -> str | None:
+    """The kind of refusal `exc` is (`_REFUSALS`, or the error of the model's own validator), or None
+    for an error that is no fault of the values: a database that is down, a column not migrated."""
+    if not isinstance(exc, StatementError):
+        return type(exc).__name__
+    if isinstance(exc.orig, ValueError):
+        return type(exc.orig).__name__
+    codes = (
+        getattr(exc.orig, name, None)
+        for name in ("sqlstate", "pgcode", "sqlite_errorname")
+    )
+    return next((code for code in codes if code in _REFUSALS), None)
+
+
+def _redacted(line: str, login: str, password_hash: str) -> str:
+    """`line` without the login, in any case and as `login_key` stores it, or the hash."""
+    try:
+        stored = login_key(login)
+    except Exception:
+        stored = login  # an app's rule that cannot read this login: the typed forms are redacted
+    for secret in sorted(
+        {login, login.casefold(), stored, password_hash} - {""}, key=len, reverse=True
+    ):
+        line = re.sub(re.escape(secret), "[redacted]", line, flags=re.IGNORECASE)
+    return line
+
+
 async def add_admin(
     db: AsyncSession, login: str, password_hash: str, *, must_change_password: bool
 ) -> User:
-    user = _new_admin(login, password_hash, must_change_password=must_change_password)
-    db.add(user)
-    await db.flush()
+    """The first admin's row, flushed. RefusedRowError when the table refuses what it holds: the insert runs in a
+    savepoint, so the caller's transaction, and the first-boot lock it holds, go on."""
+    try:
+        async with db.begin_nested():
+            user = _new_admin(
+                login, password_hash, must_change_password=must_change_password
+            )
+            db.add(user)
+            await db.flush()
+    except _ROW_ERRORS as exc:
+        kind = _refusal(exc)
+        if kind is None:
+            # the driver's own line alone: the statement's parameters, and PostgreSQL's DETAIL, are the row
+            line = _redacted(
+                str(getattr(exc, "orig", exc)).partition("\n")[0], login, password_hash
+            )
+            raise RuntimeError(
+                f"the first admin's row was not written: {type(exc).__name__}: {line}"
+            ) from None
+        at = traceback.extract_tb(exc.__traceback__)[-1]
+        raise RefusedRowError(kind, f"{at.filename}:{at.lineno}") from None
     return user
+
+
+def raised_at(exc: BaseException) -> str:
+    """`exc` by its type and the line that raised it, never its text, which can hold the row."""
+    at = traceback.extract_tb(exc.__traceback__)[-1]
+    return f"{type(exc).__name__} at {at.filename}:{at.lineno}"
+
+
+@contextlib.asynccontextmanager
+async def errors_caught(db: AsyncSession) -> AsyncIterator[list[str]]:
+    """The database errors `db` meets inside the block outside a savepoint begun inside it, by type:
+    one the block goes on past was caught, and what its statement was for is not done."""
+    session, bound = db.sync_session, await db.connection()
+    outer, seen = session.get_nested_transaction(), []
+
+    def heard(context: ExceptionContext) -> None:
+        here = context.connection is bound.sync_connection
+        if here and session.get_nested_transaction() is outer:
+            seen.append(f"{type(context.original_exception).__name__}, caught")
+
+    event.listen(bound.engine.sync_engine, "handle_error", heard)
+    try:
+        yield seen
+    finally:
+        event.remove(bound.engine.sync_engine, "handle_error", heard)
 
 
 async def rehash(db: AsyncSession, user: User, password_hash: str) -> None:
@@ -211,9 +373,35 @@ async def rehash(db: AsyncSession, user: User, password_hash: str) -> None:
     await db.flush()
 
 
+async def _require_read_committed(db: AsyncSession) -> None:
+    """Refuse a password set on PostgreSQL at any isolation level but READ COMMITTED, its default.
+
+    The set waits for the user's row, then `_end_other_credentials` revokes what it finds. Under
+    REPEATABLE READ it finds what was there before the wait, so a token committed meanwhile outlives
+    the set, and the set still answers success; SERIALIZABLE helps only if the other side runs it too."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    level = await db.scalar(select(func.current_setting("transaction_isolation")))
+    if level != "read committed":
+        raise RuntimeError(
+            f"admin bootstrap: a password set ran at isolation level `{level}`, where a credential "
+            "made while it waited outlives it. Run it at READ COMMITTED, PostgreSQL's default"
+        )
+
+
 async def set_password(
-    db: AsyncSession, user: User, password_hash: str, *, must_change_password: bool
+    db: AsyncSession,
+    user: User,
+    password_hash: str,
+    *,
+    must_change_password: bool,
+    devices_revoked_at: Stamp,
 ) -> None:
+    """Store a new hash: every session ends, every device cookie of the account is revoked as
+    of `devices_revoked_at`, the core's clock, and every other credential of the user ends."""
+    await _require_read_committed(db)
     _store_password(user, password_hash, must_change_password=must_change_password)
     await _end_sessions(db, user)
+    await _revoke_devices(db, user, devices_revoked_at)
+    await _end_other_credentials(db, user)
     await db.flush()

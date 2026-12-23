@@ -13,20 +13,3 @@
         {{ icon_button('x-mark-solid', 'Close', size='sm', variant='bare', extra_class='toast-close') }}
     {% endcall %}
 </template>
-
-<style>
-.toast {
-    animation: toast-in 0.3s ease-out;
-}
-.toast.removing {
-    animation: toast-out 0.3s ease-in forwards;
-}
-@keyframes toast-in {
-    from { opacity: 0; transform: translateX(100%); }
-    to { opacity: 1; transform: translateX(0); }
-}
-@keyframes toast-out {
-    from { opacity: 1; transform: translateX(0); }
-    to { opacity: 0; transform: translateX(100%); }
-}
-</style>

@@ -454,6 +454,19 @@ ______________________________________________________________________
 
 ## Database Management
 
+### Upgrading
+
+Run these commands for every new version, in this order:
+
+```bash
+docker compose pull
+docker compose stop luxupt
+docker compose run --rm luxupt alembic -c app/alembic.ini upgrade head
+docker compose up -d
+```
+
+The app never migrates its database itself. If you skip the `alembic` line, LuxUPT refuses to start and its log names the command to run.
+
 LuxUPT uses SQLite for metadata storage. The database file is at `output/timelapse.db`.
 
 ### Automatic Backups

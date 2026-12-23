@@ -7,8 +7,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from alembic import command
-from alembic.config import Config as AlembicConfig
+from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import AsyncAdaptedQueuePool
@@ -124,40 +123,39 @@ async def get_db_context() -> AsyncIterator[AsyncSession]:
             raise
 
 
-def _run_migrations() -> None:
-    """Run Alembic migrations to upgrade the database schema.
+MIGRATE_COMMAND = (
+    "docker compose run --rm <service> alembic -c app/alembic.ini upgrade head"
+)
 
-    This ensures existing databases get schema updates when upgrading to new versions.
-    Migrations are idempotent - they check if changes are needed before applying. env.py
-    configures the fleet logging module (idempotent), so the app's loggers survive the run.
-    """
-    # Get path to alembic.ini relative to this file
-    app_dir = Path(__file__).parent.parent
-    alembic_ini = app_dir / "alembic.ini"
 
-    if not alembic_ini.exists():
-        logger.warning(
-            "alembic.ini not found, skipping migrations",
-            extra={"path": str(alembic_ini)},
+class DatabaseNotMigratedError(RuntimeError):
+    """The database is behind this build. The deploy migrates it; the app never does."""
+
+    def __init__(self, found: str | None) -> None:
+        super().__init__(
+            f"The database is {f'at revision {found}' if found else 'empty'}, and this version "
+            f"needs a newer one. Run: {MIGRATE_COMMAND}, then start again."
         )
+
+
+def _check_revision(found: str | None) -> None:
+    """Refuse a database this build's migrations have not reached.
+
+    A revision this build does not know is a newer build's: a rollback, which starts.
+    """
+    migrations = Path(__file__).parent / "migrations"
+    script = ScriptDirectory(str(migrations))
+    if found == script.get_current_head():
         return
-
-    alembic_cfg = AlembicConfig(str(alembic_ini))
-    # Override the script location to be absolute
-    alembic_cfg.set_main_option("script_location", str(app_dir / "db" / "migrations"))
-    # Name the database explicitly: env.py honours a caller-supplied URL, so the engine
-    # and the migration can never disagree about which file they mean.
-    alembic_cfg.set_main_option("sqlalchemy.url", DATABASE_URL)
-
-    # The migration chain IS the schema (fw.schema_from_migrations) -- there is no
-    # create_all fallback, so a failed upgrade must stop startup, never be logged past.
-    logger.info("Running database migrations")
-    command.upgrade(alembic_cfg, "head")
-    logger.info("Database migrations complete")
+    if found is None or found in {r.revision for r in script.walk_revisions()}:
+        raise DatabaseNotMigratedError(found)
+    logger.warning(
+        "The database was migrated by a newer version", extra={"revision": found}
+    )
 
 
 async def init_db() -> None:
-    """Initialize database tables."""
+    """Prepare the migrated database for this process: its file settings and the settings rows."""
     # Off the event loop: a blocking pathlib call in an async def stalls EVERY concurrent
     # request on this worker (ruff ASYNC240). asyncio.to_thread is the asyncio fix --
     # ruff's message suggests trio/anyio, which does not apply to this fleet.
@@ -183,10 +181,17 @@ async def init_db() -> None:
             await conn.execute(text("VACUUM"))
             logger.info("Incremental auto-vacuum enabled")
 
-    # Build/upgrade the schema from the migration chain -- the ONE construction, the same
-    # on a fresh deploy and an existing database (fw.schema_from_migrations).
-    _run_migrations()
+        tables = await conn.execute(
+            text("SELECT 1 FROM sqlite_master WHERE name = 'alembic_version'")
+        )
+        found = None
+        if tables.scalar():
+            version = await conn.execute(
+                text("SELECT version_num FROM alembic_version")
+            )
+            found = version.scalar()
 
+    await asyncio.to_thread(_check_revision, found)
     await seed_singleton_settings()
 
 

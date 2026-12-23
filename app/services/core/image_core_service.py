@@ -135,7 +135,7 @@ class ImageCoreService:
             except Exception as e:
                 logger.exception(
                     "Thumbnail worker error",
-                    extra={"worker_id": worker_id, "error": str(e)},
+                    extra={"worker_id": worker_id, "error_type": type(e).__name__},
                 )
 
     def _generate_thumbnail_sync(
@@ -169,7 +169,8 @@ class ImageCoreService:
         except Exception as e:
             logger.warning(
                 "Failed to generate thumbnail",
-                extra={"image_path": image_path, "error": str(e)},
+                extra={"image_path": image_path, "error_type": type(e).__name__},
+                exc_info=True,
             )
             return None
 

@@ -55,6 +55,7 @@ pydantic-settings = "^2.15"
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0.2"
 pytest-asyncio = "^1.3.0"
+pytest-xdist = "^3.8"
 coverage = "^7.10"
 # Test tooling only. ruff / mypy / formatting run mount-only from the pinned luxlint image
 # (make lint / make mypy / make format); a repo copy would pin a version the gate never runs

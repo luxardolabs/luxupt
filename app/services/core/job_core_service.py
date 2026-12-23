@@ -201,7 +201,12 @@ class JobCoreService:
             except Exception as e:
                 logger.warning(
                     "Failed to kill FFmpeg process",
-                    extra={"job_id": job_id, "pid": pid, "error": str(e)},
+                    extra={
+                        "job_id": job_id,
+                        "pid": pid,
+                        "error_type": type(e).__name__,
+                    },
+                    exc_info=True,
                 )
 
         job = await job_crud.cancel_job(self.db, job_id)
@@ -233,7 +238,8 @@ class JobCoreService:
                 except Exception as e:
                     logger.warning(
                         "Failed to kill orphaned FFmpeg",
-                        extra={"pid": job.pid, "error": str(e)},
+                        extra={"pid": job.pid, "error_type": type(e).__name__},
+                        exc_info=True,
                     )
 
         # Now mark all stale jobs as failed and clear PIDs
@@ -368,7 +374,8 @@ class JobProcessor:
         except Exception as e:
             logger.warning(
                 "Failed to update job progress",
-                extra={"job_id": job_id, "error": str(e)},
+                extra={"job_id": job_id, "error_type": type(e).__name__},
+                exc_info=True,
             )
 
     async def _process_job(
@@ -518,7 +525,8 @@ class JobProcessor:
             except Exception as e:
                 error_msg = str(e) if str(e) else type(e).__name__
                 logger.exception(
-                    "Job failed", extra={"job_id": job_id, "error": error_msg}
+                    "Job failed",
+                    extra={"job_id": job_id, "error_type": type(e).__name__},
                 )
                 try:
                     async with get_db_context() as db:
@@ -527,7 +535,7 @@ class JobProcessor:
                 except Exception as db_err:
                     logger.exception(
                         "Failed to mark job as failed in database (ghost job may remain as 'running')",
-                        extra={"job_id": job_id, "error": str(db_err)},
+                        extra={"job_id": job_id, "error_type": type(db_err).__name__},
                     )
 
     async def _finalize_successful_job(
@@ -618,7 +626,11 @@ class JobProcessor:
                 except OSError as unlink_error:
                     logger.warning(
                         "Could not delete corrupt output file",
-                        extra={"output": str(output_path), "error": str(unlink_error)},
+                        extra={
+                            "output": str(output_path),
+                            "error_type": type(unlink_error).__name__,
+                        },
+                        exc_info=True,
                     )
                 async with get_db_context() as db:
                     await job_crud.fail_job(

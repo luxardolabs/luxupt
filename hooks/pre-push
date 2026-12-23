@@ -2,6 +2,10 @@
 # luxlint: REQUIRED fleet secret guard — last net before anything goes public.
 unset MAKEFLAGS GNUMAKEFLAGS MFLAGS MAKEOVERRIDES MAKELEVEL MAKEFILES \
   LUXLINT LUXLINT_IMAGE GITLEAKS_IMAGE
+# a caller's pathspec mode (`git --literal-pathspecs …`, as worktree.py land pushes, exports
+# GIT_LITERAL_PATHSPECS to this hook) is not this hook's: every git call here, and in what it runs,
+# reads pathspecs the default way
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
 # No Docker (an iOS app's Mac): the luxios checkout's native push gate, the same fleet config.
 if ! docker info >/dev/null 2>&1; then  # no Docker CLI, or no daemon it can reach
   lx=$(git config --get luxios.path || true)
@@ -22,7 +26,9 @@ lux_own() {
   lo_main=${lo_cd%/.git}
   case "$lx" in "$lo_main"/*) lo_rel=${lx#"$lo_main"/} ;; *) return 0 ;; esac
   lx_rel=$lo_rel
-  case "$(git -C "$lo_top" ls-files -s -- ":/$lo_rel")" in 160000\ *) ;; *) return 0 ;; esac
+  # from the worktree's top, a literal path: no pathspec magic (`:/`), which a caller's
+  # GIT_LITERAL_PATHSPECS (`git --literal-pathspecs`, as worktree.py land pushes) reads as a file name
+  case "$(git --literal-pathspecs -C "$lo_top" ls-files -s -- "$lo_rel")" in 160000\ *) ;; *) return 0 ;; esac
   [ -f "$lo_top/$lo_rel/scripts/privacy.py" ] && lx=$lo_top/$lo_rel
   return 0
 }

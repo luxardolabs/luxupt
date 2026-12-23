@@ -1,4 +1,4 @@
-# luxarch:admin-bootstrap asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap`.
+# luxarch:admin-bootstrap asset v21 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit admin-bootstrap`.
 """How the first admin comes to exist, and how a locked-out owner gets back in.
 
 `luxarch --emit admin-bootstrap`. Drop this in at `app/services/core/admin_bootstrap_core_service.py`.
@@ -15,95 +15,45 @@ The standard it implements is `luxarch --doc FLEET-ADMIN-BOOTSTRAP-STANDARD`; re
 | `admin-bootstrap-cli`        | `app/cli.py`                                               | owner  |
 | `admin-bootstrap-form`       | `app/templates/web/partials/admin_setup_form.html`         | markup |
 
-Wiring, four lines in code you own:
+Wiring, in code you own:
 
 - the app's lifespan awaits `bootstrap_on_startup()` from `app.cli` (it owns its own transaction:
   list `app/cli.py` in `[allowlist].non_request_files`);
 - the app includes `admin_bootstrap_router.router`;
-- the login handler signs in through `AdminBootstrapCoreService().sign_in(db, login, password)` and
-  issues the session only when it returns a user, then sends that user to
-  `AdminBootstrapViewService().login_destination(...)`; the login page goes to
-  `login_page_redirect(...)` while there are no users;
+- the server in front of the app's code knows the visitor: behind a proxy, pin its address and start uvicorn
+  trusting exactly it (`--proxy-headers --forwarded-allow-ips=<the proxy's pinned address>`;
+  FLEET-RATE-LIMIT-STANDARD §1.3), or the whole internet shares one sign-in schedule;
+- the login handler signs in through `AdminBootstrapCoreService().sign_in(db, login, password,
+  client=request.client.host if request.client else "",
+  device=request.cookies.get(DEVICE_COOKIE_NAME))`, issues the session only on a returned user, and calls
+  `set_device_cookie(response, user)` (this core's in a JSON router, `AdminBootstrapViewService`'s in a page)
+  on the response it returns, as the handler of a password change does; then that user goes to the view's
+  `login_destination(...)`, and the login page to `login_page_redirect(...)` while there are no users;
 - the app's authentication redirects every request to `forced_change_redirect(...)` when it returns a
   path (v3), so a seeded or reset account reaches only the change form and logout.
 
-The sign-in is `sign_in` (v11), and only it: the login handler calls it and issues the session only
-on the user it returns, in the same request transaction. See its docstring.
+The app's own policies are consulted (`password_policy_problem`, `app_login_problem`). What a policy, the
+hasher (bcrypt past 72 bytes) or the app's users table refuses is a policy error: a rejected seed, or the
+form again. Every password set ends the user's sessions (the crud's `_end_sessions`), on the row read
+through `get_by_login_for_update`, locked until the caller's transaction ends. The setup token is discarded
+once the transaction that created the admin commits, and wherever users are seen to exist (`setup_open`).
 
-## What runs, in order
-
-1. **Startup.** Inside one transaction, under a lock: if the user table has ANY row, nothing is
-   seeded, the setup token is discarded, and the log says so. Otherwise the seed runs if
-   `INITIAL_ADMIN_EMAIL` (or `INITIAL_ADMIN_USERNAME`, per LOGIN_KIND) and `INITIAL_ADMIN_PASSWORD` (or `INITIAL_ADMIN_PASSWORD_FILE`, for Docker
-   secrets) are set: the admin is created with `must_change_password` set. A missing, partial or
-   rejected seed never stops startup. It logs why and opens `/setup` instead, with a one-time token
-   printed in the log.
-2. **`/setup`.** Exists only while there are zero users (404 afterwards). It re-checks that under
-   the same lock, inside the transaction that creates the admin, and compares the submitted token
-   in constant time. The route is rate-limited.
-3. **Recovery.** `docker compose exec app python -m app.cli reset-password <login>` prints a random
-   temporary password once and sets `must_change_password`. Shell access is the proof of ownership;
-   there is no email dependency.
-4. **Sign-in.** `login_destination` sends a user whose `must_change_password` is set to the change
-   form before anything else, and the app's authentication calls `forced_change_redirect` on every
-   request so that user reaches nothing else until they change it.
-
-v3, from adopters' adversarial passes: the app's own password policy is consulted
-(`password_policy_problem`), a change to the current password is refused, a password the hasher
-refuses (bcrypt past 72 bytes) is a policy error on `/setup` and a change, not a 500, a login longer
-than 254 characters is refused before it reaches a column, every password set ends the user's
-sessions (the crud's `_end_sessions`; a user's own change signs them in again with a fresh cookie),
-and `/setup` no longer deletes the token inside its transaction: a commit that failed left `/setup`
-open with no token that worked. The token is discarded once the transaction that created the admin
-commits, and wherever users are seen to exist (`setup_open`).
-The forced change is enforced on every request by the view's `forced_change_redirect`, called from
-the app's authentication, not only at the login redirect.
-
-Text UTF-8 cannot encode (a lone surrogate) is refused as the wrong value of its field, never raised
-as an encoding error. A client reaches one by naming a form charset (`charset=unicode_escape`), the
-environment and the command line through bytes that are not UTF-8. A setup token holding one is a
-wrong token (403, `admin_setup_token_refused`), a login or password holding one is a policy error,
-a current password holding one is wrong, and a seed file that is not UTF-8 is a rejected seed. A
-login the database's driver cannot bind (a lone surrogate; NUL on PostgreSQL, which SQLite
-stores) signs in as nobody, and the forced-change check fails closed on it. A new login (the seed, `/setup`) holding any control character
-(NUL, which PostgreSQL refuses in text, a newline) is a policy error, and a password the hasher refuses to CHECK
-(bcrypt past 72 bytes) is a wrong current password or a refused new one, as one it refuses to hash
-is. A seed file written with a byte-order mark seeds the login after it.
-
-The setup token file is trusted only as this process's own private file: a regular file, not a
-link, a pipe or a directory, owned by its user, unreadable by others. While one that is not (another
-local user planted it in a shared temp directory before first boot) holds the path, `/setup`
-refuses every token and the log says `admin_setup_token_unavailable`, with the path and what to
-do: remove a file that is not this process's own, or move `SETUP_TOKEN_FILE` off a filesystem
-without hard links.
-
-Every password set (a recovery reset, a change) reads the user's row through the crud's
-`get_by_login_for_update`, which locks it until the caller's transaction ends, so two sets never
-interleave; hashing and checking a password run on a worker thread, off the event loop.
-
-v5: a change's current-password check runs under a lockout (`current_password_attempt` before the
-comparison, `current_password_verified` after a match; EDIT THIS points both at the login's own
-counter). Without it, whoever held a stolen session cookie could guess the password without limit,
-and the right guess both changed it and ended the owner's other sign-ins. A locked login raises
-`CurrentPasswordLockedError`, a `CurrentPasswordError` whose message is safe to show.
-
-v9: the login policy is public (`login_policy_problem`), so an app's own user forms hold a new or
-renamed login to the policy the seed and `/setup` enforce.
-
-v11: the sign-in is the asset's (`sign_in`). Each app wrote its own, and one that checked the password
-on an unlocked read kept its session through a recovery reset. The crud's unlocked read is renamed
-`get_by_login_unlocked_not_for_sign_in`, so no sign-in path is left to pick but this one.
-
-What is deliberately absent: an environment password applied on every boot. Once a user exists the
-database is authoritative. Re-applying the environment silently reverts the owner's own change.
+A test suite that joins its session to an outer transaction needs `join_transaction_mode=
+"create_savepoint"` (the emitted test-db-bound's): `sign_in` always ends the read it began, which in
+another mode ends the suite's own fixtures.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
+import importlib
+import inspect
+import ipaddress
 import logging
+import math
 import os
 import re
 import secrets
@@ -111,10 +61,15 @@ import stat
 import tempfile
 import time
 import unicodedata
-from dataclasses import dataclass
+from collections.abc import Coroutine
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal, Protocol
 
+import anyio as _anyio
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -126,7 +81,9 @@ from app.utils.password_hash import verify_password
 
 logger = logging.getLogger(__name__)
 
-# --- EDIT THIS: the shortest password the seed, /setup and a change accept.
+# --- EDIT THIS: the shortest password the seed, /setup and a change accept. PCI DSS 4.0.1 8.3.6 asks 12.
+# Where the password is the only factor, set 15: NIST SP 800-63B-4 §3.1.1.2, "passwords that are used
+# as a single-factor authentication mechanism to be a minimum of 15 characters in length".
 MIN_PASSWORD_LENGTH = 12
 
 
@@ -139,6 +96,23 @@ async def password_policy_problem(db: AsyncSession, password: str) -> str:
     return ""
 
 
+# --- EDIT THIS: the app's own rule for a new login, after the fleet's (`login_policy_problem`): a message,
+# safe to show, for one your users table or your own forms refuse, "" for one they accept.
+def app_login_problem(login: str) -> str:
+    return ""
+
+
+# --- EDIT THIS: what a new account of your app gets besides its row (a default list, a workspace). It runs
+# once, on the first admin's flushed row (seed or `/setup`), in the same transaction: never commit or roll
+# back here. A raise undoes the admin: `/setup` fails, its token still working, and a seed stops startup.
+# Work the admin can do without runs in `async with db.begin_nested()` (an error caught outside one
+# undoes the admin too), its own `except` around that.
+async def after_admin_created(
+    db: AsyncSession, user: admin_bootstrap_crud.UserRow
+) -> None:
+    return None
+
+
 # --- EDIT THIS: the lockout on a change's current-password check, so a stolen session cannot guess
 # the password it would change. `current_password_attempt` counts one check BEFORE the password is
 # compared and returns a message while the account is locked (the change is refused unchecked), ""
@@ -148,15 +122,16 @@ async def password_policy_problem(db: AsyncSession, password: str) -> str:
 # own count in this process (CHANGE_ATTEMPTS checks per CHANGE_WINDOW_SECONDS), keyed on the stored
 # hash, so a recovery reset (a new hash) starts a fresh count. Point both at the counter your
 # login's lockout keeps for that user, so the two share one threshold and every worker sees it.
-# `current_password_attempt` runs BEFORE the change locks the user's row. A count written through
-# `db` is in the request's transaction, and a wrong guess raises: if that reaches `get_db`, the
-# rollback takes the count with it and the account never locks. So either count in a transaction of
-# your own that commits here, as a login's lockout does to survive its own raised error, or catch
-# the refusal in the view, inside the request, and test that it locks.
-# `current_password_verified` runs AFTER the lock, while the change holds the row (and on SQLite the
-# database's write lock): clear the count through `db`, in the request's transaction. A transaction
-# of its own would wait on this one, which is waiting on it.
+# `current_password_attempt` runs BEFORE the change locks the user's row, and a wrong guess raises: a
+# count written through `db` would go with the request's rollback and the account never lock. Count in a
+# transaction of your own that commits here, or catch the refusal in the view, inside the request.
+# `current_password_verified` runs AFTER the lock: clear the count through `db`, since a transaction of
+# its own would wait on this one, which is waiting on it.
+#
+# Fleet choice: five checks, for someone who already holds the session; well under the 100
+# consecutive failures NIST SP 800-63B-4 §3.2.2 allows.
 CHANGE_ATTEMPTS = 5
+# Fleet choice: the quarter of an hour those five are counted over; no source gives a figure.
 CHANGE_WINDOW_SECONDS = 900.0
 
 
@@ -183,27 +158,95 @@ async def current_password_verified(db: AsyncSession, login: str, stored: str) -
     _change_checks.pop(stored, None)
 
 
-# --- EDIT THIS: the sign-in throttle (v11), its own counter, separate from the change's: failed
-# sign-ins never refuse a signed-in owner's change. It never locks an account. Each attempt RESERVES
-# a slot for its key before its password is checked: the first SIGN_IN_FREE_ATTEMPTS in
-# SIGN_IN_WINDOW_SECONDS go at once, and each one after waits SIGN_IN_DELAY_SECONDS more than the
-# one before it (doubling, at most SIGN_IN_MAX_DELAY_SECONDS), and no attempt is ever scheduled more
-# than SIGN_IN_MAX_DELAY_SECONDS ahead, so a burst of concurrent guesses gets
-# no more checks than the same guesses sent one by one. The right password then still signs in, and
-# a success clears the key. The key (`sign_in_reserve`'s `key`) is the account's id and the first
-# characters of its stored hash's SHA-256 for a known login, the login as the crud's `login_key`
-# reads it (as the lookup compares it) for an unknown one, and one
-# shared bucket for a login too long for the login policy or one the database cannot bind: a recovery
-# reset (a new hash) gives the account a new key in every process, the CLI's included. The default
-# store is this process's memory, bounded (expired keys are swept on each reservation, and past
-# SIGN_IN_MAX_KEYS the oldest go), and an attempt whose client goes away while it waits gives its
-# slot back (`sign_in_released`); point `sign_in_reserve`, `sign_in_released` and `sign_in_cleared`
-# at a store every worker shares (the database, a cache) to throttle across workers.
+# --- EDIT THIS: the sign-in throttle, its own counter, separate from the change's. The design, its budget
+# and its sources are FLEET-ADMIN-BOOTSTRAP-STANDARD's ("The login signs in through the core asset").
+# What an edit here must keep:
+#   - Each attempt RESERVES a slot for its key before its password is checked: the first
+#     SIGN_IN_FREE_ATTEMPTS in SIGN_IN_WINDOW_SECONDS go at once, each later one waits longer, doubling
+#     up to SIGN_IN_MAX_DELAY_SECONDS. One whose slot would land further ahead than that is refused
+#     unchecked and books nothing. One whose client goes away keeps its slot (`sign_in_released`).
+#   - The key is the account's id and a digest of its stored hash (a recovery reset starts a new one),
+#     the login as the crud's `login_key` reads it for an unknown login, or one shared bucket for a
+#     login that cannot exist; then `|<client address>`, so a guesser fills only their own schedule.
+#   - A login that passes `device=` also runs OWASP's device-cookie protocol. A client holding a cookie
+#     this app signed for the account since its last password set has its own count, and skips the
+#     per-address schedules while the account is the last that signed in on that browser. Every other client
+#     of the account shares ONE count: its SIGN_IN_ACCOUNT_MAX_FAILURES-th failure refuses them all for
+#     SIGN_IN_ACCOUNT_WINDOW_SECONDS. Only a failure counts, and a refused attempt moves nothing.
+#   - While the account must change its password, one of the recovery shape is checked through that lockout.
+#   - The right password clears its key, and the account's count, BEFORE the row is locked.
+# The default store is this process's memory. To throttle across workers, point `sign_in_reserve`,
+# `sign_in_released` and `sign_in_cleared` at a store they share, in a module of its own. `sign_in` commits
+# what `sign_in_reserve` wrote through `db` before it waits, when the request had begun no transaction.
+#
+# A store every worker shares for the COUNTS: `--playbook admin-bootstrap`, "Counts in a shared store",
+# first. It keeps each running attempt under its own name (`hold`) with the time it began, drops the ones
+# older than SIGN_IN_HOLD_SECONDS in the atomic step that reserves, and ends only the hold it is given;
+# one it never took, or has ended, is no error. Those three steps get no `db`: they run beside the request.
+#
+# Fleet choice: NIST SP 800-63B-4 §3.2.2 offers a wait that grows with the failures and gives no
+# figures: five tries free, then 1 s doubling to 30 s.
 SIGN_IN_FREE_ATTEMPTS = 5
+# Fleet choice: how long an address's failed attempts are remembered; no source gives a figure.
 SIGN_IN_WINDOW_SECONDS = 900.0
+# Fleet choice: the first wait, as the free attempts above say.
 SIGN_IN_DELAY_SECONDS = 1.0
+# Fleet choice: the longest wait a browser is kept for; a proxy's usual 60 s timeout is twice it.
 SIGN_IN_MAX_DELAY_SECONDS = 30.0
+# Fleet choice: the memory the default store may take (a key is a few hundred bytes).
 SIGN_IN_MAX_KEYS = 10_000
+# NIST SP 800-63B-4 §3.2.2: "no more than 100" consecutive failed attempts on one account.
+SIGN_IN_ACCOUNT_MAX_FAILURES = 100
+# Fleet choice: a day. OWASP's device-cookie protocol names the period T and gives no figure.
+SIGN_IN_ACCOUNT_WINDOW_SECONDS = 86_400.0
+# The device cookie: its name (`__Host-`: Secure, path /, no Domain), and how long a browser stays
+# trusted after its last sign-in.
+DEVICE_COOKIE_NAME = "__Host-sign_in_device"
+# Fleet choice: 90 days; OWASP's device-cookie protocol names no figure.
+DEVICE_COOKIE_MAX_AGE_SECONDS = 90 * 86_400
+# A recovery reset's temporary password: this prefix, then 20 URL-safe characters (120 random bits).
+RECOVERY_PASSWORD_PREFIX = "recovery-"
+_RECOVERY_SHAPE = re.compile(
+    rf"{re.escape(RECOVERY_PASSWORD_PREFIX)}[A-Za-z0-9_-]{{20}}"
+)
+
+
+class _NoDevice(StrEnum):
+    """`sign_in`'s `device` when the login passes none: a login that does not run the protocol."""
+
+    NONE = "no-device"
+
+
+_NO_DEVICE = _NoDevice.NONE
+
+
+# Fleet choice: how many counts the logins that do not exist share; few enough to fit any store.
+SIGN_IN_NOBODY_KEYS = 1024
+
+# The longest an attempt may run (its wait, then its password check) and so the longest its hold
+# counts: `sign_in` refuses one still running then, whatever its check would have answered.
+# Fleet choice: 30 s for a password check that takes a tenth of one, on a loaded host.
+SIGN_IN_HOLD_SECONDS = SIGN_IN_MAX_DELAY_SECONDS + 30.0
+# How long a step that takes or ends a hold may take.
+# Fleet choice: well over a store's own timeout, well under a server's shutdown grace.
+SIGN_IN_STEP_SECONDS = 5.0
+
+
+def _client_bucket(client: str) -> str:
+    """The throttle's address part: an IPv6 address by its /48 (RIPE document 690: "/48 and /56 are the
+    recommended prefix assignment sizes for end customers", so one customer holds a whole /48),
+    any other address as given, and anything that is not an address (empty, a host with its port, a
+    name) as one shared `-` bucket: text that changes per connection must never mint a fresh
+    schedule for each guess."""
+    try:
+        addr = ipaddress.ip_address(client.strip())
+    except ValueError:
+        return "-"
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:  # ::ffff:a.b.c.d is the IPv4 client a.b.c.d
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/48", strict=False))
+    return str(addr)
 
 
 def _sign_in_gap(count: float) -> float:
@@ -211,8 +254,9 @@ def _sign_in_gap(count: float) -> float:
     over = count - SIGN_IN_FREE_ATTEMPTS
     if over <= 0:
         return 0.0
+    # the doubling stops long before a float's range ends: `2.0 ** 1024` raises OverflowError
     gap: float = min(
-        SIGN_IN_DELAY_SECONDS * 2.0 ** (over - 1), SIGN_IN_MAX_DELAY_SECONDS
+        SIGN_IN_DELAY_SECONDS * 2.0 ** min(over - 1, 1000), SIGN_IN_MAX_DELAY_SECONDS
     )
     return gap
 
@@ -222,7 +266,8 @@ def _sign_in_gap(count: float) -> float:
 _sign_in_failures: dict[str, list[float]] = {}
 
 
-# --- EDIT THIS: reserve this attempt's slot for `key` and return the seconds to wait for it.
+# --- EDIT THIS: reserve this attempt's slot for `key` and return the seconds to wait for it; past
+# SIGN_IN_MAX_DELAY_SECONDS ahead, book nothing and return the wait, which refuses the attempt.
 async def sign_in_reserve(db: AsyncSession, key: str) -> float:
     now = time.monotonic()
     while (
@@ -233,30 +278,342 @@ async def sign_in_reserve(db: AsyncSession, key: str) -> float:
             break
         del _sign_in_failures[oldest]
     count, next_free, _last = _sign_in_failures.pop(key, [0.0, now, now])
+    slot = max(now, next_free)
+    if slot - now > SIGN_IN_MAX_DELAY_SECONDS:
+        # past the horizon: refused, and it books nothing, so guesses never queue the owner further
+        _sign_in_failures[key] = [count, next_free, now]
+        return slot - now
     count += 1
-    # never more than the cap ahead: guesses that hung up must not queue the owner behind them
-    cap = now + SIGN_IN_MAX_DELAY_SECONDS
-    slot = min(max(now, next_free), cap)
-    _sign_in_failures[key] = [count, min(slot + _sign_in_gap(count), cap), now]
-    while len(_sign_in_failures) > SIGN_IN_MAX_KEYS:
-        del _sign_in_failures[next(iter(_sign_in_failures))]
+    _sign_in_failures[key] = [count, slot + _sign_in_gap(count), now]
+    excess = len(_sign_in_failures) - SIGN_IN_MAX_KEYS
+    if excess > 0:
+        # the oldest of the larger half (past their free attempts, or inside them): no flood soon frees a
+        # guessed key, and an account's stays no longer than anyone's
+        free: list[str] = []
+        spent: list[str] = []
+        for k, booked in _sign_in_failures.items():
+            if k != key:
+                (free if booked[0] <= SIGN_IN_FREE_ATTEMPTS else spent).append(k)
+        for k in (free if len(free) > len(spent) else spent)[:excess]:
+            del _sign_in_failures[k]
     return slot - now
 
 
-# --- EDIT THIS: an attempt for `key` gave up while it waited (its client went away): give its slot
-# back, so it holds no later attempt up.
+# --- EDIT THIS: an attempt for `key` gave up while it waited (its client went away). It keeps its slot:
+# moving the key's next slot back let a reserved-and-abandoned decoy send the next guess through.
 async def sign_in_released(db: AsyncSession, key: str) -> None:
-    entry = _sign_in_failures.get(key)
-    if entry is None:
-        return
-    now = time.monotonic()
-    entry[1] = max(now, entry[1] - _sign_in_gap(int(entry[0])))
-    entry[0] = max(entry[0] - 1, 0.0)
+    return None
 
 
 # --- EDIT THIS: `key` signed in: clear its count.
 async def sign_in_cleared(db: AsyncSession, key: str) -> None:
     _sign_in_failures.pop(key, None)
+
+
+# --- EDIT THIS: the default store of the device-cookie protocol's counts: this process's memory.
+# Its keys are `account:<id>` (every untrusted client of one account), `device:<nonce>` (one trusted
+# cookie) and `nobody:x<n>` (the logins that do not exist, SIGN_IN_NOBODY_KEYS of them in all, counted so
+# their guesses cost the store what an account's do). Entries whose window and lockout have both ended,
+# with no attempt running, are swept on each reservation. key -> [failures in the window, when the
+# window began, when the lockout ends] (monotonic times).
+_sign_in_counts: dict[str, list[float]] = {}
+
+
+# --- EDIT THIS: the default store's running attempts: key -> the hold's name -> when it began. One
+# older than SIGN_IN_HOLD_SECONDS is dropped: no attempt runs that long.
+_sign_in_holds: dict[str, dict[str, float]] = {}
+
+
+# --- EDIT THIS: the default store's entry for `key`, its ended window and its old holds dropped.
+def _count_entry(key: str, now: float) -> list[float]:
+    for k, running in list(_sign_in_holds.items()):
+        for name in [
+            n for n, began in running.items() if now - began >= SIGN_IN_HOLD_SECONDS
+        ]:
+            del running[name]
+        if not running:
+            del _sign_in_holds[k]
+    for k in [
+        k
+        for k, (_n, began, until) in _sign_in_counts.items()
+        if now - began >= SIGN_IN_ACCOUNT_WINDOW_SECONDS
+        and until <= now
+        and k not in _sign_in_holds
+    ]:
+        del _sign_in_counts[k]
+    entry = _sign_in_counts.setdefault(key, [0.0, now, 0.0])
+    if now - entry[1] >= SIGN_IN_ACCOUNT_WINDOW_SECONDS:  # a new window
+        entry[0], entry[1] = 0.0, now
+    return entry
+
+
+# --- EDIT THIS: whether an attempt on `key` may be checked, holding it against the count, under the
+# name `hold`, while it runs. While the key's lockout runs it is refused and changes nothing, so no
+# attempt moves the lockout's end; so is one that, with the attempts already running, could take the
+# failures past SIGN_IN_ACCOUNT_MAX_FAILURES.
+async def sign_in_count_reserve(key: str, hold: str) -> bool:
+    now = time.monotonic()
+    entry = _count_entry(key, now)
+    running = _sign_in_holds.get(key, {})
+    if entry[2] > now or entry[0] + len(running) >= SIGN_IN_ACCOUNT_MAX_FAILURES:
+        return False
+    _sign_in_holds.setdefault(key, {})[hold] = now
+    return True
+
+
+# --- EDIT THIS: the attempt `hold` on `key` that `sign_in_count_reserve` let through failed (a wrong
+# password, or its client went away before the answer): end its hold and count it, and the
+# SIGN_IN_ACCOUNT_MAX_FAILURES-th failure of a window starts a lockout that ends
+# SIGN_IN_ACCOUNT_WINDOW_SECONDS later.
+async def sign_in_count_failed(key: str, hold: str) -> None:
+    now = time.monotonic()
+    entry = _count_entry(key, now)
+    _sign_in_holds.get(key, {}).pop(hold, None)
+    entry[0] += 1
+    if entry[0] >= SIGN_IN_ACCOUNT_MAX_FAILURES:
+        entry[2] = now + SIGN_IN_ACCOUNT_WINDOW_SECONDS
+
+
+# --- EDIT THIS: the attempt `hold` on `key` that `sign_in_count_reserve` let through ended without a
+# check (the per-address schedule refused it) or its password matched: it is no longer held.
+async def sign_in_count_released(key: str, hold: str) -> None:
+    _sign_in_holds.get(key, {}).pop(hold, None)
+
+
+# --- EDIT THIS: the account signed in: clear `key`'s failures. A lockout that runs keeps running.
+async def sign_in_count_cleared(db: AsyncSession, key: str) -> None:
+    now = time.monotonic()
+    entry = _count_entry(key, now)
+    entry[0], entry[1] = 0.0, now
+
+
+async def _to_its_end(step: Coroutine[object, object, None]) -> None:
+    """Run `step` to its end even when this task is cancelled, for SIGN_IN_STEP_SECONDS at most: as a task
+    of its own, waited for behind a shield, since a cancelled anyio scope (Starlette's task groups) cancels
+    every await its tasks make until they leave it. A cancellation that arrived meanwhile is raised once
+    the step has ended; TimeoutError for a step that did not end."""
+    loop = asyncio.get_running_loop()
+    running = loop.create_task(step)
+    cancelled: asyncio.CancelledError | None = None
+    with _anyio.CancelScope(shield=True):
+        # once for the step, and once for what it does when it is cancelled for taking too long
+        for _ in range(2):
+            stop = loop.time() + SIGN_IN_STEP_SECONDS
+            while not running.done() and loop.time() < stop:
+                try:
+                    await asyncio.wait({running}, timeout=stop - loop.time())
+                except asyncio.CancelledError as exc:
+                    cancelled = cancelled or exc
+            if running.done():
+                break
+            running.cancel()
+    failed = running.exception() if running.done() and not running.cancelled() else None
+    if cancelled is not None:
+        if failed is not None:
+            logger.warning("sign_in_count_step_failed", exc_info=failed)
+        raise cancelled
+    if failed is not None:
+        raise failed
+    if not running.done() or running.cancelled():
+        raise TimeoutError("a sign-in count step did not end")
+
+
+class _StoreError(Exception):
+    """A step that takes or ends a hold failed, or did not end in SIGN_IN_STEP_SECONDS."""
+
+
+@dataclass
+class _Hold:
+    """One attempt's hold on `key`'s count, ended at most once; no `key` for one nothing counts."""
+
+    key: str | None
+    name: str = field(default_factory=lambda: secrets.token_hex(16))
+    held: bool = False
+    answered: bool = False
+    ended: bool = False
+
+    async def take(self) -> bool:
+        if self.key is None:
+            return False
+        # held from the first moment the store may have written it, whether or not its answer arrives
+        self.held = True
+
+        async def reserve(key: str) -> None:
+            self.held = await sign_in_count_reserve(key, self.name)
+            self.answered = True
+
+        await self._step(reserve(self.key))
+        return self.held
+
+    async def end(self, *, failed: bool) -> None:
+        if self.key is None or self.ended:
+            return
+        self.ended = True
+        # one that took no hold ends it all the same: a lockout costs the store what a guess does
+        counts = failed and self.answered and self.held
+        await self._step(
+            (sign_in_count_failed if counts else sign_in_count_released)(
+                self.key, self.name
+            )
+        )
+
+    @staticmethod
+    async def _step(step: Coroutine[object, object, None]) -> None:
+        try:
+            await _to_its_end(step)
+        except Exception as exc:
+            raise _StoreError from exc
+
+
+# --- EDIT THIS: the secret device cookies are signed under: the app's own `settings.SECRET_KEY`. An app
+# whose secret setting has another name, or lives elsewhere, edits this one function to return it. Text
+# shorter than 32 characters, or a missing setting, turns device cookies off and is logged.
+def device_cookie_secret() -> str:
+    # The session secret. Unset, each start makes its own (app/web/auth.py) and none reaches here:
+    # device cookies are off, and the log says so.
+    config = importlib.import_module("app.core.config")
+    return str(config.WEB_SESSION_SECRET)
+
+
+# --- EDIT THIS: the name of this app, which the device cookies' key is bound to, so two apps that share a
+# secret never accept each other's: `settings.APP_NAME` (or `app_name`), or edit this one function. Name
+# the app, not its version or environment: every device cookie ends when the name changes. An app with
+# a usable secret and no name does not start (`configuration_problem`).
+def device_cookie_app() -> str:
+    config = importlib.import_module("app.core.config")
+    return str(config.SERVICE_NAME)
+
+
+def configuration_problem() -> str:
+    """What is wrong with this file's EDIT THIS regions that a sign-in would otherwise meet first, ""
+    when nothing is. Startup refuses on it: with no app name no browser is ever trusted, and a count step
+    that takes other arguments fails, or silently never clears, for accounts that exist alone."""
+    secret = device_cookie_secret()
+    app = device_cookie_app()
+    if isinstance(secret, str) and len(secret) >= 32 and not (app or "").strip():
+        return (
+            "device_cookie_app() is empty: declare settings.APP_NAME, or return your app's name "
+            "there"
+        )
+    for takes, steps in (
+        (
+            ["key", "hold"],
+            (sign_in_count_reserve, sign_in_count_failed, sign_in_count_released),
+        ),
+        (
+            ["db", "key"],
+            (
+                sign_in_reserve,
+                sign_in_released,
+                sign_in_cleared,
+                sign_in_count_cleared,
+            ),
+        ),
+    ):
+        for step in steps:
+            if (
+                not inspect.iscoroutinefunction(step)
+                or list(inspect.signature(step).parameters) != takes
+            ):
+                return f"{step.__name__} is not `async def` taking exactly ({', '.join(takes)})"
+    return ""
+
+
+def _device_key() -> bytes | None:
+    """The device cookies' signing key, for them and this app alone; None with no usable secret or name."""
+    secret = device_cookie_secret()
+    if not isinstance(secret, str) or len(secret) < 32:
+        logger.warning(
+            "sign_in_device_cookies_off",
+            extra={"detail": "no secret of at least 32 characters"},
+        )
+        return None
+    app = device_cookie_app()
+    if not isinstance(app, str) or not app.strip():
+        logger.warning(
+            "sign_in_device_cookies_off",
+            extra={"detail": "no app name (device_cookie_app)"},
+        )
+        return None
+    return hmac.new(
+        secret.encode("utf-8"),
+        b"luxarch admin-bootstrap device-cookie v2|" + app.strip().encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+
+
+def _device_signature(key: bytes, payload: str) -> str:
+    return hmac.new(key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+# The most accounts one browser stays trusted for, the newest kept.
+# Fleet choice: a household's shared browser. Eight entries are about 1,200 bytes, of the 4,096 RFC 6265
+# §6.1 asks a browser to keep for a cookie.
+_DEVICE_ACCOUNTS = 8
+_KEPT = "kept|"
+_DEVICE_ENTRY = re.compile(
+    r"([0-9a-f]{32})\.([A-Za-z0-9_-]{22,64})\.([0-9]{1,16})\.([0-9a-f]{64})"
+)
+
+
+def _device_owners(key: bytes, account_id: object) -> tuple[str, str]:
+    """How a device cookie's entry names its account: an HMAC of its id, which tells a shared browser's
+    other people nothing; and the plain digest a cookie signed by v20 or before carries until it expires."""
+    account = str(account_id).encode()
+    named = hmac.new(key, b"account|" + account, hashlib.sha256).hexdigest()[:32]
+    return named, hashlib.sha256(account).hexdigest()[:32]
+
+
+def _device_entries(
+    key: bytes, device: str | None
+) -> list[tuple[str, str, int, str, bool]]:
+    """The entries of a device cookie, one per account that signed in on the browser, that this app
+    signed less than DEVICE_COOKIE_MAX_AGE_SECONDS ago, newest first: (account, nonce, issue time in
+    milliseconds, what is signed, whether it is the last sign-in's). One kept past another person's
+    sign-in is signed again as kept, so cutting theirs off the cookie does not make it the last."""
+    if not isinstance(device, str) or len(device) > 4096:
+        return []
+    found: list[tuple[str, str, int, str, bool]] = []
+    for text in device.split("~")[:_DEVICE_ACCOUNTS]:
+        entry = _DEVICE_ENTRY.fullmatch(text)
+        if entry is None:
+            continue
+        who, nonce, issued, signature = entry.groups()
+        signed = f"{who}.{nonce}.{issued}"
+        last = hmac.compare_digest(signature, _device_signature(key, signed))
+        kept = hmac.compare_digest(signature, _device_signature(key, _KEPT + signed))
+        age = time.time() - int(issued) / 1000
+        if (last or kept) and -300 <= age < DEVICE_COOKIE_MAX_AGE_SECONDS:
+            found.append((who, nonce, int(issued), signed, last))
+    return sorted(found, key=lambda e: e[2], reverse=True)
+
+
+def _device_nonce(
+    device: str | None, account_id: object, valid_after: object
+) -> tuple[str, bool] | None:
+    """The nonce of `device`'s entry for `account_id`, issued after `valid_after` (the last password
+    set), and whether it is the last sign-in's; None without one, or for a cut-off this cannot read."""
+    key = _device_key() if device else None
+    if key is None:
+        return None
+    after = _cut_off_seconds(valid_after)
+    if valid_after is not None and after is None:
+        return None
+    owners = _device_owners(key, account_id)
+    for who, nonce, issued, _signed, last in _device_entries(key, device):
+        if who in owners and (after is None or issued / 1000 > after):
+            return nonce, last
+    return None
+
+
+def _cut_off_seconds(valid_after: object) -> float | None:
+    """The crud's `devices_valid_after` as epoch seconds (a naive one is read as UTC), else None."""
+    if not isinstance(valid_after, datetime):
+        return None
+    after = (
+        valid_after.replace(tzinfo=UTC) if valid_after.tzinfo is None else valid_after
+    )
+    return after.timestamp()
 
 
 # --- EDIT THIS: whether a stored hash was made at an older cost (or another algorithm) and should be
@@ -282,9 +639,13 @@ _LOGIN_SHAPE = {
     "email": re.compile(r"^[^@\s]+@[^@\s]+$"),
     "username": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$"),
 }
-# The longest address SMTP carries (RFC 5321): a longer login would overflow the user table's column
-# inside the insert, and the failing statement's parameters (the hash among them) reach the log.
+# The longest address SMTP carries (RFC 5321): a longer login would overflow the user table's column.
 _MAX_LOGIN = 254
+# What shows as nothing and is in no control, format or separator category: the rest of Unicode's
+# Default_Ignorable_Code_Point (DerivedCoreProperties.txt), and the blank Braille pattern.
+_UNSEEN = re.compile(
+    r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
 
 
 class BootstrapOutcome(StrEnum):
@@ -338,13 +699,16 @@ def _encodable(text: str) -> bool:
     return True
 
 
-def _bindable(db: AsyncSession, text: str) -> bool:
-    """Whether this database's driver can bind `text` as a query parameter: UTF-8 can encode it,
-    and on PostgreSQL it holds no NUL (PostgreSQL refuses NUL in text; SQLite stores it). No row's
-    login is anything else, so a login that cannot be bound is nobody's."""
-    if not _encodable(text):
+def _bindable(db: AsyncSession, login: str) -> bool:
+    """Whether `login` can be looked up; any other is nobody's. UTF-8 can encode it, on PostgreSQL it
+    holds no NUL (its driver binds neither), and the crud's `login_key` reads it."""
+    if not _encodable(login):
         return False
-    return "\x00" not in text or db.get_bind().dialect.name != "postgresql"
+    try:
+        admin_bootstrap_crud.login_key(login)
+    except ValueError:
+        return False
+    return "\x00" not in login or db.get_bind().dialect.name != "postgresql"
 
 
 def _env_value(name: str) -> tuple[str, str]:
@@ -365,26 +729,38 @@ def _env_value(name: str) -> tuple[str, str]:
 
 
 def login_policy_problem(login: str) -> str:
-    """The login policy the seed and `/setup` hold a new login to: a message for a login it refuses,
-    "" for one it accepts. Public so that every other place the app creates or renames a login (an
-    admin's user form, a sign-up) holds it to this one policy rather than a copy that drifts; an app
-    that keeps logins stored before it adopted the policy calls it for new and renamed logins only."""
+    """The login policy the seed and `/setup` hold a new login to: a message for one it refuses, "" for
+    one it accepts. Public, so every other place the app creates or renames a login holds it to this one;
+    an app that keeps older logins calls it for new and renamed ones only."""
     shape = _LOGIN_SHAPE.get(LOGIN_KIND)
     if shape is None:
         return f"LOGIN_KIND is {LOGIN_KIND!r}, not 'email' or 'username'"
+    too_long = f"the login is longer than {_MAX_LOGIN} characters"
     if len(login) > _MAX_LOGIN:
-        return f"the login is longer than {_MAX_LOGIN} characters"
+        return too_long
     if not _encodable(login):
         return "the login holds a character UTF-8 cannot encode"
     if any(unicodedata.category(c) == "Cc" for c in login):
         return "the login holds a control character"
-    if shape.match(login):
-        return ""
-    return (
-        "the login is not an email address"
-        if LOGIN_KIND == "email"
-        else "the login is not a username (letters, digits, '.', '_' or '-', up to 64)"
-    )
+    if not shape.match(login):
+        return (
+            "the login is not an email address"
+            if LOGIN_KIND == "email"
+            else "the login is not a username (letters, digits, '.', '_' or '-', up to 64)"
+        )
+    try:  # the app's own regions, which may not read every login of the right shape
+        stored = admin_bootstrap_crud.login_key(login)
+        refused = app_login_problem(login)
+    except ValueError:
+        return "the login was refused by the app's own rule"
+    # as the lookup compares it and an app may store it, too: folding case can lengthen it
+    if len(stored) > _MAX_LOGIN:
+        return too_long
+    if _UNSEEN.search(login + stored) or any(
+        unicodedata.category(c)[0] in "CZ" for c in login + stored
+    ):
+        return "the login holds a character that cannot be seen"
+    return refused
 
 
 async def _password_problem(db: AsyncSession, password: str) -> str:
@@ -398,8 +774,7 @@ async def _password_problem(db: AsyncSession, password: str) -> str:
 
 
 async def _hash(password: str) -> str:
-    """`_hash_blocking` on a worker thread: a hash takes tens of milliseconds, and on the event loop
-    every other request waits them out."""
+    """`_hash_blocking` on a worker thread: it takes tens of milliseconds every other request waits."""
     return await asyncio.to_thread(_hash_blocking, password)
 
 
@@ -413,8 +788,7 @@ def _hash_blocking(password: str) -> str:
     try:
         hashed: str = get_password_hash(password)
     except ValueError as exc:
-        # Logged too: a hasher that cannot load refuses every password, and that must not read only
-        # as the user's input.
+        # a hasher that cannot load refuses every password: not only the user's input to blame
         refused = type(exc).__qualname__
         logger.warning("password_hash_refused", extra={"error": refused})
         raise PasswordPolicyError(
@@ -429,10 +803,8 @@ _DECOY_HASH = get_password_hash(secrets.token_urlsafe(16))
 
 
 def _verified_blocking(password: str, stored: str) -> bool:
-    """Whether `password` is the one `stored` hashes. One the hasher refuses to check (bcrypt past
-    72 bytes raises ValueError) is not: every stored hash came from a password it accepted. The
-    refusal is logged, because a hasher that cannot load (a passlib backend that does not match
-    its bcrypt) refuses every password, and that must not read as users mistyping."""
+    """Whether `password` is the one `stored` hashes. One the hasher refuses (bcrypt past 72 bytes) is
+    not, and is logged: a hasher that cannot load must not read as users mistyping."""
     try:
         ok: bool = verify_password(password, stored)
     except ValueError as exc:
@@ -460,9 +832,8 @@ def _issue_token(path: Path) -> tuple[str, str]:
             fh.write(secrets.token_urlsafe(32))
         os.link(staged, path)
     except FileExistsError:
-        # Another worker's token, or a file this process did not write (one another local user
-        # planted in a shared temp directory would be a token they know): never replaced, so no
-        # two workers can each log a token of their own.
+        # another worker's token, or a file this process did not write (one a local user planted):
+        # never replaced, so no two workers can each log a token of their own
         pass
     except OSError as exc:
         return "", (
@@ -471,7 +842,7 @@ def _issue_token(path: Path) -> tuple[str, str]:
         )
     finally:
         staged.unlink(missing_ok=True)
-    # Read back through the same check `/setup` applies, so the log never shows a token it refuses.
+    # read back through the check `/setup` applies, so the log never shows a token it refuses
     return _token_at(path)
 
 
@@ -483,8 +854,7 @@ _NOT_OWN = (
 
 def _token_at(path: Path) -> tuple[str, str]:
     """(the token in `path`, "") or ("", why it holds none). Trusted only as a regular file (not a
-    link, a pipe or a directory) this process's user owns that no other user can read or write.
-    Opened without blocking, so a pipe planted at the path cannot hang the caller."""
+    link, a pipe or a directory) of this process's user, private to it. Opened without blocking."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
@@ -534,13 +904,44 @@ def _discard_setup_token(_session: object) -> None:
     _discard_token(SETUP_TOKEN_FILE)
 
 
+class CookieResponse(Protocol):
+    """The one thing the core asks of a response: to carry a cookie (Starlette's `Response` does)."""
+
+    def set_cookie(
+        self,
+        key: str,
+        value: str,
+        *,
+        max_age: int,
+        path: str,
+        secure: bool,
+        httponly: bool,
+        samesite: Literal["lax"],
+    ) -> None: ...
+
+
+# For the audit trail, never the visitor: whether this request's last `sign_in` met the lockout,
+refused_by_lockout: ContextVar[bool] = ContextVar("refused_by_lockout", default=False)
+# and the id of the account its login names, None for none.
+aimed_at: ContextVar[str | None] = ContextVar("aimed_at", default=None)
+# The device cookie this request's browser sent, whose other accounts' entries a new one keeps.
+_devices_held: ContextVar[str | None] = ContextVar("_devices_held", default=None)
+
+
 class AdminBootstrapCoreService:
     """First boot, `/setup`, recovery and the forced change. Transport-agnostic: the view, the CLI
     and the startup hook all call these methods; none of them opens a transaction here."""
 
+    # the device cookie's name and lifetime, as the web seam sets it
+    device_cookie_name = DEVICE_COOKIE_NAME
+    device_cookie_max_age = DEVICE_COOKIE_MAX_AGE_SECONDS
+
     async def bootstrap(self, db: AsyncSession) -> BootstrapResult:
-        """Startup's one call. Seeds the first admin from the environment only while the user table
-        is empty, and otherwise says why not. Never raises for a bad seed."""
+        """Startup's one call: the first admin from the environment, only while the user table is empty.
+        Never raises for a bad seed; RuntimeError for this file's own settings (`configuration_problem`)."""
+        problem = configuration_problem()
+        if problem:
+            raise RuntimeError(f"admin bootstrap: {problem}")
         await admin_bootstrap_crud.lock_first_boot(db)
         if await admin_bootstrap_crud.count_users(db) > 0:
             await asyncio.to_thread(_discard_token, SETUP_TOKEN_FILE)
@@ -564,29 +965,66 @@ class AdminBootstrapCoreService:
             or login_policy_problem(login)
             or await _password_problem(db, password)
         )
-        password_hash = ""
+        user: admin_bootstrap_crud.UserRow | None = None
         if not problem:
             try:
-                password_hash = await _hash(password)
+                user = await self._add_admin(
+                    db, login, await _hash(password), must_change_password=True
+                )
             except PasswordPolicyError as exc:
                 problem = str(exc)
-        if problem:
+        if user is None:
             return await self._open_setup(BootstrapOutcome.SEED_REJECTED, problem)
-        await admin_bootstrap_crud.add_admin(
-            db, login, password_hash, must_change_password=True
-        )
+        account = await self._set_up(db, user)
         return self._logged(
             BootstrapResult(
                 BootstrapOutcome.SEEDED,
-                f"seeded the first admin {login} from INITIAL_ADMIN_*; "
+                f"seeded the first admin (account {account}) from INITIAL_ADMIN_*; "
                 "they must change the password at first sign-in",
             )
         )
 
+    @staticmethod
+    async def _add_admin(
+        db: AsyncSession, login: str, password_hash: str, *, must_change_password: bool
+    ) -> admin_bootstrap_crud.UserRow:
+        """The first admin's row, or a policy error for one the app's users table refuses."""
+        try:
+            return await admin_bootstrap_crud.add_admin(
+                db, login, password_hash, must_change_password=must_change_password
+            )
+        except admin_bootstrap_crud.RefusedRowError as exc:
+            logger.warning(
+                "admin_row_refused", extra={"error": exc.kind, "where": exc.where}
+            )
+            raise PasswordPolicyError(str(exc)) from None
+
+    @staticmethod
+    async def _set_up(db: AsyncSession, user: admin_bootstrap_crud.UserRow) -> str:
+        """The app's own set-up of the first admin, whose id this returns. Its error is never one the
+        view answers as a refused form, whose request would commit the admin without its set-up."""
+        account = str(admin_bootstrap_crud.identity_of(user))
+        given = db.sync_session.get_transaction()
+        async with admin_bootstrap_crud.errors_caught(db) as said:
+            try:
+                await after_admin_created(db, user)
+                await admin_bootstrap_crud.count_users(db)  # raises if aborted
+            except Exception as exc:
+                said.insert(0, admin_bootstrap_crud.raised_at(exc))
+        if db.sync_session.get_transaction() is not given:
+            raise RuntimeError(
+                "after_admin_created ended the transaction it was given: an admin may be "
+                "left without its set-up"
+            )
+        if said:  # by type and line: the error's text can hold the login
+            raise RuntimeError(
+                f"after_admin_created failed: no admin was made ({said[0]})"
+            ) from None
+        return account
+
     async def setup_open(self, db: AsyncSession) -> bool:
         """`/setup` exists only while there are zero users. Once users exist the one-time token is
-        discarded here, so a token from an earlier empty state cannot claim the install again if its
-        users are later removed (`/setup` itself leaves it until its transaction has landed)."""
+        discarded here, so it cannot claim the install again if its users are later removed."""
         users: int = await admin_bootstrap_crud.count_users(db)
         if users:
             await asyncio.to_thread(_discard_token, SETUP_TOKEN_FILE)
@@ -616,21 +1054,19 @@ class AdminBootstrapCoreService:
         if problem:
             raise PasswordPolicyError(problem)
         # The admin chose this password, so no forced change follows.
-        await admin_bootstrap_crud.add_admin(
+        user = await self._add_admin(
             db, login, await _hash(password), must_change_password=False
         )
-        # The token goes only once the admin row has landed: a failed transaction leaves it working
-        # (v2 deleted it first, so a retry got 403 until a restart), a landed one leaves no token from
-        # this empty state to claim the install with should its users later be removed.
+        account = await self._set_up(db, user)
+        # The token goes only once the admin row has landed: a failed transaction leaves it working, and
+        # a landed one leaves none to claim the install with should its users later be removed.
         event.listen(db.sync_session, "after_commit", _discard_setup_token, once=True)
-        logger.info("admin_setup_completed", extra={"login": login})
+        logger.info("admin_setup_completed", extra={"user_id": account})
 
     async def reset_password(self, db: AsyncSession, login: str) -> str:
         """Give `login` a random temporary password, returned once, that must be changed at the next
-        sign-in. The recovery CLI calls this; so may an admin's reset-another-user route, with a
-        login someone typed: one the driver cannot bind (a lone surrogate, NUL on PostgreSQL) is
-        nobody, never a query that fails inside the driver. The user's row is locked from its read to
-        the end of the caller's transaction, so a change running meanwhile cannot overwrite it."""
+        sign-in: the recovery CLI's, and an admin's reset of another user. The row is locked from its read
+        to the end of the caller's transaction, so a change running meanwhile cannot overwrite it."""
         user = (
             await admin_bootstrap_crud.get_by_login_for_update(db, login)
             if _bindable(db, login)
@@ -638,38 +1074,41 @@ class AdminBootstrapCoreService:
         )
         if user is None:
             raise UnknownUserError(login)
-        temporary = secrets.token_urlsafe(15)
+        # the recovery channel's proof: the sign-in throttle checks this shape through the untrusted
+        # lockout while the change is due, so a flood cannot keep the owner from recovering
+        temporary = RECOVERY_PASSWORD_PREFIX + secrets.token_urlsafe(15)
         await admin_bootstrap_crud.set_password(
-            db, user, await _hash(temporary), must_change_password=True
+            db,
+            user,
+            await _hash(temporary),
+            must_change_password=True,
+            devices_revoked_at=datetime.now(UTC),
         )
-        logger.warning("password_reset_to_temporary", extra={"login": login})
+        account = str(admin_bootstrap_crud.identity_of(user))
+        logger.warning("password_reset_to_temporary", extra={"user_id": account})
         return temporary
 
     async def change_password(
         self, db: AsyncSession, login: str, current_password: str, new_password: str
-    ) -> None:
+    ) -> object:
         """A user's own change: the current password is required, checked under the lockout
         (`current_password_attempt`: a stolen session cannot guess it), the new one must differ
         from it, and the forced change clears. Every session ends (the caller signs the user in again).
-        A new password the policy or the hasher refuses is refused before the lockout counts and
-        before the current one is looked at, and nothing refuses after it: a stolen session cannot test
-        a guess without changing the password. A new password that only hashes the same as the current
-        one (a bcrypt that truncates at 72 bytes) is taken, a forced change included: refusing it would
-        answer the guess. The count clears only once the write has worked.
+        A new password the policy or the hasher refuses is refused before the lockout counts, and nothing
+        refuses after the current one is looked at, not even a new one that hashes the same (a bcrypt that
+        truncates at 72 bytes): it would answer a stolen session's guess.
 
         No change route is emitted, so the caller's handler owes: the login from the session, never
         the form; `CurrentPasswordLockedError` caught before its parent `CurrentPasswordError`, whose
-        own text is empty, so the handler supplies the words; `PasswordPolicyError`, whose text is safe
-        to show; signing the user in again; and a refusal that does not undo a durable count (the
-        lockout's EDIT THIS). `password_policy_problem` runs before the lockout, so a policy comparing
-        against this user's own history would answer guesses unthrottled: never compare it there.
+        own text is empty; `PasswordPolicyError`, whose text is safe to show; `UnknownUserError`, for a
+        login that names no user; signing the user in again, and trusting this browser again with
+        `set_device_cookie(response, user)` on the user this returns (the change revoked every device
+        cookie of the account); and a refusal that does not undo a durable count (the lockout's EDIT
+        THIS). `password_policy_problem` runs before the lockout: never compare this user's own history
+        there, or it answers guesses unthrottled.
 
-        The lockout counts first, on an unlocked read of the row. Then the row is read again, locked
-        to the end of the caller's transaction, and the current password is compared with that
-        committed hash: a recovery reset or another change that landed meanwhile is seen, one that
-        comes later waits, and nothing this change writes overwrites a set it never saw. A login
-        the driver cannot bind (a lone surrogate, NUL on PostgreSQL), which no row holds, is nobody;
-        every other login, NUL included where the database stores it, is looked up."""
+        The lockout counts first, on an unlocked read. Then the row is read again, locked to the end of
+        the caller's transaction, and the current password compared with that committed hash."""
         user = (
             await admin_bootstrap_crud.get_by_login_unlocked_not_for_sign_in(db, login)
             if _bindable(db, login)
@@ -688,10 +1127,10 @@ class AdminBootstrapCoreService:
         # row lock, so a count committed in a transaction of its own is not waiting on this one
         locked = await current_password_attempt(db, login, stored)
         if locked:
-            logger.warning("password_change_locked", extra={"login": login})
+            account = str(admin_bootstrap_crud.identity_of(user))
+            logger.warning("password_change_locked", extra={"user_id": account})
             raise CurrentPasswordLockedError(locked)
-        # the row again, locked: the current password is compared with the hash that is committed
-        # now, and no set can land between that comparison and this change's write
+        # the row again, locked: no set can land between this comparison and this change's write
         user = await admin_bootstrap_crud.get_by_login_for_update(db, login)
         if user is None:
             raise UnknownUserError(login)
@@ -701,36 +1140,99 @@ class AdminBootstrapCoreService:
         ):
             raise CurrentPasswordError
         await admin_bootstrap_crud.set_password(
-            db, user, new_hash, must_change_password=False
+            db,
+            user,
+            new_hash,
+            must_change_password=False,
+            devices_revoked_at=datetime.now(UTC),
         )
         await current_password_verified(db, login, stored)
+        return user
+
+    def device_cookie(self, user: object) -> str | None:
+        """A new device cookie for `user`, whom `sign_in` just returned (`set_device_cookie` sets it), or None
+        when device cookies are off or `user` is no user row. It holds one entry per account that signed in
+        on this browser, joined by `~`: this one's, then the newest the request's own cookie held
+        (`hold_devices`), so a second person's sign-in keeps the first one's trust. An entry is
+        "<account>.<nonce>.<issued>.<signature>": `_device_owners`, a random nonce, the issue time in
+        milliseconds and an HMAC-SHA256 over them (OWASP: "LOGIN,NONCE,SIGNATURE")."""
+        key = _device_key()
+        if key is None or not isinstance(user, admin_bootstrap_crud.UserRow):
+            return None
+        owners = _device_owners(key, admin_bootstrap_crud.identity_of(user))
+        issued = int(time.time() * 1000)
+        after = _cut_off_seconds(admin_bootstrap_crud.devices_valid_after(user))
+        if after is not None:
+            # strictly after the account's last password set, in the cookie's milliseconds, as a
+            # session is stamped after its cut-off: a cookie minted in the same millisecond as the set
+            # (the change that just signed this browser in again) is not revoked by it
+            issued = max(issued, math.floor(after * 1000) + 1)
+        payload = f"{owners[0]}.{secrets.token_urlsafe(24)}.{issued}"
+        others = [
+            f"{signed}.{_device_signature(key, _KEPT + signed)}"
+            for who, _, _, signed, _ in _device_entries(key, _devices_held.get())
+            if who not in owners
+        ]
+        mine = f"{payload}.{_device_signature(key, payload)}"
+        return "~".join([mine, *others[: _DEVICE_ACCOUNTS - 1]])
+
+    @staticmethod
+    def hold_devices(device: str | None) -> None:
+        """Remember the request's DEVICE_COOKIE_NAME cookie, whose other accounts the next device cookie
+        of this request keeps. `sign_in` does it with its `device`, and the view's
+        `forced_change_redirect` for a password change; a change route behind neither calls it first."""
+        _devices_held.set(device)
+
+    def set_device_cookie(self, response: CookieResponse, user: object) -> None:
+        """Set on `response` the device cookie for `user`, whom `sign_in` or `change_password` just
+        returned. A login calls it on the response it RETURNS (FastAPI drops an injected `response`'s
+        cookies when the route returns one of its own), and so does the handler that signs the user in
+        again after a password change. None sets nothing, and so do device cookies that are off."""
+        if user is not None and not isinstance(user, admin_bootstrap_crud.UserRow):
+            raise TypeError("set_device_cookie takes the user row `sign_in` returned")
+        cookie = self.device_cookie(user)
+        if cookie:
+            response.set_cookie(
+                DEVICE_COOKIE_NAME,
+                cookie,
+                max_age=DEVICE_COOKIE_MAX_AGE_SECONDS,
+                path="/",
+                secure=True,
+                httponly=True,
+                samesite="lax",
+            )
 
     async def sign_in(
-        self, db: AsyncSession, login: str, password: str
+        self,
+        db: AsyncSession,
+        login: str,
+        password: str,
+        *,
+        client: str | None = None,
+        device: str | None | _NoDevice = _NO_DEVICE,
     ) -> admin_bootstrap_crud.UserRow | None:
         """THE sign-in (FLEET-ADMIN-BOOTSTRAP-STANDARD): the user whose `login` and `password` match,
-        or None. The login handler calls it before any other database work of the request and
-        issues the session only on the user it returns, in the same request transaction, then sends
-        that user to the view's `login_destination`. On None it answers one generic failure ("wrong
-        login or password"), whatever the cause. It never raises for a refusal and never locks an
-        account.
+        or None. The login handler calls it before any other database work of the request, issues the
+        session only on the user it returns, in the same transaction, and answers None with one generic
+        failure, whatever the cause. It never raises for a refusal and never locks an account.
 
-        The password is checked on an unlocked read: an unknown login or a wrong password takes no
-        lock, so neither queues on a row nor holds the database's write lock. Only on a match is the
-        row read again through `get_by_login_for_update`, locked to the end of the caller's
-        transaction, and the user is returned only if its stored hash is still the one that matched
-        and the crud's `may_sign_in` still passes (the user model's `is_active`). Every password set
-        takes the same lock, so a recovery reset or a change that landed after the check changes the
-        hash and the sign-in is refused, and one that arrives later waits for this transaction and
-        its cut-off ends the session the caller issues here.
+        The password is checked on an unlocked read, so a wrong one takes no lock. Only on a match is the
+        row read again through `get_by_login_for_update`, locked to the end of the caller's transaction,
+        and returned only if its stored hash is still the one that matched and the crud's `may_sign_in`
+        passes. Every password set takes the same lock: one that landed after the check changed the hash,
+        and one that comes later waits for this transaction and ends the session the caller issues here.
 
-        Each attempt first reserves a slot in the sign-in throttle (its EDIT THIS) and waits for
-        it; while it waits it holds no connection when it began the request's transaction itself
-        (it ends that transaction, which holds only its own read). An unknown login is checked
-        against a decoy hash made at import, by the current hasher, so it costs what a wrong
-        password costs; the answer's timing is uniform once every stored hash is at the current
-        scheme and cost (`password_needs_rehash` replaces an older one on each successful sign-in;
-        `--playbook admin-bootstrap` names the step for accounts that never sign in)."""
+        Each attempt first reserves a slot in the sign-in throttle (its EDIT THIS) and waits for it, or
+        is refused unchecked (None) when its schedule is full past the throttle's horizon. The schedule
+        is the account's for `client`, the visitor's address: `request.client.host` on a server that
+        trusts exactly its proxy's pinned address (FLEET-RATE-LIMIT-STANDARD §1.3). `device` is the
+        request's DEVICE_COOKIE_NAME cookie (None when it sent none): passing it runs the device-cookie
+        protocol. An unknown login and a locked account cost what a wrong password costs, against a
+        decoy hash (`password_needs_rehash` keeps every stored hash at that cost; `--playbook
+        admin-bootstrap` names the step for accounts that never sign in). An attempt still running after
+        SIGN_IN_HOLD_SECONDS is refused. The read that finds the account ends before the attempt waits,
+        which expires what the caller loaded on `db`: so this comes before its other database work."""
+        self.hold_devices(None if isinstance(device, _NoDevice) else device)
         began = not db.in_transaction()
         typed = _encodable(password)
         bindable = _bindable(db, login) and len(login) <= _MAX_LOGIN
@@ -746,35 +1248,124 @@ class AdminBootstrapCoreService:
                 if bindable
                 else "login:<unreadable>"
             )
+            digest = hashlib.sha256(key.encode()).digest()
+            shared = f"nobody:x{int.from_bytes(digest[:4]) % SIGN_IN_NOBODY_KEYS}"
             user_id: object = None
         else:
             stored = admin_bootstrap_crud.password_hash_of(user)
             user_id = admin_bootstrap_crud.identity_of(user)
+            shared = f"account:{user_id}"
             # the hash's digest, not its text: hashes of one scheme share a long prefix
             key = f"user:{user_id}:" + (
                 hashlib.sha256(stored.encode()).hexdigest()[:16]
                 if isinstance(stored, str) and stored
                 else "none"
             )
-        wait = await sign_in_reserve(db, key)
-        if wait > 0:
-            logger.warning("sign_in_throttled", extra={"delay_seconds": round(wait, 3)})
-            if began and db.in_transaction():
-                # this transaction holds only the read above: free its connection
-                await db.rollback()
-            try:
-                await asyncio.sleep(wait)
-            except asyncio.CancelledError:
-                await sign_in_released(
-                    db, key
-                )  # the client went away: its slot goes back
-                raise
-        real = isinstance(stored, str) and bool(stored)
-        matched = await _verified(
-            password if typed else "", stored if real else _DECOY_HASH
+        bucket = None if client is None else _client_bucket(client)
+        if bucket is not None:
+            key = f"{key}|{bucket}"
+        aimed_at.set(None if user is None else str(user_id))
+        # the protocol's count: one per trusted cookie, else `shared`: one for every untrusted client of the
+        # account (by its id, so a new hash keeps it), or one the logins that do not exist share
+        counted: str | None = None
+        trusted = last = False
+        if not isinstance(device, _NoDevice):
+            # a login that does not exist takes the same steps, for an account no entry is for
+            cut_off = user and admin_bootstrap_crud.devices_valid_after(user)
+            entry = _device_nonce(device, user_id, cut_off)
+            trusted = entry is not None
+            counted = shared if entry is None else f"device:{entry[0]}"
+            # any account but the last person's waits as an unknown login does: their guesses do not find it
+            last = entry is not None and entry[1]
+        # whatever ends the attempt from here on, a cancellation at any await too, ends its hold with it
+        hold = _Hold(counted)
+        matched = False
+        change_due = user is not None and admin_bootstrap_crud.password_change_required(
+            user
         )
-        if user is None or not typed or not real or not matched:
+        if began and db.in_transaction():
+            # only the read above: free its connection before a wait for a store, a slot or the hasher
+            await db.rollback()
+        try:
+            async with asyncio.timeout(SIGN_IN_HOLD_SECONDS) as limit:
+                down = False
+                try:
+                    held = await hold.take()
+                except _StoreError:
+                    # refused at the cost of a login that does not exist, which it must not tell apart
+                    logger.exception("sign_in_count_store_failed")
+                    held, down = False, True
+                recovering = (
+                    counted is not None
+                    and not held
+                    and not trusted
+                    and change_due
+                    and typed
+                    and _RECOVERY_SHAPE.fullmatch(password) is not None
+                )
+                locked_out = counted is not None and not (held or recovering or down)
+                refused_by_lockout.set(locked_out and user is not None)
+                # a locked account gets the wait and the check a login that does not exist gets
+                shut = down or locked_out
+                if locked_out and last:
+                    # its cookie's own lockout: refused unchecked, booking no per-address slot
+                    wait = SIGN_IN_MAX_DELAY_SECONDS + 1.0
+                elif last:
+                    wait = 0.0  # exempt from the per-address schedules
+                else:
+                    wait = await sign_in_reserve(db, key)
+                    if began and db.in_transaction():
+                        # a schedule kept in the database: its booking stays, its connection goes
+                        await db.commit()
+                if not await self._waited(db, key, wait):
+                    await hold.end(failed=False)  # refused before its check
+                    return None
+                real = isinstance(stored, str) and bool(stored)
+                right = await _verified(
+                    password if typed else "",
+                    stored if real and not shut else _DECOY_HASH,
+                )
+                matched = user is not None and typed and real and right and not shut
+            if matched:
+                # a store that fails now keeps no one out: the hold stops counting by its age
+                await self._ended(hold, failed=False)
+            else:
+                # OWASP: register the failed attempt
+                await hold.end(failed=True)
+        except BaseException as exc:
+            slow = isinstance(exc, TimeoutError) and limit.expired()
+            # a guess the count holds, unless its password had matched, or it ran out of time before its
+            # answer: that told the guesser nothing, and must not count the owner on a loaded host out
+            await self._ended(hold, failed=not matched and not slow)
+            if slow:
+                logger.warning("sign_in_refused_slow")
+                return None
+            if isinstance(exc, _StoreError):
+                # refused as a wrong password: raised, it would tell the logins that exist
+                logger.exception("sign_in_count_store_failed")
+                return None
+            raise
+        if not matched:
             return None
+        # cleared BEFORE the lock: no EDIT THIS code runs between the locked re-read and the caller's
+        # issue, where a commit would end it
+        try:
+            # a caller that had begun a transaction keeps it whatever a clear does in it
+            async with (
+                asyncio.timeout(SIGN_IN_STEP_SECONDS),
+                db.begin_nested() if db.in_transaction() else contextlib.nullcontext(),
+            ):
+                await sign_in_cleared(db, key)
+                if counted is not None:
+                    await sign_in_count_cleared(db, shared)
+                    if trusted:
+                        await sign_in_count_cleared(db, counted)
+        except Exception:
+            # the counts keep their failures, and the right password still signs in
+            logger.warning("sign_in_clear_failed", exc_info=True)
+            if began and db.in_transaction():
+                # a clear that failed in the database leaves the session unusable until this
+                await db.rollback()
         locked = await admin_bootstrap_crud.get_by_login_for_update(db, login)
         if (
             locked is None
@@ -785,13 +1376,40 @@ class AdminBootstrapCoreService:
             return None
         if password_needs_rehash(stored):
             await admin_bootstrap_crud.rehash(db, locked, await _hash(password))
-        await sign_in_cleared(db, key)
         return locked
 
+    async def _waited(self, db: AsyncSession, key: str, wait: float) -> bool:
+        """Wait for the attempt's slot; False when its schedule is full past the horizon, and the
+        attempt is refused unchecked, as a wrong password."""
+        if wait > SIGN_IN_MAX_DELAY_SECONDS:
+            logger.warning(
+                "sign_in_refused_throttled", extra={"delay_seconds": round(wait, 3)}
+            )
+            return False
+        if wait > 0:
+            logger.warning("sign_in_throttled", extra={"delay_seconds": round(wait, 3)})
+            try:
+                await asyncio.sleep(wait)
+            except asyncio.CancelledError:
+                try:
+                    async with asyncio.timeout(SIGN_IN_STEP_SECONDS):
+                        await sign_in_released(db, key)  # the client went away
+                except Exception:  # never in the cancellation's place
+                    logger.warning("sign_in_release_failed", exc_info=True)
+                raise
+        return True
+
+    @staticmethod
+    async def _ended(hold: _Hold, *, failed: bool) -> None:
+        """End the hold of an attempt that is already raising: a store that fails here is logged, never
+        raised in its place, and the hold stops counting by its age."""
+        try:
+            await hold.end(failed=failed)
+        except Exception:
+            logger.warning("sign_in_count_step_failed", exc_info=True)
+
     async def needs_password_change(self, db: AsyncSession, login: str) -> bool:
-        """True while `login` is still on a seeded or reset password. A login the driver cannot
-        bind (a lone surrogate, NUL on PostgreSQL) cannot be looked up, so the answer fails
-        closed: the change form, not every page."""
+        """True while `login` is on a seeded or reset password, and for one that cannot be looked up."""
         if not _bindable(db, login):
             return True
         user = await admin_bootstrap_crud.get_by_login_unlocked_not_for_sign_in(

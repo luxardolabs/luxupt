@@ -49,6 +49,14 @@ def _guard_not_the_dev_database(url: str) -> None:
 
 _guard_not_the_dev_database(TEST_DATABASE_URL)
 
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_setupnodes() -> None:
+    """Hand no database to the parallel workers: each then makes its own, in a temp dir of its own.
+    The harness settles which database a process is on before a conftest can move it."""
+    os.environ.pop("TEST_DATABASE_URL", None)
+
+
 # app/db/database.py builds its engine from DATABASE_DIR/timelapse.db at import time, so point it at
 # the directory the dedicated test URL names -- the test URL stays the single source of truth.
 _TEST_DB_PATH = Path(TEST_DATABASE_URL.split("///", 1)[1])
@@ -59,9 +67,9 @@ if _TEST_DB_PATH.name != "timelapse.db":
     )
 _TEST_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_DIR"] = str(_TEST_DB_PATH.parent)
-os.environ.setdefault("IMAGE_OUTPUT_PATH", str(_TMP / "images"))
-os.environ.setdefault("VIDEO_OUTPUT_PATH", str(_TMP / "videos"))
-os.environ.setdefault("THUMBNAIL_CACHE_PATH", str(_TMP / "thumbnails"))
+os.environ["IMAGE_OUTPUT_PATH"] = str(_TEST_DB_PATH.parent / "images")
+os.environ["VIDEO_OUTPUT_PATH"] = str(_TEST_DB_PATH.parent / "videos")
+os.environ["THUMBNAIL_CACHE_PATH"] = str(_TEST_DB_PATH.parent / "thumbnails")
 os.environ.setdefault(
     "WEB_SESSION_SECRET", "test-only-session-secret-not-for-production"
 )
@@ -242,7 +250,7 @@ def write_lock_free(real_commits: None) -> Callable[[], Awaitable[bool]]:
     return probe
 
 
-# luxarch:route-smoke asserter v23 — DO NOT edit the marker line above (fw.route_smoke_wired finds it).
+# luxarch:route-smoke asserter v25 — DO NOT edit the marker line above (fw.route_smoke_wired finds it).
 #
 # WHY THIS FILE EXISTS
 # A dependency deprecates an API; your code keeps working (warning only); a later pin makes it RAISE;
@@ -278,7 +286,10 @@ def write_lock_free(real_commits: None) -> Callable[[], Awaitable[bool]]:
 # ruff E402 — and luxlint's emitted-asset exemption drops T201/T203/PLC0415, NOT E402. So an import
 # here leaves an adopter choosing between editing a DO-NOT-EDIT block and carrying a permanent red.
 # v9 had none; v11 added two and cost an adopter exactly that. Import inside a function if
-# you ever need one — PLC0415's exemption already covers that.
+# you ever need one — PLC0415's exemption already covers that. A name used only in annotations is
+# imported under an alias of this block's own (`Iterator as _Iterator`): from Python 3.14 ruff reads an
+# annotation against the module's names first, so in a conftest that imports `Iterator` itself the
+# block's plain import counts as unused (F401).
 
 # --- EDIT THIS: how your app object is imported (the thing that owns the route table). ---
 APP_IMPORT = "app.web.main:app"  # "package.module:attribute"
@@ -338,36 +349,45 @@ EXEMPT: frozenset[str] = frozenset(
     }
 )
 
+# --- EDIT THIS: bodies no test renders yet, counted per template. ---
+# A template not listed has none. Written by `luxarch --record-unrendered`, from a full run's own count:
+# the failing run names the command. A number only goes down: the run fails when a template has more than
+# it says, and when it has fewer, so a body that stops being rendered is always seen. The repo's status
+# file shows the total.
+UNRENDERED: dict[str, int] = {
+    # "app/templates/web/pages/orders.html": 3,
+}
+
 # ── recording (do not edit below) ──────────────────────────────────────────────────────────────
-_HIT: set[int] = (
+_RS_HIT: set[int] = (
     set()
-)  # ids of route objects that were exercised (see _patch_route_class)
-_OUTCOMES = {"passed": 0, "failed": 0, "skipped": 0}
+)  # ids of route objects that were exercised (see _rs_patch_route_class)
+_RS_OUTCOMES = {"passed": 0, "failed": 0, "skipped": 0}
 # route id -> the 5xx statuses the suite saw from it. --playbook route-smoke line 84
 # claims route-smoke "catches ordinary logic bugs that 500 on first request", but nothing recorded
 # status, so that sentence was only true when a test author happened to assert on it. Four prod
 # 500s shipped while this asserter reported PASS. Recording status is NOT a response-SHAPE
 # assertion — a bare-HTML fragment still passes; only a 5xx fails.
-_SERVER_ERRORS: dict[int, set[int]] = {}
+_RS_SERVER_ERRORS: dict[int, set[int]] = {}
 # route id -> the (status, location-path) pairs the suite saw, and the set of routes that produced at
 # least one NON-redirect response. Together these answer "did the handler ever actually run?", which
-# `_HIT` cannot: a 307 from auth middleware records a hit for a handler that never executed
+# `_RS_HIT` cannot: a 307 from auth middleware records a hit for a handler that never executed
 # (the logged-out suite above). A 4xx counts as rendered — an explicit refusal is the route answering, where a
 # silent bounce to a login page is not.
-_REDIRECTS: dict[int, set[tuple[int, str]]] = {}
-_RENDERED: set[int] = set()
+_RS_REDIRECTS: dict[int, set[tuple[int, str]]] = {}
+_RS_RENDERED: set[int] = set()
 # Under `pytest -n` (xdist) every worker is its own process with its own recorder, and the CONTROLLER,
 # where pytest_sessionfinish certifies, runs no test at all: it saw 0 requests and refused a green run
 # outright. Route ids differ per process, so each worker translates its ids to (host, method,
 # path) before handing them back, and the controller maps them onto its own ids.
-_WORKER_PAYLOADS: list[dict[str, list[object]]] = []
+_RS_WORKER_PAYLOADS: list[dict[str, list[object]]] = []
 
 
 # The functions that pytest or Starlette call with their own objects are defined inside a factory
 # that imports those libraries' types (this block may only import inside a function, see the NOTE
 # above), so each carries its real signature with no suppression. The module-level names are what
 # the factory returns.
-def _recorder() -> object:
+def _rs_recorder() -> object:
     # CRITICAL: FastAPI's APIRoute OVERRIDES both handle() and matches() (subclass wins), and FastAPI
     # dispatches by calling `original_route.handle(...)` on the APIRoute directly — so patching only
     # the Starlette parent Route recorded ZERO hits (v1 patched handle, v2 added matches; both missed).
@@ -376,26 +396,29 @@ def _recorder() -> object:
     import json
 
     import starlette.routing as _r
-    from starlette.types import Message, Receive, Scope, Send
+    from starlette.types import Message as _Message
+    from starlette.types import Receive as _Receive
+    from starlette.types import Scope as _Scope
+    from starlette.types import Send as _Send
 
-    def _patch_route_class(cls: type[_r.BaseRoute], match_full: _r.Match) -> None:
+    def _rs_patch_route_class(cls: type[_r.BaseRoute], match_full: _r.Match) -> None:
         # Record the route OBJECT'S IDENTITY, not (method, path). The recorder only ever sees `self`, which
         # knows its UNPREFIXED path, while the mount prefix lives on the parent wrapper — so a string key
         # could never agree between recording and enumeration (they'd both have to reconstruct the full
         # path, and the recorder can't). Keying on `id(route)` makes the two sides agree BY CONSTRUCTION:
         # enumeration walks the same objects and records their ids. (Proven end-to-end on a real repo.)
         # Record on BOTH matches() (fires on a FULL match even if a dep later 403s — import-time deprecations
-        # still caught) and handle() (body dispatch). Idempotent per class (`_PATCHED` holds the
-        # functions this block installed); `_HIT` is a set so a super() double-record is harmless.
-        if cls.handle in _PATCHED:
+        # still caught) and handle() (body dispatch). Idempotent per class (`_RS_PATCHED` holds the
+        # functions this block installed); `_RS_HIT` is a set so a super() double-record is harmless.
+        if cls.handle in _RS_PATCHED:
             return
         _orig_matches = cls.matches
 
-        def matches(self: _r.BaseRoute, scope: Scope) -> tuple[_r.Match, Scope]:
+        def matches(self: _r.BaseRoute, scope: _Scope) -> tuple[_r.Match, _Scope]:
             result = _orig_matches(self, scope)
             try:
                 if result[0] == match_full:
-                    _HIT.add(id(self))
+                    _RS_HIT.add(id(self))
             except Exception:
                 pass
             return result
@@ -403,23 +426,23 @@ def _recorder() -> object:
         _orig_handle = cls.handle
 
         async def handle(
-            self: _r.BaseRoute, scope: Scope, receive: Receive, send: Send
+            self: _r.BaseRoute, scope: _Scope, receive: _Receive, send: _Send
         ) -> None:
-            _HIT.add(id(self))
+            _RS_HIT.add(id(self))
 
-            async def _send(message: Message) -> None:
+            async def _send(message: _Message) -> None:
                 # `http.response.start` carries the status. Wrapped rather than inspected after the fact
                 # so it works for any client and for streaming responses alike.
                 try:
                     if message.get("type") == "http.response.start":
                         status = int(message.get("status", 0))
                         if status >= 500:
-                            _SERVER_ERRORS.setdefault(id(self), set()).add(status)
+                            _RS_SERVER_ERRORS.setdefault(id(self), set()).add(status)
                         headers: dict[bytes, str] = {}
-                        for k, v in message.get("headers") or ():
+                        for rs_k, rs_v in message.get("headers") or ():
                             # The first of a repeated header, as a client reads `Location`.
                             headers.setdefault(
-                                k.lower(), v.decode("latin-1", "replace")
+                                rs_k.lower(), rs_v.decode("latin-1", "replace")
                             )
                         # An htmx request is bounced with 200 + `HX-Redirect` (or `HX-Location`), because
                         # htmx would follow a 3xx inside its XHR and swap the target page into the
@@ -437,40 +460,40 @@ def _recorder() -> object:
                                     loc = str(parsed.get("path", ""))
                             # Query string dropped: `?next=/admin/users` differs per route and would
                             # hide that a dozen routes all bounce to the SAME page.
-                            _REDIRECTS.setdefault(id(self), set()).add(
+                            _RS_REDIRECTS.setdefault(id(self), set()).add(
                                 (status, loc.split("?")[0])
                             )
                         else:
-                            _RENDERED.add(id(self))
+                            _RS_RENDERED.add(id(self))
                 except Exception:
                     pass
                 await send(message)
 
             await _orig_handle(self, scope, receive, _send)
 
-        _PATCHED.update((matches, handle))
-        for name, fn in (("matches", matches), ("handle", handle)):
-            setattr(cls, name, fn)
+        _RS_PATCHED.update((matches, handle))
+        for rs_name, rs_fn in (("matches", matches), ("handle", handle)):
+            setattr(cls, rs_name, rs_fn)
 
-    _patch_route_class(_r.Route, _r.Match.FULL)
+    _rs_patch_route_class(_r.Route, _r.Match.FULL)
     try:
         import fastapi.routing as _fr
 
-        _patch_route_class(_fr.APIRoute, _r.Match.FULL)
+        _rs_patch_route_class(_fr.APIRoute, _r.Match.FULL)
     except (
         Exception
     ):  # no FastAPI (shouldn't happen for a fastapi-web repo) — Route patch stands
         pass
-    return _patch_route_class
+    return _rs_patch_route_class
 
 
 # The functions this block installed on Starlette's route classes: a class whose `handle` is one of
 # them is already patched.
-_PATCHED: set[object] = set()
-_patch_route_class = _recorder()
+_RS_PATCHED: set[object] = set()
+_rs_patch_route_class = _rs_recorder()
 
 
-def _registered_route_entries() -> list[tuple[str, str, str, int]]:
+def _rs_registered_route_entries() -> list[tuple[str, str, str, int]]:
     # (HOST, method, FULL prefixed path, id(route)). The id is what matching keys on (agrees with the
     # recorder by construction). The HOST is carried down so shadow-detection keys on (host, method,
     # path): a Host()-composed app reaches the SAME route object once per hostname, and different
@@ -480,27 +503,27 @@ def _registered_route_entries() -> list[tuple[str, str, str, int]]:
     # and `Mount.path`.
     mod, _, attr = APP_IMPORT.partition(":")
     import importlib
-    from collections.abc import Iterable
+    from collections.abc import Iterable as _Iterable
 
     app = getattr(importlib.import_module(mod), attr or "app")
     entries: list[tuple[str, str, str, int]] = []
-    _UNDESCENDED.clear()
+    _RS_UNDESCENDED.clear()
 
     # The walk reads each route by what it carries, not by its class: Starlette's wrappers differ
     # across versions, so a route is any object here.
-    def _walk(routes: Iterable[object], prefix: str = "", host: str = "") -> None:
-        for route in routes:
+    def _walk(routes: _Iterable[object], prefix: str = "", host: str = "") -> None:
+        for rs_route in routes:
             # Starlette >=1.x wraps include_router() results instead of flattening — the real routes hang
             # off `.original_router.routes`, and the include prefix lives on the wrapper's include_context.
-            inner = getattr(route, "original_router", None)
+            inner = getattr(rs_route, "original_router", None)
             if inner is not None:
-                ictx = getattr(route, "include_context", None)
+                ictx = getattr(rs_route, "include_context", None)
                 _walk(inner.routes, prefix + (getattr(ictx, "prefix", "") or ""), host)
                 continue
-            sub = getattr(route, "routes", None)
-            kind = type(route).__name__
+            sub = getattr(rs_route, "routes", None)
+            kind = type(rs_route).__name__
             if kind == "Mount":  # a Mount (sub-app) carries its prefix on `.path`
-                mpath = prefix + (getattr(route, "path", "") or "")
+                mpath = prefix + (getattr(rs_route, "path", "") or "")
                 # Record the mount's OWN path with a sentinel method. A Mount has no `.methods` and a
                 # bare ASGI sub-app (`app.mount("/metrics", make_asgi_app())`) has no `.routes`
                 # either, so it used to vanish from the walk entirely — invisible to BOTH halves:
@@ -513,7 +536,7 @@ def _registered_route_entries() -> list[tuple[str, str, str, int]]:
                 # The sentinel keeps it out of the COVERAGE requirement — a third-party ASGI app's
                 # internals are not this asserter's business — while making it visible to the stale
                 # check.
-                entries.append((host, "MOUNT", mpath, id(route)))
+                entries.append((host, "MOUNT", mpath, id(rs_route)))
                 if sub:
                     _walk(sub, mpath, host)
                 continue
@@ -523,45 +546,47 @@ def _registered_route_entries() -> list[tuple[str, str, str, int]]:
                 _walk(
                     sub,
                     prefix,
-                    getattr(route, "host", "") or getattr(route, "path", "") or host,
+                    getattr(rs_route, "host", "")
+                    or getattr(rs_route, "path", "")
+                    or host,
                 )
                 continue
-            path = prefix + getattr(route, "path", "")
-            methods = getattr(route, "methods", None)
+            path = prefix + getattr(rs_route, "path", "")
+            methods = getattr(rs_route, "methods", None)
             if methods:  # APIRoute / Route
-                for m in set(methods) - {"HEAD", "OPTIONS"}:
-                    entries.append((host, m, path, id(route)))
-            elif type(route).__name__ == "WebSocketRoute":
+                for rs_m in set(methods) - {"HEAD", "OPTIONS"}:
+                    entries.append((host, rs_m, path, id(rs_route)))
+            elif type(rs_route).__name__ == "WebSocketRoute":
                 entries.append(
                     (
                         host,
                         "WS",
                         prefix
                         + str(
-                            getattr(route, "path_format", None)
-                            or getattr(route, "path", "")
+                            getattr(rs_route, "path_format", None)
+                            or getattr(rs_route, "path", "")
                             or ""
                         ),
-                        id(route),
+                        id(rs_route),
                     )
                 )
-            elif _holds_routes(route):
+            elif _rs_holds_routes(rs_route):
                 # A node that is no route the walk reads, yet carries routes of its own (or holds an
                 # object that does): a container this walk does not descend, so every route under it
                 # is invisible to coverage. That is the mis-walk, whatever the route count.
-                _UNDESCENDED.append(f"{kind} at {path or '/'!r}")
+                _RS_UNDESCENDED.append(f"{kind} at {path or '/'!r}")
 
     _walk(app.routes)
     return entries
 
 
-# The route-table nodes the last walk met and could not descend (see `_holds_routes`). A walk that
+# The route-table nodes the last walk met and could not descend (see `_rs_holds_routes`). A walk that
 # leaves any behind is mis-walking the table (a Starlette wrapper it does not know), so the run
 # certifies nothing. A small app whose every node is read is judged on its routes like any other.
-_UNDESCENDED: list[str] = []
+_RS_UNDESCENDED: list[str] = []
 
 
-def _routes_of(obj: object) -> list[object]:
+def _rs_routes_of(obj: object) -> list[object]:
     try:
         routes = getattr(obj, "routes", None)
     except Exception:  # a property that raises holds nothing this walk can read
@@ -569,97 +594,512 @@ def _routes_of(obj: object) -> list[object]:
     return list(routes) if isinstance(routes, (list, tuple)) else []
 
 
-def _holds_routes(node: object) -> bool:
+def _rs_holds_routes(node: object) -> bool:
     # True when the node carries a non-empty `.routes`, or holds (as any attribute) an object that
     # does: the shape of every router wrapper, whatever its class or attribute is called.
-    if _routes_of(node):
+    if _rs_routes_of(node):
         return True
     try:
         held = list(vars(node).values())
     except TypeError:  # no __dict__ (slots): only its `.routes`, read above
         return False
-    return any(_routes_of(v) for v in held if v is not node)
+    return any(_rs_routes_of(v) for v in held if v is not node)
 
 
-def _by_rid(
+def _rs_by_rid(
     entries: list[tuple[str, str, str, int]],
 ) -> dict[int, list[tuple[str, str, str]]]:
     out: dict[int, list[tuple[str, str, str]]] = {}
-    for h, m, p, rid in entries:
-        out.setdefault(rid, []).append((h, m, p))
+    for rs_h, rs_m, rs_p, rs_rid in entries:
+        out.setdefault(rs_rid, []).append((rs_h, rs_m, rs_p))
     return out
 
 
-def _worker_payload(
+def _rs_worker_payload(
     entries: list[tuple[str, str, str, int]],
 ) -> dict[str, list[object]]:
     """This worker's recordings, keyed by (host, method, path) so another process can read them."""
-    by_rid = _by_rid(entries)
+    by_rid = _rs_by_rid(entries)
 
     def keyed(rids: set[int]) -> list[tuple[str, str, str]]:
         return sorted({k for r in rids for k in by_rid.get(r, ())})
 
     return {
-        "hit": [list(k) for k in keyed(_HIT)],
-        "rendered": [list(k) for k in keyed(_RENDERED)],
+        "hit": [list(k) for k in keyed(_RS_HIT)],
+        "rendered": [list(k) for k in keyed(_RS_RENDERED)],
         "server_errors": [
             [list(k), sorted(v)]
-            for r, v in _SERVER_ERRORS.items()
+            for r, v in _RS_SERVER_ERRORS.items()
             for k in by_rid.get(r, ())
         ],
         "redirects": [
             [list(k), [list(x) for x in sorted(v)]]
-            for r, v in _REDIRECTS.items()
+            for r, v in _RS_REDIRECTS.items()
             for k in by_rid.get(r, ())
         ],
     }
 
 
-def _route_key(o: object) -> tuple[str, ...] | None:
+def _rs_route_key(o: object) -> tuple[str, ...] | None:
     return tuple(str(x) for x in o) if isinstance(o, list) else None
 
 
-def _merge_worker_payloads(entries: list[tuple[str, str, str, int]]) -> None:
+def _rs_merge_worker_payloads(entries: list[tuple[str, str, str, int]]) -> None:
     rid_by_key: dict[tuple[str, ...], int] = {
         (h, m, p): rid for h, m, p, rid in entries
     }
 
     def rid_of(o: object) -> int | None:
-        key = _route_key(o)
+        key = _rs_route_key(o)
         return rid_by_key.get(key) if key is not None else None
 
-    for payload in _WORKER_PAYLOADS:
-        for k in payload.get("hit", []):
-            if (rid := rid_of(k)) is not None:
-                _HIT.add(rid)
-        for k in payload.get("rendered", []):
-            if (rid := rid_of(k)) is not None:
-                _RENDERED.add(rid)
-        for item in payload.get("server_errors", []):
+    for rs_payload in _RS_WORKER_PAYLOADS:
+        for rs_k in rs_payload.get("hit", []):
+            if (rid := rid_of(rs_k)) is not None:
+                _RS_HIT.add(rid)
+        for rs_k in rs_payload.get("rendered", []):
+            if (rid := rid_of(rs_k)) is not None:
+                _RS_RENDERED.add(rid)
+        for rs_item in rs_payload.get("server_errors", []):
             if (
-                isinstance(item, list)
-                and len(item) == 2
-                and isinstance(item[1], list)
-                and (rid := rid_of(item[0])) is not None
+                isinstance(rs_item, list)
+                and len(rs_item) == 2
+                and isinstance(rs_item[1], list)
+                and (rid := rid_of(rs_item[0])) is not None
             ):
-                _SERVER_ERRORS.setdefault(rid, set()).update(
-                    int(str(st)) for st in item[1]
+                _RS_SERVER_ERRORS.setdefault(rid, set()).update(
+                    int(str(st)) for st in rs_item[1]
                 )
-        for item in payload.get("redirects", []):
+        for rs_item in rs_payload.get("redirects", []):
             if (
-                isinstance(item, list)
-                and len(item) == 2
-                and isinstance(item[1], list)
-                and (rid := rid_of(item[0])) is not None
+                isinstance(rs_item, list)
+                and len(rs_item) == 2
+                and isinstance(rs_item[1], list)
+                and (rid := rid_of(rs_item[0])) is not None
             ):
-                _REDIRECTS.setdefault(rid, set()).update(
+                _RS_REDIRECTS.setdefault(rid, set()).update(
                     (int(str(x[0])), str(x[1]))
-                    for x in item[1]
+                    for x in rs_item[1]
                     if isinstance(x, list) and len(x) == 2
                 )
 
 
-def _pytest_hooks() -> tuple[object, object, object, object]:
+# ── which template bodies the suite rendered (v25) ─────────────────────────────────────────────
+# A route that answers 200 has certified nothing about the part of its page no test reached: a card
+# behind `{% if competitors %}` that reads a key the view never provides is a 500 under StrictUndefined
+# for the first customer who has one, and every request the suite made took the other branch. So each
+# body of an `{% if %}`, an `{% elif %}`, a `{% for %}` and the `{% else %}` of either in the app's page templates
+# has to be rendered at least once, by a request or by a test that renders the template.
+#
+# How it is measured. Jinja compiles a template to Python and starts every such body with a line of its
+# own. This block asks the interpreter (`sys.monitoring`, a tool id of its own) which of those lines ran,
+# each once, so coverage.py keeps its own tool and its own figure. The template is then compiled again, the
+# same way, to read which line starts which body. Not judged: an inline `{{ a if b else c }}`, a body
+# Python removes as unreachable (`{% if false %}`), a file that only defines macros, and another
+# medium's templates (email, an LLM prompt).
+#
+# (template, which kind, its place among the template's bodies) -> (rendered, its line, that line's text)
+_RS_BODIES: dict[tuple[str, str, int], tuple[bool, int, str]] = {}
+_RS_OTHER_MEDIA = frozenset(
+    {"email", "emails", "mail", "llm", "prompts", "markdown", "md", "mjml", "pdf"}
+)
+_RS_PAGE_SUFFIXES = frozenset(
+    {".html", ".htm", ".jinja", ".jinja2", ".j2", ".xml", ".txt", ".svg", ".css"}
+)
+# Why the bodies could not be read. Any entry means this run cannot vouch for them, so it never passes.
+_RS_BODY_GAPS: list[str] = []
+
+
+def _rs_body_recorder() -> object:
+    import gc
+    import io
+    import os
+    import sys
+    import tempfile
+    from collections.abc import Iterator as _Iterator
+    from collections.abc import MutableMapping as _MutableMapping
+    from types import CodeType
+
+    def _nothing(judge: bool) -> bool:
+        return False
+
+    try:
+        import jinja2
+        from jinja2 import nodes
+        from jinja2.compiler import CodeGenerator as _CodeGenerator
+        from jinja2.compiler import Frame as _Frame
+    except ImportError:  # an app with no templates has no body to render
+        return _nothing
+
+    # One recorder a process, whichever conftest pasted this block first: a second copy of it reads the
+    # first one's record. `ran`: id(code) -> its lines that ran. `watched`: held, so no id is reused.
+    record = vars(jinja2.Template).get("_luxarch_rendered")
+    ran: dict[int, set[int]] = {} if record is None else record[0]
+    watched: list[jinja2.Template] = [] if record is None else record[1]
+
+    def _codes(code: CodeType) -> _Iterator[CodeType]:
+        yield code
+        for rs_const in code.co_consts:
+            if isinstance(rs_const, CodeType):
+                yield from _codes(rs_const)
+
+    def _codes_of(template: jinja2.Template) -> _Iterator[CodeType]:
+        for rs_render in (template.root_render_func, *template.blocks.values()):
+            yield from _codes(rs_render.__code__)
+
+    def _install() -> str | None:
+        """Start recording, or why that cannot be done."""
+        monitoring = getattr(sys, "monitoring", None)
+        if monitoring is None:
+            return "this Python has no sys.monitoring (3.12 or later has it)"
+        # Coverage.py holds id 1 and the test block's map the first free one it finds: take one nobody
+        # holds.
+        free = [i for i in (4, 3, 5, 2, 0) if monitoring.get_tool(i) is None]
+        if not free:
+            return "every sys.monitoring tool id is taken by another tool"
+        tool = free[0]
+        monitoring.use_tool_id(tool, "luxarch-route-smoke")
+        line_event = monitoring.events.LINE
+
+        def _on_line(code: CodeType, line: int) -> object:
+            lines = ran.get(id(code))
+            if lines is not None:
+                lines.add(line)
+            return monitoring.DISABLE
+
+        monitoring.register_callback(tool, line_event, _on_line)
+
+        def _watch(template: jinja2.Template) -> None:
+            if template.name is None:  # `from_string`: no file to name
+                return
+            watched.append(template)
+            for rs_code in _codes_of(template):
+                ran.setdefault(id(rs_code), set())
+                monitoring.set_local_events(tool, rs_code, line_event)
+
+        # Every way a template is loaded ends here, the bytecode cache's included.
+        load = vars(jinja2.Template)["from_code"].__func__
+
+        def from_code(
+            cls: type[jinja2.Template],
+            environment: jinja2.Environment,
+            code: CodeType,
+            globals: _MutableMapping[str, object],
+            uptodate: object = None,
+        ) -> jinja2.Template:
+            template: jinja2.Template = load(cls, environment, code, globals, uptodate)
+            _watch(template)
+            return template
+
+        for rs_attribute, rs_value in (
+            ("from_code", classmethod(from_code)),
+            ("_luxarch_rendered", (ran, watched)),
+        ):
+            setattr(jinja2.Template, rs_attribute, rs_value)
+        # What an app import above this block loaded already. `type()`, not `isinstance`: a library's
+        # lazy object answers that with code of its own.
+        for rs_held in gc.get_objects():
+            if issubclass(type(rs_held), jinja2.Template):
+                _watch(rs_held)
+        return None
+
+    if record is None and (gap := _install()) is not None:
+        _RS_BODY_GAPS.append(gap)
+        return _nothing
+
+    began = os.getcwd()  # a test may change it
+
+    def _checkout() -> str:
+        """The directory the app's package is in: what its templates are named from."""
+        top = sys.modules.get(APP_IMPORT.partition(":")[0].partition(".")[0])
+        package = next(iter(getattr(top, "__path__", ())), None)
+        found = package or getattr(top, "__file__", None)
+        return os.path.dirname(os.path.join(began, str(found))) if found else began
+
+    def _is_page(path: str, home: str) -> bool:
+        """A web template of this checkout: under `templates/web/` where the app has one, else under
+        `templates/` outside another medium's directory (`templates/email/`, `llm/templates/`)."""
+        head, found, rest = path.partition(f"{os.sep}templates{os.sep}")
+        if not found or not _inside(path, home):
+            return False
+        if os.path.isdir(os.path.join(head, "templates", "web")):
+            return rest.startswith(f"web{os.sep}")
+        media = {*os.path.relpath(head, home).split(os.sep), rest.split(os.sep)[0]}
+        return not media & _RS_OTHER_MEDIA
+
+    def _inside(path: str, directory: str) -> bool:
+        return (
+            path.startswith(directory.rstrip(os.sep) + os.sep)
+            and "site-packages" not in path
+        )
+
+    def _read(
+        environment: jinja2.Environment, source: str, name: str, path: str
+    ) -> tuple[set[int], list[tuple[int, int, int, str, str]]]:
+        """(every line of the compiled template, its bodies), each body as (its place among them, the
+        compiled line that starts it, the template's line, its kind, that line's text)."""
+        tree = environment._parse(source, name, path)
+        if any(isinstance(n, nodes.Macro) for n in tree.body) and all(
+            isinstance(n, (nodes.Macro, nodes.Import, nodes.FromImport, nodes.Assign))
+            or (
+                isinstance(n, nodes.Output)
+                and all(
+                    isinstance(t, nodes.TemplateData) and not t.data.strip()
+                    for t in n.nodes
+                )
+            )
+            for n in tree.body
+        ):
+            return set(), []
+        starts: dict[int, int] = {}
+
+        base = environment.code_generator_class
+
+        def blockvisit(
+            self: _CodeGenerator, body: list[nodes.Node], frame: _Frame
+        ) -> None:
+            starts[id(body)] = self.code_lineno + 1  # the `pass` Jinja writes first
+            base.blockvisit(self, body, frame)
+
+        noting: type[_CodeGenerator] = type(
+            "_Noting", (base,), {"blockvisit": blockvisit}
+        )
+        python = io.StringIO()
+        compiler = noting(environment, name, path, python, False, environment.optimized)
+        compiler.visit(tree)
+        module = compile(python.getvalue(), path, "exec")
+        lines = {ln for c in _codes(module) for _, _, ln in c.co_lines() if ln}
+        texts = source.splitlines()
+        bodies: list[tuple[int, int, int, str, str]] = []
+        place = 0
+        elifs = {id(e) for n in tree.find_all(nodes.If) for e in n.elif_}
+        for rs_node in tree.find_all((nodes.If, nodes.For)):
+            if not isinstance(rs_node, (nodes.If, nodes.For)):
+                continue
+            kind = "for" if isinstance(rs_node, nodes.For) else "if"
+            kind = "elif" if id(rs_node) in elifs else kind
+            # An `else` carries no line of its own in the tree: it is named by its first line.
+            other = rs_node.else_[0].lineno if rs_node.else_ else 0
+            for rs_body, rs_at, rs_what in (
+                (rs_node.body, rs_node.lineno, kind),
+                (rs_node.else_, other, "else"),
+            ):
+                place += 1
+                start = starts.get(id(rs_body), 0)
+                if start in lines:
+                    text = texts[rs_at - 1].strip()[:80]
+                    bodies.append((place, start, rs_at, rs_what, text))
+        return lines, bodies
+
+    def _compiles_as(environment: jinja2.Environment, name: str) -> tuple[object, ...]:
+        """What decides the Python a template compiles to: environments alike in it share one reading."""
+        e = environment
+        return (
+            (e.block_start_string, e.block_end_string),
+            (e.variable_start_string, e.variable_end_string),
+            (e.comment_start_string, e.comment_end_string),
+            (e.line_statement_prefix, e.line_comment_prefix, e.newline_sequence),
+            (e.trim_blocks, e.lstrip_blocks, e.keep_trailing_newline),
+            (e.optimized, e.is_async, e.code_generator_class, tuple(e.extensions)),
+            e.autoescape(name) if callable(e.autoescape) else e.autoescape,
+            (id(e.finalize), frozenset(e.filters), frozenset(e.tests)),
+        )
+
+    def _collect(judge: bool) -> bool:
+        """Whether any template was loaded, and with `judge`, every body of every page template this
+        process can load, with whether it ran here."""
+        if not judge:
+            return bool(watched)
+        read: dict[
+            tuple[object, ...], tuple[set[int], list[tuple[int, int, int, str, str]]]
+        ] = {}
+        readable: set[str] = set()
+        unread: dict[str, str] = {}
+        seen: set[tuple[int, str]] = set()
+        home = _checkout()
+        outside: set[str] = set()
+
+        def _note(environment: jinja2.Environment, name: str, t: object) -> None:
+            if environment.loader is None:
+                return
+            where = name
+            try:
+                source, path, _ = environment.loader.get_source(environment, name)
+                if path is None:
+                    return
+                if isinstance(t, jinja2.Template) and t.filename != path:
+                    return  # a test's stub, under the name of a page that is still to be read
+                seen.add((id(environment), name))
+                path = os.path.join(began, path)
+                if not _is_page(path, home):
+                    if t is not None and f"{os.sep}templates{os.sep}" in path:
+                        outside.add(path)
+                    return
+                where = os.path.relpath(path, home)
+                if t is None and where in readable:
+                    return  # nothing loaded it here, and its bodies are known
+                if (
+                    t is None
+                    and environment.line_statement_prefix is None
+                    and environment.block_start_string not in source
+                ):
+                    readable.add(where)  # an icon, a plain partial: it has no body
+                    return
+                how = (where, *_compiles_as(environment, name))
+                if how not in read:
+                    read[how] = _read(environment, source, name, path)
+            except jinja2.TemplateNotFound:  # a test's own, gone with its directory
+                return
+            except Exception as exc:
+                unread[where] = type(exc).__name__
+                return
+            readable.add(where)
+            lines, bodies = read[how]
+            hit: set[int] = set()
+            if isinstance(t, jinja2.Template) and bodies:
+                own = list(_codes_of(t))
+                if not {ln for c in own for _, _, ln in c.co_lines() if ln} <= lines:
+                    _RS_BODY_GAPS.append(f"{where} changed while the suite ran")
+                    return
+                hit = {ln for c in own for ln in ran.get(id(c), ())}
+            for rs_place, rs_start, rs_at, rs_what, rs_text in bodies:
+                was = _RS_BODIES.get(
+                    (where, rs_what, rs_place), (False, rs_at, rs_text)
+                )
+                _RS_BODIES[where, rs_what, rs_place] = (
+                    was[0] or rs_start in hit,
+                    *was[1:],
+                )
+
+        for rs_template in watched:
+            _note(rs_template.environment, str(rs_template.name), rs_template)
+        for rs_environment in gc.get_objects():
+            if not issubclass(type(rs_environment), jinja2.Environment):
+                continue
+            if rs_environment.loader is None:
+                continue
+            try:
+                names = rs_environment.list_templates()
+            except TypeError:  # a loader that cannot list: only what it loaded is known
+                continue
+            for rs_name in names:
+                suffix = os.path.splitext(rs_name)[1]
+                if (
+                    suffix in _RS_PAGE_SUFFIXES
+                    and (id(rs_environment), rs_name) not in seen
+                ):
+                    _note(rs_environment, rs_name, None)
+        # One environment may lack the filters another one's templates use: a template is unread only
+        # when none of them could read it.
+        for rs_where, rs_why in sorted(unread.items()):
+            if rs_where not in readable:
+                _RS_BODY_GAPS.append(f"{rs_where} could not be read ({rs_why})")
+        temporary = tempfile.gettempdir()  # where a test writes templates of its own
+        elsewhere = sorted(
+            path
+            for path in outside
+            if not _inside(path, home)
+            and not _inside(path, temporary)
+            and "site-packages" not in path
+        )
+        if elsewhere and not readable:
+            _RS_BODY_GAPS.append(
+                f"every template the suite loaded is outside the checkout {home} ({elsewhere[0]})"
+            )
+        return bool(watched)
+
+    return _collect
+
+
+_rs_body_collector = _rs_body_recorder()
+
+
+def _rs_collect_bodies(judge: bool = True) -> bool:
+    return callable(_rs_body_collector) and bool(_rs_body_collector(judge))
+
+
+def _rs_body_rows() -> list[object]:
+    """This process's bodies, as rows another process can read."""
+    return [[*key, *body] for key, body in sorted(_RS_BODIES.items())]
+
+
+def _rs_merge_bodies() -> None:
+    """The workers' bodies joined to this process's: rendered anywhere is rendered."""
+    for rs_payload in _RS_WORKER_PAYLOADS:
+        if "bodies" not in rs_payload:
+            _RS_BODY_GAPS.append("a worker reported no template bodies")
+        _RS_BODY_GAPS.extend(str(g) for g in rs_payload.get("body_gaps", []))
+        for rs_row in rs_payload.get("bodies", []):
+            if isinstance(rs_row, list) and len(rs_row) == 6:
+                key = (str(rs_row[0]), str(rs_row[1]), int(str(rs_row[2])))
+                seen = _RS_BODIES.get(key, (False, 0, ""))[0]
+                _RS_BODIES[key] = (
+                    seen or rs_row[3] is True,
+                    int(str(rs_row[4])),
+                    str(rs_row[5]),
+                )
+
+
+def _rs_body_verdict() -> str | None:
+    """Why the suite's template bodies fail the run, or None when every one was rendered or is in
+    UNRENDERED's count for its template."""
+    if _RS_BODY_GAPS:
+        return (
+            "luxarch route-smoke: could not check which template bodies the suite rendered, so this run "
+            "vouches for none of them:\n  "
+            + "\n  ".join(sorted(set(_RS_BODY_GAPS)))
+            + "\nSee luxarch --playbook route-smoke."
+        )
+    missed: dict[str, list[str]] = {}
+    for (rs_path, rs_kind, _place), (rs_ran, rs_line, rs_text) in sorted(
+        _RS_BODIES.items(), key=lambda body: (body[0][0], body[1][1], body[0][2])
+    ):
+        if not rs_ran:
+            missed.setdefault(rs_path, []).append(
+                f"{rs_path}:{rs_line}  {rs_kind}  {rs_text}"
+            )
+    over = {p: rows for p, rows in missed.items() if len(rows) > UNRENDERED.get(p, 0)}
+    if over:
+        return (
+            f"luxarch route-smoke: {len(over)} template(s) have more bodies that no test rendered than "
+            "UNRENDERED allows them. A value one of them reads that its view never provides is a 500 for "
+            "the first user who reaches it. Seed the data that takes each branch, or render the template "
+            "in that state:\n  "
+            + "\n  ".join(row for rs_path in sorted(over) for row in over[rs_path])
+            + "\nOnly for bodies the suite already missed when it took up this check, record where each "
+            "template stands, and lower it from there" + _rs_record_line(missed)
+        )
+    stale = {p: n for p, n in UNRENDERED.items() if n != len(missed.get(p, ()))}
+    if stale:
+        return (
+            f"luxarch route-smoke: {len(stale)} UNRENDERED count(s) are higher than what the suite now "
+            "leaves unrendered, and the number only goes down:\n  "
+            + "\n  ".join(
+                f'"{rs_path}": {n} -> {len(missed.get(rs_path, ()))}'
+                for rs_path, n in sorted(stale.items())
+            )
+            + "\nRecord the lower count"
+            + _rs_record_line(missed)
+        )
+    return None
+
+
+def _rs_record_line(missed: dict[str, list[str]]) -> str:
+    """How to record this run's counts, and the counts themselves, as the line the command reads."""
+    import json
+    import os.path
+
+    conftest = os.path.relpath(str(globals().get("__file__", "conftest.py")))
+    counts = {path: len(rows) for path, rows in sorted(missed.items())}
+    return (
+        ": pipe this run's output to `luxarch --record-unrendered <this conftest>`, as `--playbook "
+        "route-smoke` shows.\nluxarch-unrendered "
+        + json.dumps({"conftest": conftest, "counts": counts})
+        + "\nSee luxarch --playbook route-smoke."
+    )
+
+
+def _rs_pytest_hooks() -> tuple[object, object, object, object]:
     # The hooks need `pytest` for their types and the xdist decorator, and this block may only import
     # inside a function (see the NOTE above), so they are built here and bound below.
     # v19: bound below rather than registered from a `pytest_configure`. v18 defined
@@ -678,12 +1118,12 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         # `wasxfail` set, so it must NOT be counted as a skip, or a single xfail (the fleet's own
         # known-broken idiom) would disarm net #2 and route-smoke would certify nothing.
         if report.when == "setup" and report.outcome == "skipped":
-            _OUTCOMES["skipped"] += 1
+            _RS_OUTCOMES["skipped"] += 1
         elif report.when == "call":
             outcome: str = report.outcome
             if outcome == "skipped" and getattr(report, "wasxfail", False):
                 outcome = "xfailed"  # an xfail executed; it is not a skip
-            _OUTCOMES[outcome] = _OUTCOMES.get(outcome, 0) + 1
+            _RS_OUTCOMES[outcome] = _RS_OUTCOMES.get(outcome, 0) + 1
 
     # The controller collects each worker's payload as the worker goes down. `pytest_testnodedown` is
     # xdist's own hook, so it is marked `optionalhook=True` (inert without xdist).
@@ -691,7 +1131,9 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
     def pytest_testnodedown(node: object, error: object) -> None:
         payload = getattr(node, "workeroutput", {}).get("luxarch_route_smoke")
         if payload:
-            _WORKER_PAYLOADS.append(payload)
+            _RS_WORKER_PAYLOADS.append(payload)
+        else:
+            _RS_BODY_GAPS.append("a worker ended without reporting what it rendered")
 
     def _say(session: pytest.Session, text: str) -> None:
         # Through pytest's terminal reporter, as pytest prints its own summary; on stderr when the
@@ -705,7 +1147,7 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         else:
             sys.stderr.write(text + "\n")
 
-    def _session_is_narrowed(session: pytest.Session) -> bool:
+    def _rs_session_is_narrowed(session: pytest.Session) -> bool:
         """True when this run deliberately selected a SUBSET of the suite.
 
         Net #2 exists to catch a blind RECORDER on a run where request tests ran and
@@ -731,14 +1173,16 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         except Exception:
             testpaths = []
         try:
-            args = [a for a in (session.config.args or []) if not a.startswith("-")]
+            args = [
+                rs_a for rs_a in (session.config.args or []) if not rs_a.startswith("-")
+            ]
         except Exception:
             return False
         if not args:
             return False  # bare `pytest` with testpaths from config — the full suite
         # Explicit args that are not exactly the configured testpaths = a deliberate subset. A node id
         # (`file::test`) is always narrower than a path.
-        if any("::" in a for a in args):
+        if any("::" in rs_a for rs_a in args):
             return True
         import os.path
 
@@ -779,16 +1223,16 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         # deliberate subset.
         want = {os.path.normpath(t).rstrip("/") for t in testpaths}
         got: set[str] = set()
-        for a in args:
-            n = os.path.normpath(a).rstrip("/")
+        for rs_a in args:
+            n = os.path.normpath(rs_a).rstrip("/")
             got.add(n)
-            for base in (here, root):
-                if base and n.startswith(base.rstrip("/") + os.sep):
-                    got.add(n[len(base.rstrip("/")) + 1 :])
+            for rs_base in (here, root):
+                if rs_base and n.startswith(rs_base.rstrip("/") + os.sep):
+                    got.add(n[len(rs_base.rstrip("/")) + 1 :])
         if not want:
             # No testpaths to compare against: an explicit FILE is the only thing that still reads as a
             # deliberate subset. A directory arg with no configured testpaths could be the whole suite.
-            return any(a.endswith(".py") for a in args)
+            return any(rs_a.endswith(".py") for rs_a in args)
         # COVERAGE, not intersection. `pytest tests` under `testpaths = ["tests", "integration"]` runs half
         # the suite, and an intersection test would call that the full one — a stand-down, which is a
         # hollow green. Every configured testpath must be named for this to be the whole suite.
@@ -808,22 +1252,37 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
                 "test(s) are fixed. See luxarch --playbook route-smoke.",
             )
             return
+        workeroutput = getattr(getattr(session, "config", None), "workeroutput", None)
         try:
-            entries = _registered_route_entries()
+            entries = _rs_registered_route_entries()
         except (
             Exception
         ) as exc:  # app import misconfigured — make it loud, not silently green
-            raise SystemExit(
+            refusal = (
                 f"luxarch route-smoke: could not import the app via APP_IMPORT={APP_IMPORT!r} "
                 f"({exc}). Set it to your app factory/instance. See luxarch --playbook route-smoke."
-            ) from exc
-        workeroutput = getattr(getattr(session, "config", None), "workeroutput", None)
+            )
+            if isinstance(workeroutput, dict):
+                # An xdist WORKER hands the refusal to the controller as its `shouldfail`, which the
+                # controller stops on: a worker whose session-finish hook raises reports nothing.
+                workeroutput["shouldfail"] = refusal
+                _say(session, refusal)
+                return
+            raise SystemExit(refusal) from exc
         if workeroutput is not None:
             # An xdist WORKER: hand the recordings to the controller and certify nothing here. Each worker
             # saw only its share of the suite, so a per-worker verdict would be wrong in both directions.
-            workeroutput["luxarch_route_smoke"] = _worker_payload(entries)
+            narrowed = _rs_session_is_narrowed(session)
+            _rs_collect_bodies(not narrowed)
+            if narrowed:  # said to a controller that reads the run as the whole suite
+                _RS_BODY_GAPS.append("a worker read this run as a subset of the suite")
+            workeroutput["luxarch_route_smoke"] = {
+                **_rs_worker_payload(entries),
+                "bodies": _rs_body_rows(),
+                "body_gaps": list(_RS_BODY_GAPS),
+            }
             return
-        _merge_worker_payloads(entries)
+        _rs_merge_worker_payloads(entries)
         # Loud-fail net #3: a duplicate (HOST, method, path) — from DISTINCT route objects — means the app
         # registered the same method+path twice under one host, so one handler shadows the other (the
         # shadowed one is dead/unreachable). Keyed on HOST because a Host()-composed app reaches the same
@@ -832,15 +1291,16 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         # thousands (v8). A collision is real only when two DIFFERENT route ids share it.
         seen: dict[tuple[str, str, str], int] = {}
         shadowed: set[tuple[str, str, str]] = set()
-        for h, m, p, rid in entries:
-            k = (h, m, p)
-            if k in seen and seen[k] != rid:
+        for rs_h, rs_m, rs_p, rs_rid in entries:
+            k = (rs_h, rs_m, rs_p)
+            if k in seen and seen[k] != rs_rid:
                 shadowed.add(k)
             else:
-                seen.setdefault(k, rid)
+                seen.setdefault(k, rs_rid)
         if shadowed:
             dupes = sorted(
-                f"{m} {p}" + (f" @{h}" if h else "") for (h, m, p) in shadowed
+                f"{rs_m} {rs_p}" + (f" @{rs_h}" if rs_h else "")
+                for (rs_h, rs_m, rs_p) in shadowed
             )
             raise SystemExit(
                 f"luxarch route-smoke: {len(shadowed)} (host, method, path) registered by more than one "
@@ -857,10 +1317,10 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
                 "Refusing to certify. Re-emit the asserter (luxarch --emit route-smoke) and check APP_IMPORT. "
                 "See --playbook route-smoke."
             )
-        if _UNDESCENDED:
+        if _RS_UNDESCENDED:
             raise SystemExit(
-                f"luxarch route-smoke: the route table holds {len(_UNDESCENDED)} node(s) that carry routes "
-                f"this walk does not descend ({sorted(_UNDESCENDED)}), so the routes under them are "
+                f"luxarch route-smoke: the route table holds {len(_RS_UNDESCENDED)} node(s) that carry routes "
+                f"this walk does not descend ({sorted(_RS_UNDESCENDED)}), so the routes under them are "
                 "invisible to coverage: the asserter is mis-walking the route table (Starlette version?). "
                 "Refusing to certify — a verdict on the rest would be a hollow green. Update the asserter "
                 "(luxarch --emit route-smoke). See --playbook route-smoke."
@@ -870,18 +1330,18 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         # route-smoke simply wasn't exercised this run — that's NOT a misconfiguration; stand down (the
         # DB-full run enforces coverage). Only when tests actually RAN and still recorded nothing is the
         # recorder blind (wrong app / bypassing TestClient) — THAT is the misconfig to fail on.
-        if entries and not _HIT:
-            if _session_is_narrowed(session):
+        if entries and not _RS_HIT:
+            if _rs_session_is_narrowed(session):
                 _say(
                     session,
                     "luxarch route-smoke: not evaluated — this run selected a SUBSET of the suite, which "
                     "need not contain any route test. Certification requires the full suite.",
                 )
                 return
-            if _OUTCOMES["skipped"]:
+            if _RS_OUTCOMES["skipped"]:
                 _say(
                     session,
-                    f"luxarch route-smoke: not evaluated — 0 requests observed but {_OUTCOMES['skipped']} "
+                    f"luxarch route-smoke: not evaluated — 0 requests observed but {_RS_OUTCOMES['skipped']} "
                     "test(s) skipped, so the request suite didn't run this pass (DB-less?). The DB-full run "
                     "enforces coverage.",
                 )
@@ -909,12 +1369,12 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         # This is NOT the response-SHAPE assertion the playbook warns against — a fragment endpoint
         # returning bare HTML still passes. Only a 5xx fails, and EXPECT_5XX exempts a route a test drives
         # to an error on purpose.
-        if _SERVER_ERRORS:
-            by_rid = {rid: (m, p_) for (_h, m, p_, rid) in entries}
+        if _RS_SERVER_ERRORS:
+            by_rid = {rs_rid: (rs_m, p_) for (_h, rs_m, p_, rs_rid) in entries}
             bad = sorted(
-                f"{by_rid[rid][0]:4} {by_rid[rid][1]}  -> {sorted(codes)}"
-                for rid, codes in _SERVER_ERRORS.items()
-                if rid in by_rid and by_rid[rid][1] not in EXPECT_5XX
+                f"{by_rid[rs_rid][0]:4} {by_rid[rs_rid][1]}  -> {sorted(codes)}"
+                for rs_rid, codes in _RS_SERVER_ERRORS.items()
+                if rs_rid in by_rid and by_rid[rs_rid][1] not in EXPECT_5XX
             )
             if bad:
                 session.exitstatus = 1
@@ -925,7 +1385,7 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
                     "\n  " + "\n  ".join(bad) + "\nSee luxarch --playbook route-smoke."
                 )
         # Loud-fail net #5: every response a GET route gave the suite was a REDIRECT.
-        # `_HIT` records that the route MATCHED, which an auth bounce satisfies — the middleware ran and
+        # `_RS_HIT` records that the route MATCHED, which an auth bounce satisfies — the middleware ran and
         # the handler did not. A reporting repo logged its session-scoped client out in one test file, and
         # because the smoke file sorts alphabetically after it, all 46 authenticated routes were requested
         # logged out: 46 x 307-to-login, every assertion satisfied, a real 500 sailing through 417 tests.
@@ -933,18 +1393,18 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         # Scoped to GET by STRUCTURE: a POST/PUT/DELETE that always redirects is post-redirect-get and
         # correct, so excluding it needs no allowlist entry and cannot rot.
         methods_by_rid: dict[int, set[str]] = {}
-        for _h, m, _p, rid in entries:
-            methods_by_rid.setdefault(rid, set()).add(m)
+        for _h, rs_m, _p, rs_rid in entries:
+            methods_by_rid.setdefault(rs_rid, set()).add(rs_m)
         bounced = {
-            rid: (p_, sorted(_REDIRECTS[rid]))
-            for (_h, _m, p_, rid) in entries
-            if rid in _REDIRECTS
-            and rid not in _RENDERED
-            and "GET" in methods_by_rid.get(rid, set())
+            rs_rid: (p_, sorted(_RS_REDIRECTS[rs_rid]))
+            for (_h, _m, p_, rs_rid) in entries
+            if rs_rid in _RS_REDIRECTS
+            and rs_rid not in _RS_RENDERED
+            and "GET" in methods_by_rid.get(rs_rid, set())
             and p_ not in EXPECT_3XX
             and p_ not in EXEMPT
         }
-        if bounced and _session_is_narrowed(session):
+        if bounced and _rs_session_is_narrowed(session):
             # A whole-suite verdict: a subset may request a route only signed out while the full suite
             # also requests it signed in.
             _say(
@@ -956,13 +1416,15 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
             # Group by target. One route redirecting is business logic; a dozen routes redirecting to the
             # SAME page is a gate, and naming that page turns a list of failures into one diagnosis.
             targets: dict[str, int] = {}
-            for _p, obs in bounced.values():
-                for _st, loc in obs:
-                    targets[loc] = targets.get(loc, 0) + 1
+            for _p, rs_obs in bounced.values():
+                for _st, rs_loc in rs_obs:
+                    targets[rs_loc] = targets.get(rs_loc, 0) + 1
             lines = sorted(
                 f"GET  {p_}  -> "
-                + ", ".join(f"{st} -> {loc or '(no Location)'}" for st, loc in obs)
-                for p_, obs in bounced.values()
+                + ", ".join(
+                    f"{st} -> {rs_loc or '(no Location)'}" for st, rs_loc in rs_obs
+                )
+                for p_, rs_obs in bounced.values()
             )
             shared = max(targets.items(), key=lambda kv: kv[1]) if targets else ("", 0)
             hint = ""
@@ -1002,11 +1464,13 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
         # for its own duration (a deliberate-500 router for the error handler), and a subset that skips
         # that module never registers it.
         # Mounts included on purpose: a mount IS a registered surface, so exempting one is legitimate.
-        registered_paths = {p for (_h, _m, p, _rid) in entries}
+        registered_paths = {rs_p for (_h, _m, rs_p, _rid) in entries}
         # `app.mount("/metrics", ...)` serves at `/metrics/`; a redirect from `/metrics` is the normal
         # shape, so accept either spelling in EXEMPT rather than making the trailing slash load-bearing.
-        registered_paths |= {p.rstrip("/") for p in registered_paths}
-        registered_paths |= {p + "/" for p in registered_paths if not p.endswith("/")}
+        registered_paths |= {rs_p.rstrip("/") for rs_p in registered_paths}
+        registered_paths |= {
+            rs_p + "/" for rs_p in registered_paths if not rs_p.endswith("/")
+        }
         # Every path list gets this, not just EXEMPT. The `/metrics` case was about EXEMPT, but EXPECT_5XX has
         # carried the identical hazard since it was added and nothing checked it: a path naming no
         # registered route reads as a reviewed decision while actually hiding the route's absence. Fixing
@@ -1020,7 +1484,7 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
             )
             for path in paths - registered_paths
         )
-        if stale and _session_is_narrowed(session):
+        if stale and _rs_session_is_narrowed(session):
             _say(
                 session,
                 f"luxarch route-smoke: not evaluated — {len(stale)} exemption path(s) match no route "
@@ -1038,12 +1502,12 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
                 + "\nSee luxarch --playbook route-smoke."
             )
         missing_by_rid = {
-            rid: f"{m:4} {p}"
-            for (h, m, p, rid) in entries
-            if rid not in _HIT and p not in EXEMPT and m != "MOUNT"
+            rs_rid: f"{rs_m:4} {rs_p}"
+            for (rs_h, rs_m, rs_p, rs_rid) in entries
+            if rs_rid not in _RS_HIT and rs_p not in EXEMPT and rs_m != "MOUNT"
         }
         missing = sorted(missing_by_rid.values())
-        if missing and _session_is_narrowed(session):
+        if missing and _rs_session_is_narrowed(session):
             _say(
                 session,
                 f"luxarch route-smoke: not evaluated — {len(missing)} route(s) unrequested, but this run "
@@ -1060,11 +1524,33 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
                 + "\n  ".join(missing)
                 + "\nSee luxarch --playbook route-smoke."
             )
+        # Loud-fail net #6: a body of a page template that nothing rendered, or no way to tell.
+        # A run over `-o testpaths=` is whole by its own lights, and one committed count cannot be the
+        # truth of two selections: the run over the configured suite judges it.
+        options = getattr(getattr(session, "config", None), "option", None)
+        overrides = getattr(options, "override_ini", None) or []
+        if _rs_session_is_narrowed(session) or any(
+            str(o).startswith("testpaths=") for o in overrides
+        ):
+            # Not even worked out: a focused run costs what its tests cost.
+            if _rs_collect_bodies(False):
+                _say(
+                    session,
+                    "luxarch route-smoke: template bodies not evaluated — this run selected a SUBSET of "
+                    "the suite, which need not render them all. Run the full suite to certify.",
+                )
+            return
+        _rs_collect_bodies()
+        _rs_merge_bodies()
+        verdict = _rs_body_verdict()
+        if verdict:
+            session.exitstatus = 1
+            raise SystemExit(verdict)
 
     return (
         pytest_runtest_logreport,
         pytest_testnodedown,
-        _session_is_narrowed,
+        _rs_session_is_narrowed,
         pytest_sessionfinish,
     )
 
@@ -1072,6 +1558,6 @@ def _pytest_hooks() -> tuple[object, object, object, object]:
 (
     pytest_runtest_logreport,
     pytest_testnodedown,
-    _session_is_narrowed,
+    _rs_session_is_narrowed,
     pytest_sessionfinish,
-) = _pytest_hooks()
+) = _rs_pytest_hooks()

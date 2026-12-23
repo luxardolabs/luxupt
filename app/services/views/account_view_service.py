@@ -53,7 +53,7 @@ class AccountViewService:
             error = "Choose a password different from the current one."
         else:
             try:
-                await self.core.change_password(
+                user = await self.core.change_password(
                     db, username, current_password, new_password
                 )
             except CurrentPasswordLockedError as exc:
@@ -67,7 +67,8 @@ class AccountViewService:
                 # The change ended every session, this one included: sign in with the new one.
                 login = request.app.url_path_for("pages.login_page")
                 return PasswordChangeOutcome(
-                    redirect=f"{login}?{urlencode({'password_changed': '1'})}"
+                    redirect=f"{login}?{urlencode({'password_changed': '1'})}",
+                    user=user,
                 )
         context = await self.change_password_context(db, username)
         context["error"] = error

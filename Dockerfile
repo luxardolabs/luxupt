@@ -139,7 +139,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 # and the runtime user cannot write __pycache__, so every process would recompile its imports. The
 # installed packages report a file that does not compile without failing on it, as pip does; the
 # app's own code must compile.
-RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" || true; python -m compileall -q -j 0 /app
+RUN python -m compileall -q -j 0 $(python -c 'import sysconfig; p = sysconfig.get_paths(); print(p["stdlib"], p["purelib"])') || true; python -m compileall -q -j 0 /app
 
 # Switch to non-root user
 USER appuser

@@ -27,7 +27,10 @@ from app.core import config
 from app.crud.user_crud import user_crud
 from app.db.database import get_db_context
 from app.models.user_model import User
-from app.services.core.admin_bootstrap_core_service import AdminBootstrapCoreService
+from app.services.core.admin_bootstrap_core_service import (
+    DEVICE_COOKIE_NAME,
+    AdminBootstrapCoreService,
+)
 from app.services.views.admin_bootstrap_view_service import AdminBootstrapViewService
 from app.utils.password_hash import hash_password, verify_password
 from app.web.rate_limit import client_ip
@@ -223,7 +226,16 @@ async def login(
     # a recovery reset that lands meanwhile refuses this sign-in or ends the session issued here.
     # Logins are stored stripped, and sign-in accepts any whitespace around one (user_model's
     # LOGIN_WHITESPACE is str.strip's set): strip before the core's length bound reads it.
-    user = await AdminBootstrapCoreService().sign_in(db, username.strip(), password)
+    # Each address has its own throttle schedule (uvicorn reads it from the proxy it trusts,
+    # FORWARDED_ALLOW_IPS), and a browser that signed in before keeps its
+    # trust, so a stranger's guesses cannot hold the owner out.
+    user = await AdminBootstrapCoreService().sign_in(
+        db,
+        username.strip(),
+        password,
+        client=request.client.host if request.client else "",
+        device=request.cookies.get(DEVICE_COOKIE_NAME),
+    )
 
     if user is None:
         # Never what was typed: a password typed into the username field would be written here,
@@ -272,7 +284,7 @@ async def login(
         secure=True,
         samesite="lax",
     )
-
+    AdminBootstrapViewService().set_device_cookie(response, user)
     return response
 
 

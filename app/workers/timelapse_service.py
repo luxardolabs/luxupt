@@ -319,7 +319,8 @@ class TimelapseService:
                 except Exception as e:
                     logger.warning(
                         "Failed to kill orphaned FFmpeg",
-                        extra={"pid": job.pid, "error": str(e)},
+                        extra={"pid": job.pid, "error_type": type(e).__name__},
+                        exc_info=True,
                     )
 
         # Mark all stale jobs as failed and clear PIDs
@@ -437,7 +438,7 @@ class TimelapseService:
                         except Exception as e:
                             logger.exception(
                                 "Error during scheduled timelapse creation",
-                                extra={"error": str(e)},
+                                extra={"error_type": type(e).__name__},
                             )
 
                         end_time = datetime.now(UTC)
@@ -472,7 +473,9 @@ class TimelapseService:
                             )
 
             except Exception as e:
-                logger.exception("Error in scheduler loop", extra={"error": str(e)})
+                logger.exception(
+                    "Error in scheduler loop", extra={"error_type": type(e).__name__}
+                )
 
             # Sleep for 60 seconds before checking again
             await asyncio.sleep(60)
@@ -577,7 +580,11 @@ class TimelapseService:
                 if isinstance(result, Exception):
                     logger.error(
                         "Timelapse task failed",
-                        extra={"error": str(result), "type": type(result).__name__},
+                        extra={
+                            "error_type": type(result).__name__,
+                            "type": type(result).__name__,
+                        },
+                        exc_info=result,
                     )
 
             logger.info(
@@ -970,7 +977,7 @@ class TimelapseService:
                 extra={
                     "camera": camera_safe_name,
                     "interval": interval,
-                    "error": str(e),
+                    "error_type": type(e).__name__,
                 },
             )
 
@@ -1189,7 +1196,7 @@ class TimelapseService:
                 extra={
                     "camera": camera_safe_name,
                     "interval": interval,
-                    "error": str(e),
+                    "error_type": type(e).__name__,
                 },
             )
             return await self._fail_video(
@@ -1203,7 +1210,11 @@ class TimelapseService:
                 except OSError as unlink_error:
                     logger.warning(
                         "Could not delete concat file",
-                        extra={"path": str(concat_file), "error": str(unlink_error)},
+                        extra={
+                            "path": str(concat_file),
+                            "error_type": type(unlink_error).__name__,
+                        },
+                        exc_info=True,
                     )
 
     async def _fail_video(
@@ -1372,7 +1383,8 @@ class TimelapseService:
                 )
             except Exception as e:
                 logger.exception(
-                    "Failed to update job progress", extra={"error": str(e)}
+                    "Failed to update job progress",
+                    extra={"error_type": type(e).__name__},
                 )
 
     async def _store_process_pid(self, job_key: str, pid: int | None) -> None:
@@ -1392,7 +1404,9 @@ class TimelapseService:
             logger.debug("Stored FFmpeg PID", extra={"job_id": job_id, "pid": pid})
         except Exception as e:
             logger.warning(
-                "Failed to store FFmpeg PID", extra={"job_id": job_id, "error": str(e)}
+                "Failed to store FFmpeg PID",
+                extra={"job_id": job_id, "error_type": type(e).__name__},
+                exc_info=True,
             )
 
     async def _clear_process_pid(self, job_key: str) -> None:
@@ -1407,7 +1421,9 @@ class TimelapseService:
                 await db.commit()
         except Exception as e:
             logger.warning(
-                "Failed to clear FFmpeg PID", extra={"job_id": job_id, "error": str(e)}
+                "Failed to clear FFmpeg PID",
+                extra={"job_id": job_id, "error_type": type(e).__name__},
+                exc_info=True,
             )
 
     async def create_timelapse_now(self, days_ago: int = 1) -> None:

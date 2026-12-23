@@ -40,6 +40,15 @@ def test_init_db_starts_a_fresh_database_with_incremental_vacuum(
 ) -> None:
     # A process of its own: the app's engine is bound to DATABASE_DIR when the module is imported.
     env = {**os.environ, "DATABASE_DIR": str(tmp_path)}
+    migrated = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "app/alembic.ini", "upgrade", "head"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert migrated.returncode == 0, migrated.stderr[-2000:]
     run = subprocess.run(
         [sys.executable, "-c", _INIT_DB_ON_A_FRESH_DIRECTORY],
         env=env,

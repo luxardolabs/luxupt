@@ -303,8 +303,9 @@ class HistoricalFetchCoreService:
                             extra={
                                 "job_id": job.job_id,
                                 "ts": ts.isoformat(),
-                                "error": str(e),
+                                "error_type": type(e).__name__,
                             },
+                            exc_info=True,
                         )
 
                     async with completed_lock:
@@ -340,7 +341,11 @@ class HistoricalFetchCoreService:
                                 # failed write is recorded rather than dropped.
                                 logger.warning(
                                     "Progress update failed",
-                                    extra={"job_id": job.job_id, "error": str(e)},
+                                    extra={
+                                        "job_id": job.job_id,
+                                        "error_type": type(e).__name__,
+                                    },
+                                    exc_info=True,
                                 )
 
             try:

@@ -68,7 +68,9 @@ class BackupCoreService:
                 logger.info("BackupCoreService cancelled")
                 break
             except Exception as e:
-                logger.exception("BackupCoreService error", extra={"error": str(e)})
+                logger.exception(
+                    "BackupCoreService error", extra={"error_type": type(e).__name__}
+                )
                 # Wait before retrying on error
                 await asyncio.sleep(60)
 
@@ -113,7 +115,9 @@ class BackupCoreService:
             return backup_file
 
         except Exception as e:
-            logger.exception("Database backup failed", extra={"error": str(e)})
+            logger.exception(
+                "Database backup failed", extra={"error_type": type(e).__name__}
+            )
             return None
 
     def _backup_sync(self, source_path: str, dest_path: str) -> None:
@@ -146,7 +150,8 @@ class BackupCoreService:
             except Exception as e:
                 logger.warning(
                     "Failed to delete backup",
-                    extra={"path": str(backup_file), "error": str(e)},
+                    extra={"path": str(backup_file), "error_type": type(e).__name__},
+                    exc_info=True,
                 )
 
     async def _prune_backups(self, backup_dir: str, retention: int) -> None:

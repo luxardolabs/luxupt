@@ -49,8 +49,12 @@ Pin a version rather than using `:latest`. `:latest` moves under you, so a resta
 Start the container:
 
 ```bash
+docker compose pull
+docker compose run --rm luxupt alembic -c app/alembic.ini upgrade head
 docker compose up -d
 ```
+
+The app never migrates its database itself: run the `alembic` line above before starting each new version. If you skip it, LuxUPT refuses to start and its log says so.
 
 ### What Each Setting Does
 

@@ -86,7 +86,8 @@ class FetchService:
         except Exception as e:
             logger.warning(
                 "Failed to load intervals from database",
-                extra={"error": str(e), "fallback": [60]},
+                extra={"error_type": type(e).__name__, "fallback": [60]},
+                exc_info=True,
             )
             return [60]
 
@@ -106,7 +107,9 @@ class FetchService:
                     }
         except Exception as e:
             logger.warning(
-                "Failed to load camera settings from database", extra={"error": str(e)}
+                "Failed to load camera settings from database",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
         return settings
 
@@ -133,7 +136,8 @@ class FetchService:
                 )
         except Exception as e:
             logger.exception(
-                "Failed to load fetch defaults from database", extra={"error": str(e)}
+                "Failed to load fetch defaults from database",
+                extra={"error_type": type(e).__name__},
             )
             raise  # Don't continue without database settings
         return defaults
@@ -265,7 +269,11 @@ class FetchService:
                         except Exception as e:
                             logger.warning(
                                 "Failed to detect capabilities",
-                                extra={"camera": camera.name, "error": str(e)},
+                                extra={
+                                    "camera": camera.name,
+                                    "error_type": type(e).__name__,
+                                },
+                                exc_info=True,
                             )
                             return camera, None
 
@@ -295,7 +303,11 @@ class FetchService:
                         except Exception as e:
                             logger.warning(
                                 "Failed to store detected capabilities",
-                                extra={"camera": camera.name, "error": str(e)},
+                                extra={
+                                    "camera": camera.name,
+                                    "error_type": type(e).__name__,
+                                },
+                                exc_info=True,
                             )
                             continue
                         logger.info(
@@ -318,7 +330,9 @@ class FetchService:
 
         except Exception as e:
             logger.warning(
-                "Failed to sync cameras to database", extra={"error": str(e)}
+                "Failed to sync cameras to database",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
 
     async def sync_cameras(self) -> int:
@@ -348,7 +362,8 @@ class FetchService:
 
         except Exception as e:
             logger.exception(
-                "Failed to sync cameras on demand", extra={"error": str(e)}
+                "Failed to sync cameras on demand",
+                extra={"error_type": type(e).__name__},
             )
             return -1
 
@@ -395,7 +410,8 @@ class FetchService:
         except Exception as e:
             logger.info(
                 "Could not sync cameras (API may not be configured yet)",
-                extra={"error": str(e)},
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
 
         # Try to discover cameras (OK if it fails - tasks will retry)
@@ -422,7 +438,8 @@ class FetchService:
         except Exception as e:
             logger.info(
                 "Could not discover cameras (API may not be configured yet)",
-                extra={"error": str(e)},
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
 
         try:
@@ -573,7 +590,8 @@ class FetchService:
                         except Exception as e:
                             logger.warning(
                                 "Could not sync cameras after settings change",
-                                extra={"error": str(e)},
+                                extra={"error_type": type(e).__name__},
+                                exc_info=True,
                             )
 
                 # Load current intervals from database
@@ -620,7 +638,8 @@ class FetchService:
 
             except Exception as e:
                 logger.exception(
-                    "Error monitoring settings changes", extra={"error": str(e)}
+                    "Error monitoring settings changes",
+                    extra={"error_type": type(e).__name__},
                 )
 
     async def _check_fetch_enabled(self) -> bool:
@@ -630,7 +649,9 @@ class FetchService:
                 return await fetch_settings_crud.is_enabled(session)
         except Exception as e:
             logger.warning(
-                "Failed to check fetch enabled status", extra={"error": str(e)}
+                "Failed to check fetch enabled status",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
             )
             return True  # Default to enabled if check fails
 
@@ -779,7 +800,7 @@ class FetchService:
             except Exception as e:
                 logger.exception(
                     "Error in interval capture",
-                    extra={"interval": interval, "error": str(e)},
+                    extra={"interval": interval, "error_type": type(e).__name__},
                 )
 
             # Advance to next aligned timestamp
@@ -867,7 +888,8 @@ class FetchService:
             )
         except Exception as e:
             logger.exception(
-                "Capture cycle failed", extra={"interval": interval, "error": str(e)}
+                "Capture cycle failed",
+                extra={"interval": interval, "error_type": type(e).__name__},
             )
 
     async def _capture_distributed(
@@ -934,7 +956,9 @@ class FetchService:
                 group_results = await task
                 all_results.update(group_results)
             except Exception as e:
-                logger.exception("Capture group failed", extra={"error": str(e)})
+                logger.exception(
+                    "Capture group failed", extra={"error_type": type(e).__name__}
+                )
 
         return all_results
 
@@ -1046,7 +1070,9 @@ class FetchService:
                 capture_results[camera_name] = capture_result
             else:
                 logger.error(
-                    "Unexpected error in camera capture", extra={"error": str(result)}
+                    "Unexpected error in camera capture",
+                    extra={"error_type": type(result).__name__},
+                    exc_info=result,
                 )
 
         return capture_results
@@ -1232,5 +1258,6 @@ class FetchService:
 
         except Exception as e:
             logger.exception(
-                "Failed to record captures to database", extra={"error": str(e)}
+                "Failed to record captures to database",
+                extra={"error_type": type(e).__name__},
             )

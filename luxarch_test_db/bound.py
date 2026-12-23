@@ -1,4 +1,4 @@
-# luxarch:test-db-bound-plugin asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-bound-plugin`.
+# luxarch:test-db-bound-plugin asset v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-db-bound-plugin`.
 """The suite's database, asked of the running suite: every test on its throwaway database, in one
 rolled-back transaction.
 
@@ -126,9 +126,9 @@ from .identity import (
     _luxarch_test_db_scope,
     _luxarch_test_db_target,
     _LuxarchTestDbKey,
+    finish,
     install,
     refusals_directory,
-    report,
 )
 
 # The optional parts, each needed only by a suite that has it: SQLAlchemy's asyncio needs greenlet,
@@ -1472,12 +1472,13 @@ def _luxarch_test_db_stray_engines(want: _LuxarchTestDbKey | None) -> list[str]:
         e = None
 
 
-def pytest_sessionfinish(session: object, exitstatus: object) -> None:
-    """The end-of-run check: every refusal of the run (this process's, and each one a process it
-    started recorded), TEST_DATABASE_URL re-pointed, and every engine still alive that is on another
-    database (a lifespan's SessionLocal, a module-level engine: code that writes there the moment it
-    is used)."""
+@pytest.hookimpl(wrapper=True, trylast=True)
+def pytest_sessionfinish(session: object, exitstatus: object) -> Iterator[None]:
+    """End of run: every refusal, a re-pointed URL, stray engines; whatever other hooks raised."""
+    yield from finish(session, _luxarch_test_db_end_of_run)
 
+
+def _luxarch_test_db_end_of_run() -> list[str]:
     want = _luxarch_test_db_target()
     problems = sorted(set(_LUXARCH_TEST_DB_REFUSED) | set(_luxarch_test_db_logged()))
     now = _luxarch_test_db_repointed() if want is not None else None
@@ -1488,7 +1489,7 @@ def pytest_sessionfinish(session: object, exitstatus: object) -> None:
         )
     if _LUXARCH_TEST_DB_CONFIG:
         problems += _luxarch_test_db_stray_engines(want)
-    report(session, problems)
+    return problems
 
 
 (

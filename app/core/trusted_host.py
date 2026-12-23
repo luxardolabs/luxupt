@@ -1,4 +1,4 @@
-# luxarch:trusted-host asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit trusted-host`.
+# luxarch:trusted-host asset v8 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit trusted-host`.
 """The app refuses a Host header it does not serve: a required, per-environment ALLOWED_HOSTS.
 
 Emitted by ``luxarch --emit trusted-host``. Drop it in at ``app/core/trusted_host.py``; the standard
@@ -60,6 +60,16 @@ outside the app's own headers middleware. A refused websocket handshake gets the
 server supports the ASGI denial-response extension, and is otherwise closed with 1008 before it is
 accepted (the server answers 403).
 
+On the JSON API, the refusal is the API's own error body (v6). ``api-envelope`` publishes
+``ErrorResponse`` for every 4XX on every route, so on an ``/api`` path (``/api`` or below ``/api/``,
+under the proxy's root path: the exception handler's own test) the 400 is ``application/json``
+``{"error": "BAD_REQUEST", "message": "Invalid host header", "errors": [], "request_id": ...}``, with
+the same headers. ``request_id`` is the request's id as the exception handler reads it (v7):
+``request.state.request_id``, set by a request-id middleware that runs outside this one, kept only when
+it is 1-64 characters of ``A-Za-z0-9._:-`` (``"(unrecognised request id)"`` otherwise), and ``null``
+when no middleware outside set one. Nothing else on the request's state is read. Every other path, and
+every handshake, keeps the plain-text refusal.
+
 The container's own HEALTHCHECK requests ``http://localhost:<port>/health`` from inside the
 container, so its Host is ``localhost``, which ALLOWED_HOSTS does not list. Rather than allowing
 ``localhost`` everywhere (a client could then send ``Host: localhost`` to any route), exactly one
@@ -80,7 +90,7 @@ from typing import Annotated
 from pydantic import BeforeValidator
 from pydantic_settings import NoDecode
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
@@ -116,6 +126,7 @@ REFUSAL_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
 }
+_REFUSED = "Invalid host header"
 
 
 class AllowedHostsError(ValueError):
@@ -274,11 +285,44 @@ def _printable(raw: str) -> str:
     return text + f"... ({len(raw) - _LOG_MAX} more)" if len(raw) > _LOG_MAX else text
 
 
+def _is_api(scope: Scope) -> bool:
+    """An `/api` path, or one under `/api/`, below the proxy's root path: the exception handler's
+    own test. `/apiary` is not one, and a sub-app mounted at `/api` is."""
+    path = str(scope.get("path") or "")
+    base = scope.get("app_root_path")
+    root = str(scope.get("root_path") or "") if base is None else str(base)
+    # The ASGI path holds the app's root path, which ends where a path segment does: "/ap" is no part
+    # of "/api", and one written "/" or "/stos/" leaves the path below it its leading slash.
+    below = root.rstrip("/")
+    if path == below or path.startswith(below + "/"):
+        path = path[len(below) :]
+    if root.endswith("/"):
+        path = "/" + path.lstrip("/")
+    return path == "/api" or path.startswith("/api/")
+
+
+# The exception handler's own test of a request id: one it cannot vouch for is named, never echoed
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+_UNTRUSTED_ID = "(unrecognised request id)"
+
+
+def _request_id(scope: Scope) -> str | None:
+    """The request's id as the exception handler reads it: `request.state.request_id`, which
+    Starlette keeps in the scope's `state`."""
+    state = scope.get("state")
+    value = state.get("request_id") if isinstance(state, dict) else None
+    if value is None:
+        return None
+    text = str(value)
+    return text if _REQUEST_ID.fullmatch(text) else _UNTRUSTED_ID
+
+
 async def refuse(
     scope: Scope, receive: Receive, send: Send, why: str, hosts: Sequence[str]
 ) -> None:
-    """Log the refusal at WARNING, naming only the Host, and answer 400 with `REFUSAL_HEADERS` (a
-    websocket handshake on a server without the denial-response extension is closed with 1008)."""
+    """Log the refusal at WARNING, naming only the Host, and answer 400 with `REFUSAL_HEADERS`, the
+    API's error body on an API path (a websocket handshake on a server without the denial-response
+    extension is closed with 1008)."""
     shown = _printable(", ".join(hosts)) if hosts else "(none)"
     # v5: a refused caller always leaves this line in the app's output, so neither a dictConfig that
     # disables existing loggers nor a level above WARNING may silence it.
@@ -300,7 +344,7 @@ async def refuse(
                 }
             )
             await send(
-                {"type": "websocket.http.response.body", "body": b"Invalid host header"}
+                {"type": "websocket.http.response.body", "body": _REFUSED.encode()}
             )
             return
         # a server without the denial-response extension cannot send an HTTP answer to a
@@ -308,9 +352,21 @@ async def refuse(
         await receive()  # websocket.connect
         await send({"type": "websocket.close", "code": 1008})
         return
-    response = PlainTextResponse(
-        "Invalid host header", status_code=400, headers=REFUSAL_HEADERS
-    )
+    # on the JSON API, the API's one error body (`ErrorResponse` in the api-envelope asset)
+    response: Response
+    if _is_api(scope):
+        response = JSONResponse(
+            {
+                "error": "BAD_REQUEST",
+                "message": _REFUSED,
+                "errors": [],
+                "request_id": _request_id(scope),
+            },
+            status_code=400,
+            headers=REFUSAL_HEADERS,
+        )
+    else:
+        response = PlainTextResponse(_REFUSED, status_code=400, headers=REFUSAL_HEADERS)
     await response(scope, receive, send)
 
 

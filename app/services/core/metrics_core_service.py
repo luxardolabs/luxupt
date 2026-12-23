@@ -157,7 +157,11 @@ class MetricsCoreService:
             )
 
         except Exception as e:
-            logger.warning("Could not get camera metrics", extra={"error": str(e)})
+            logger.warning(
+                "Could not get camera metrics",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
+            )
 
         return "\n\n".join(metrics) if metrics else ""
 
@@ -217,7 +221,11 @@ class MetricsCoreService:
             )
 
         except Exception as e:
-            logger.warning("Could not get capture metrics", extra={"error": str(e)})
+            logger.warning(
+                "Could not get capture metrics",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
+            )
 
         return "\n\n".join(metrics) if metrics else ""
 
@@ -279,7 +287,11 @@ class MetricsCoreService:
             )
 
         except Exception as e:
-            logger.warning("Could not get timelapse metrics", extra={"error": str(e)})
+            logger.warning(
+                "Could not get timelapse metrics",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
+            )
 
         return "\n\n".join(metrics) if metrics else ""
 
@@ -333,7 +345,11 @@ class MetricsCoreService:
             )
 
         except Exception as e:
-            logger.warning("Could not get job metrics", extra={"error": str(e)})
+            logger.warning(
+                "Could not get job metrics",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
+            )
 
         return "\n\n".join(metrics) if metrics else ""
 

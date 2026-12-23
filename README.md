@@ -44,8 +44,12 @@ services:
 **3. Start it**
 
 ```bash
+docker compose pull
+docker compose run --rm luxupt alembic -c app/alembic.ini upgrade head
 docker compose up -d
 ```
+
+The app never migrates its database itself: run the `alembic` line above before starting each new version. If you skip it, LuxUPT refuses to start and its log says so.
 
 **4. Open the web UI**
 

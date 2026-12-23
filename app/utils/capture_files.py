@@ -61,7 +61,9 @@ def _unlink(path: Path) -> bool:
         return False
     except OSError as e:
         logger.warning(
-            "Failed to delete capture file", extra={"path": str(path), "error": str(e)}
+            "Failed to delete capture file",
+            extra={"path": str(path), "error_type": type(e).__name__},
+            exc_info=True,
         )
         return False
     return True

@@ -452,3 +452,56 @@
     @apply bg-surface-900/80 backdrop-blur-md border border-surface-400/20;
   }
 }
+
+/* The confirm dialog (partials/modal.html): app.js moves it through these states. */
+#modal-container {
+    transition: opacity 0.2s ease-out;
+}
+#modal-container.showing {
+    display: block;
+    opacity: 0;
+}
+#modal-container.shown {
+    display: block;
+    opacity: 1;
+}
+#modal-container.hiding {
+    display: block;
+    opacity: 0;
+}
+[data-modal-panel] {
+    transition: transform 0.2s ease-out, opacity 0.2s ease-out;
+}
+#modal-container.showing [data-modal-panel] {
+    transform: scale(0.95);
+    opacity: 0;
+}
+#modal-container.shown [data-modal-panel] {
+    transform: scale(1);
+    opacity: 1;
+}
+
+/* Toasts (partials/toast.html). */
+.toast {
+    animation: toast-in 0.3s ease-out;
+}
+.toast.removing {
+    animation: toast-out 0.3s ease-in forwards;
+}
+@keyframes toast-in {
+    from { opacity: 0; transform: translateX(100%); }
+    to { opacity: 1; transform: translateX(0); }
+}
+@keyframes toast-out {
+    from { opacity: 1; transform: translateX(0); }
+    to { opacity: 0; transform: translateX(100%); }
+}
+
+/* A button that shows its own progress (buttons.html, primary_loading): htmx marks it while its
+   request runs. */
+.btn-loading.htmx-request .btn-default {
+    display: none;
+}
+.btn-loading:not(.htmx-request) .htmx-indicator {
+    display: none;
+}

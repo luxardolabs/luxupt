@@ -529,7 +529,8 @@ class TimelapsesViewService:
                 except Exception as e:
                     logger.warning(
                         "Bootstrap fetch for recording ranges failed",
-                        extra={"error": str(e)},
+                        extra={"error_type": type(e).__name__},
+                        exc_info=True,
                     )
                     range_error = "Could not read recording ranges. See the log."
 
@@ -755,7 +756,7 @@ class TimelapsesViewService:
         except Exception as e:
             logger.exception(
                 "Error creating historical timelapse",
-                extra={"error": str(e), "type": type(e).__name__},
+                extra={"error_type": type(e).__name__, "type": type(e).__name__},
             )
             return {"success": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
 

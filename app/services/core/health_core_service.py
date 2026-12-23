@@ -44,7 +44,9 @@ class HealthCoreService:
                 "message": "Database connected",
             }
         except Exception as e:
-            logger.exception("Database health check failed", extra={"error": str(e)})
+            logger.exception(
+                "Database health check failed", extra={"error_type": type(e).__name__}
+            )
             return {
                 "status": HealthStatus.UNHEALTHY,
                 "message": f"Database error: {str(e)}",
@@ -92,7 +94,8 @@ class HealthCoreService:
             }
         except Exception as e:
             logger.exception(
-                "Camera manager health check failed", extra={"error": str(e)}
+                "Camera manager health check failed",
+                extra={"error_type": type(e).__name__},
             )
             return {
                 "status": HealthStatus.UNHEALTHY,
