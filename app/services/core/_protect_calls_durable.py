@@ -13,10 +13,13 @@ Private to this package; callers reach it through ``SettingsCoreService`` and
 ``CameraCoreService``. Declared in ``[allowlist].non_request_files`` as a transaction owner.
 """
 
+from pathlib import Path
+
 from app.clients.camera_manager import CameraManagerSettings
 from app.core import config
 from app.crud import capture_crud, timelapse_crud
 from app.crud.camera_crud import camera_crud
+from app.crud.clip_crud import clip_crud
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.scheduler_settings_crud import scheduler_settings_crud
 from app.db.database import get_db_context
@@ -25,6 +28,8 @@ from app.schemas.camera_schema import CameraRead
 from app.schemas.capture_schema import CaptureRead
 from app.schemas.scheduler_settings_schema import SchedulerSettingsRead
 from app.schemas.timelapse_schema import TimelapseRead
+from app.services.core._path_security import is_safe_clip_path
+from app.utils import async_fs
 
 
 def protect_credentials(s: FetchSettings) -> tuple[str, str, str, bool]:
@@ -113,6 +118,16 @@ async def read_timelapse(timelapse_id: int) -> TimelapseRead | None:
     async with get_db_context() as db:
         timelapse = await timelapse_crud.get(db, timelapse_id)
         return TimelapseRead.model_validate(timelapse) if timelapse else None
+
+
+async def read_clip_file(clip_id: str) -> str | None:
+    """A saved clip's file, when it is inside the clip folder and on disk."""
+    async with get_db_context() as db:
+        clip = await clip_crud.get_clip(db, clip_id)
+        file_path = clip.file_path if clip else None
+    if file_path is None or not is_safe_clip_path(file_path):
+        return None
+    return file_path if await async_fs.path_exists(Path(file_path)) else None
 
 
 async def write_capability_detection(

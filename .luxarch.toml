@@ -1,15 +1,11 @@
 [[target]]
 kind = "fastapi-web"
 app = "app"
-# HTMX/template surface only -- every router returns a TemplateResponse; there are no
-# JSON/mobile endpoints, so there is no app/api/v*/routers tree to scan. Attested so the
-# "no JSON-API routers scanned" note does not read as a hollow green (LUXHELIX-100).
-web_only = true
 
 [enums]
 declared = [
   "ActivityType", "CaptureMethod", "CaptureStatus",
-  "HealthStatus", "JobStatus", "JobType", "ScheduleSource", "TimelapseStatus",
+  "ClipEventStatus", "ClipStatus", "HealthStatus", "JobStatus", "JobType", "ScheduleSource", "TimelapseStatus",
 ]
 
 [allowlist]
@@ -70,7 +66,12 @@ no_nesting = true
 # JWT auth: get_current_user (app/web/auth.py:229) is the single dependency that establishes
 # identity, so every mutating route must carry it.
 [auth]
-deps = ["get_current_user"]
+# require_api_key (app/api/deps.py) is the JSON API's: a machine caller's key, never the session.
+deps = ["get_current_user", "require_api_key"]
+
+# Who calls the JSON API (fw.api_contract_paths): the automations that trigger clips.
+[api]
+consumers = ["home-assistant"]
 
 # Templates are the display edge; data-shaping/arithmetic there belongs in the view service.
 [templates]

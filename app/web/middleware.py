@@ -9,7 +9,7 @@ import time
 import uuid
 
 from fastapi import Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
@@ -174,7 +174,7 @@ class AuthRedirectMiddleware(BaseHTTPMiddleware):
 
     - Public paths (/login, /setup, /health, /static) are allowed without auth
     - If setup is needed (no env auth AND no DB users), redirect to /setup
-    - API endpoints return 401 JSON response if not authenticated
+    - The JSON API (/api/) checks an API key of its own, never the session
     - Page requests redirect to login page if not authenticated
     """
 
@@ -199,7 +199,9 @@ class AuthRedirectMiddleware(BaseHTTPMiddleware):
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
         """Check authentication and redirect to login or setup if needed."""
-        if self._is_public(request):
+        # The JSON API never reads the session cookie: each of its routes requires an API key
+        # (app/api/deps.py), so a signed-in browser cannot be made to call it.
+        if self._is_public(request) or request.url.path.startswith("/api/"):
             return await call_next(request)
 
         # Check authentication
@@ -264,12 +266,5 @@ class AuthRedirectMiddleware(BaseHTTPMiddleware):
             return RedirectResponse(url=redirect_url, status_code=302)
 
     async def _handle_unauthenticated(self, request: Request) -> Response:
-        """Handle unauthenticated requests based on request type."""
-        if request.url.path.startswith("/api/"):
-            # For API calls, return 401 JSON
-            return JSONResponse(
-                status_code=401, content={"detail": "Authentication required"}
-            )
-        else:
-            # For page/HTMX requests, redirect to login or setup
-            return await self._create_auth_redirect(request)
+        """Send an unauthenticated page or HTMX request to login or setup."""
+        return await self._create_auth_redirect(request)

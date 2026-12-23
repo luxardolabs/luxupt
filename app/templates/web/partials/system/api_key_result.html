@@ -1,0 +1,11 @@
+{# Result of the new key form. The only place the whole key is ever shown. #}
+{% from "macros/alerts.html" import alert, alert_block %}
+
+{% if error %}
+{{ alert(error, type="danger") }}
+{% else %}
+{% call alert_block(type="success", title="Copy this key now. It is not shown again.") %}
+    <code class="block break-all select-all font-mono text-sm text-white">{{ token }}</code>
+{% endcall %}
+<div hx-get="{{ keys_list_url }}" hx-target="#api-keys-list" hx-swap="innerHTML" hx-trigger="load" class="hidden"></div>
+{% endif %}

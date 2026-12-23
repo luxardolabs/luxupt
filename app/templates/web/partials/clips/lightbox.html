@@ -1,0 +1,20 @@
+{# Clip player - loaded via HTMX #}
+{% from "macros/buttons.html" import icon_button %}
+<div id="lightbox-backdrop"
+     class="fixed inset-0 z-50 bg-black/95"
+     onclick="if(event.target === this) Lightbox.close()">
+    <div class="absolute top-4 right-4 z-10">
+        {{ icon_button("x-mark", "Close", hx_attrs={"onclick": "Lightbox.close()"}) }}
+    </div>
+    <div class="absolute inset-0 flex items-center justify-center p-8 pointer-events-none">
+        <div class="max-w-[90vw] max-h-[90vh] flex flex-col items-center pointer-events-auto">
+            <video controls autoplay class="max-w-full max-h-[75vh] rounded-lg shadow-2xl" src="{{ video_url }}">
+                Your browser does not support the video tag.
+            </video>
+            <div class="mt-4 text-center text-white">
+                <p class="text-lg font-medium">{{ clip.identifier }}</p>
+                <p class="text-sm text-white/70">{{ clip.camera_name }}, {{ clip.start_at | format_datetime }} to {{ clip.end_at | time }}</p>
+            </div>
+        </div>
+    </div>
+</div>

@@ -6,9 +6,11 @@
 # table would read as a false "remove_table" (repo.migrations_build_schema).
 from app.db.base import Base
 from app.models.activity_model import Activity
+from app.models.api_key_model import ApiKey
 from app.models.backup_settings_model import BackupSettings
 from app.models.camera_model import Camera
 from app.models.capture_model import Capture
+from app.models.clip_model import Clip, ClipEvent
 from app.models.fetch_settings_model import FetchSettings
 from app.models.job_model import Job
 from app.models.scheduler_settings_model import SchedulerSettings
@@ -17,10 +19,13 @@ from app.models.user_model import User
 
 __all__ = [
     "Activity",
+    "ApiKey",
     "Base",
     "BackupSettings",
     "Camera",
     "Capture",
+    "Clip",
+    "ClipEvent",
     "FetchSettings",
     "Job",
     "SchedulerSettings",

@@ -19,9 +19,12 @@ from app.core.logging_config import configure_logging
 from app.db.base import Base
 from app.models import (  # noqa: F401
     Activity,
+    ApiKey,
     BackupSettings,
     Camera,
     Capture,
+    Clip,
+    ClipEvent,
     FetchSettings,
     Job,
     SchedulerSettings,

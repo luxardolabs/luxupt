@@ -2738,7 +2738,7 @@ status: ## Regenerate committed guard-status files (.lux*-status.json) — commi
 	echo "wrote .lux*-status.json at $$SHA — commit them"
 
 # The legs, in the fleet order this repo had (pin drift and honest run first, as prerequisites).
-CHECK_LEGS := lint mypy test db-verify arch audit gitleaks
+CHECK_LEGS := lint mypy test db-verify api-contract arch audit gitleaks
 
 .PHONY: check
 # luxarch:check-gate asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
@@ -7301,3 +7301,138 @@ prod-backup: ## [PROD] SQLite online-backup of the $(PROD_SITE) DB on $(PROD_NOD
 	  mv $(PROD_DATA_ROOT)/$(PROD_SITE)/data/.backup-$$ts.db $$dir/$(PROD_SITE)_$$ts.db; \
 	  ls -lh $$dir/$(PROD_SITE)_$$ts.db'
 	@echo '$(GREEN)Backup complete.$(NC)'
+
+# The JSON API's app, and where the image imports it from (its WORKDIR).
+API_APP := app.web.main:app
+API_IMPORT_ROOT := /app/luxupt
+# What importing the app needs, as test values. BUILD_VERSION is the API's version, not the
+# release's, or the committed spec would go stale at every release.
+API_ENV := -e ALLOWED_HOSTS=api-spec.invalid -e BUILD_VERSION=v1
+
+# luxarch:api-contract asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit api-contract`.
+# ── The JSON API's contract: a committed OpenAPI spec the code generates, and no break within a version ──
+# Emitted by `luxarch --emit api-contract`; paste it below the build core (`luxarch --emit build-core`,
+# whose `img_context`, `img_dockerfile` and `sq` it uses) and the guard-run block, and add
+# `api-contract` to CHECK_LEGS. `fw.api_contract_spec` reds a JSON API whose gate does not run it.
+# See `luxarch --playbook api-contract`.
+#
+# A consumer of the JSON API (an iOS app's contract check, a TypeScript service, an MCP or A2A
+# client) reads the API's OpenAPI spec. This block makes that spec a committed file and holds it:
+#   make openapi       writes <dir>/openapi.json from the code: FastAPI's own `app.openapi()`, run in
+#                      the image the app ships in, so the spec is what the deployed code serves.
+#   make api-contract  (a leg of `make check`) fails when the committed openapi.json is not what the
+#                      code generates, and when the code breaks an API version's committed baseline
+#                      (<dir>/openapi/v<N>.json): oasdiff's `breaking` check, `--fail-on ERR`, over
+#                      the paths under /api/v<N>/ only, with an optional response field removed and a
+#                      request field removed raised to errors. A removed or renamed field, a field made
+#                      required, a removed route, a narrowed type: each is red until it ships as the
+#                      next version (app/api/v<N+1>/) instead. A baseline only grows: the code and
+#                      the baseline are also checked against the baseline as the repo's history held
+#                      it before this change (the default branch's merge base on a branch), and a
+#                      baseline the default branch holds may not be removed. A version path outside
+#                      /api/v<N>/ is red, because no baseline's check sees it. It needs a git checkout.
+#   make api-baseline V=v<N>
+#                      writes the version's baseline from the code once the code breaks nothing in
+#                      it: run it when the version is first published, and when a release adds to it,
+#                      so what was added is held too. It refuses while `breaking` finds an error, and
+#                      it never writes a new baseline where the repo's history holds one.
+# The iOS contract stage reads the committed spec: `OPENAPI=<path to openapi.json>` in its facts.
+#
+# Settings, above the block:
+#   API_IMAGES        the images (IMAGES names; `-` is a repo's one image) whose app serves a JSON API:
+#                     one spec each. Default: the primary image.
+#   API_DIR           where the one image's openapi.json and openapi/ live; `<image>_API_DIR` for one
+#                     of IMAGES. Default: the image's build context (the app root's parent).
+#   API_APP           the app as `module:attribute`; `<image>_API_APP` for one of IMAGES.
+#                     Default: app.main:app.
+#   API_IMPORT_ROOT   the directory in the image the app is imported from. Default: /app.
+#   API_ENV           what importing the app needs from the environment: `-e NAME=value` and
+#                     `--env-file <file>` words. Default: the test block's, its committed env file
+#                     (TEST_ENV_FILE) and TEST_ENV: test values, never a deployment's secrets.
+# The app is imported with no network: building its spec opens no connection.
+# oasdiff is pinned by digest (v1.38.0). Beside a registry-qualified `$(LUXLINT)` it is pulled from the
+# fleet mirror; with a local guard build, from the public image. Both share the digest.
+
+API_IMAGES      ?= $(or $(IMAGE_PRIMARY),-)
+API_IMPORT_ROOT ?= /app
+API_ENV         ?= $(if $(TEST_ENV_FILE),--env-file $(TEST_ENV_FILE)) $(TEST_ENV)
+override OASDIFF_IMAGE = $(if $(findstring /,$(LUXLINT)),$(dir $(LUXLINT)),tufin/)oasdiff:v1.38.0@sha256:d8e4cfbd36234af05c0d48f679005bace2a0253a93e5064158b720bf24ec4bd6
+
+override api_img = $(if $(filter -,$(1)),,$(1))
+override api_dir = $(or $(if $(filter -,$(1)),$(API_DIR),$($(1)_API_DIR)),$(call img_context,$(call api_img,$(1))))
+override api_app = $(or $(if $(filter -,$(1)),$(API_APP),$($(1)_API_APP)),app.main:app)
+override api_need_core = $(if $(value img_context),,echo 'REFUSING: paste the build core (luxarch --emit build-core) above the api-contract block'; exit 2;)
+# Writes the spec the code generates for API $(1) to "$$D/$(1)/openapi.json".
+override api_gen = mkdir -p "$$D/$(1)"; chmod 777 "$$D/$(1)"; \
+	docker build --load -q --iidfile "$$D/$(1).iid" $(BUILD_ARGS) --build-arg OS_UPGRADE_DATE=$(OS_UPGRADE_DATE) -f $(call sq,$(call img_dockerfile,$(call api_img,$(1)))) $(call sq,$(call img_context,$(call api_img,$(1)))) >/dev/null \
+	  || { echo "FAIL  the image of API $(1) did not build"; exit 1; }; \
+	img=$$(cat "$$D/$(1).iid"); imgs="$$imgs $$img"; \
+	docker run --rm --network none $(if $(value guard_caps),$(guard_caps)) $(call sqw,$(API_ENV)) -e PYTHONPATH=$(call sq,$(API_IMPORT_ROOT)) -w $(call sq,$(API_IMPORT_ROOT)) -v "$$D/$(1)":/out "$$img" \
+	  python -c 'import importlib, json, sys; m, _, a = sys.argv[1].partition(":"); app = getattr(importlib.import_module(m), a); open(sys.argv[2], "w", encoding="utf-8").write(json.dumps(app.openapi(), indent=2, sort_keys=True, ensure_ascii=False) + "\n")' $(call sq,$(call api_app,$(1))) /out/openapi.json \
+	  || { echo "FAIL  the app of API $(1) ($(call api_app,$(1))) did not import, or app.openapi() raised"; exit 1; };
+override api_clean = trap 'trap "" HUP INT TERM; for i in $$imgs; do docker image rm "$$i" >/dev/null 2>&1 || true; done; rm -rf "$$D"' EXIT; trap 'exit 1' HUP INT TERM;
+# The breaking check's tools, defined in the recipe's shell:
+#   od BASE REVISION VERSION   oasdiff breaking over /api/VERSION/, failing on ERR, with the levels
+#                              file below: an optional response field removed (a client that reads it
+#                              breaks) and a request field removed (a client that sends it is refused
+#                              or silently ignored) are errors, not oasdiff's default info / warning.
+#   prev PATH                  the baseline as the repo's history held it before this change: on the
+#                              default branch's merge base when this is a branch; on the default branch,
+#                              as HEAD holds it when the working tree changed it, else as it was before
+#                              the last commit that changed it.
+override api_tools = git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+	  || { echo "REFUSING: the breaking check reads each baseline as the repo's history holds it: run it in a git checkout"; exit 2; }; \
+	printf 'response-optional-property-removed err\nrequest-property-removed err\n' > "$$D/levels.txt"; \
+	od() { docker run --rm --network none $(if $(value guard_caps),$(guard_caps)) -v "$$D":/run:ro -v "$$(cd "$$(dirname "$$1")" && pwd -P)":/base:ro -v "$$(cd "$$(dirname "$$2")" && pwd -P)":/rev:ro $(OASDIFF_IMAGE) breaking "/base/$$(basename "$$1")" "/rev/$$(basename "$$2")" --match-path "^/api/$$3/" --severity-levels /run/levels.txt --fail-on ERR; }; \
+	head=$$(git rev-parse -q --verify HEAD || true); base=; \
+	for c in $$(git symbolic-ref -q --short refs/remotes/origin/HEAD || true) main master; do git rev-parse -q --verify "$$c^{commit}" >/dev/null || continue; base=$$(git merge-base HEAD "$$c" || true); break; done; \
+	prev() { if [ -n "$$base" ] && [ "$$base" != "$$head" ]; then git show "$$base:./$$1" 2>/dev/null; elif ! git diff --quiet HEAD -- "$$1" 2>/dev/null; then git show "HEAD:./$$1" 2>/dev/null; else c=$$(git log -1 --format=%H -- "$$1" 2>/dev/null); [ -n "$$c" ] && git show "$$c^:./$$1" 2>/dev/null; fi; };
+# Fails (sets `fail`) when API $(1)'s generated spec breaks a baseline (as committed now, and as the
+# history held it before this change), when a baseline was rewritten over a break or removed, and
+# when the code serves a version path outside /api/v<N>/, where no baseline's check sees it.
+override api_breaking = for b in $(call sq,$(call api_dir,$(1)))/openapi/v*.json; do \
+	  [ -f "$$b" ] || continue; v=$$(basename "$$b" .json); rb=$${b\#./}; \
+	  if ! grep -q "^    \"/api/$$v/" "$$b"; then echo "FAIL  $$b holds no /api/$$v/ path, so nothing in it can be judged"; fail=1; continue; fi; \
+	  echo "api-contract: $(1) $$v against $$b (oasdiff breaking)"; \
+	  od "$$b" "$$D/$(1)/openapi.json" "$$v" || { echo "FAIL  the code breaks API $$v (above): ship the change as the next version, app/api/v<N+1>/"; fail=1; }; \
+	  if prev "$$rb" > "$$D/prev-$$v.json" && [ -s "$$D/prev-$$v.json" ] && ! cmp -s "$$D/prev-$$v.json" "$$b"; then \
+	    echo "api-contract: $(1) $$v: the baseline changed, so against the one committed before it (oasdiff breaking)"; \
+	    od "$$D/prev-$$v.json" "$$b" "$$v" || { echo "FAIL  $$b was rewritten over a break (above): a baseline only grows within its version"; fail=1; }; \
+	    od "$$D/prev-$$v.json" "$$D/$(1)/openapi.json" "$$v" || { echo "FAIL  the code breaks API $$v as its baseline was committed before (above)"; fail=1; }; \
+	  fi; \
+	done; \
+	if [ -n "$$base" ]; then for f in $$(git ls-tree --name-only "$$base" -- $(call sq,$(call api_dir,$(1))/openapi/) 2>/dev/null); do \
+	  case "$$f" in (*/v[0-9]*.json) [ -f "$$f" ] || { echo "FAIL  $$f is committed on the default branch and removed here: a version's baseline goes only with the version"; fail=1; };; esac; \
+	done; fi; \
+	if grep -E '^    "/[^"]*/v[0-9]+(/|")' "$$D/$(1)/openapi.json" | grep -vqE '^    "/api/v[0-9]+(/|")'; then \
+	  echo "FAIL  the code serves a version path outside /api/v<N>/, which no baseline's check sees:"; \
+	  grep -E '^    "/[^"]*/v[0-9]+(/|")' "$$D/$(1)/openapi.json" | grep -vE '^    "/api/v[0-9]+(/|")' | head -n 20; fail=1; \
+	fi;
+
+.PHONY: openapi api-contract api-baseline
+
+openapi: ## write each JSON API's openapi.json from the code (FastAPI's app.openapi(), in the app's image)
+	@$(api_need_core) set -e; D=$$(mktemp -d); imgs=; $(api_clean) \
+	$(foreach a,$(API_IMAGES),$(call api_gen,$(a)) cp "$$D/$(a)/openapi.json" $(call sq,$(call api_dir,$(a))/openapi.json); echo "openapi: wrote $(call api_dir,$(a))/openapi.json";)
+
+api-contract: ## the committed openapi.json is what the code generates, and no API version breaks its baseline
+	@$(api_need_core) set -e; D=$$(mktemp -d); imgs=; fail=; $(api_clean) $(api_tools) \
+	$(foreach a,$(API_IMAGES),$(call api_gen,$(a)) \
+	  s=$(call sq,$(call api_dir,$(a))/openapi.json); \
+	  if [ ! -f "$$s" ]; then echo "FAIL  $$s is not committed: run make openapi and commit it"; fail=1; \
+	  elif ! cmp -s "$$D/$(a)/openapi.json" "$$s"; then echo "FAIL  $$s is not what the code generates: run make openapi and commit it"; diff -u "$$s" "$$D/$(a)/openapi.json" | head -n 60 || true; fail=1; fi; \
+	  $(call api_breaking,$(a))) \
+	[ -z "$$fail" ] || exit 1; echo "api-contract: OK"
+
+api-baseline: ## write API version V's baseline (openapi/$(V).json) from the code; refuses while the code breaks it
+	@$(api_need_core) case '$(subst ','\'',$(V))' in (v[0-9]|v[0-9][0-9]|v[0-9][0-9][0-9]) ;; (*) echo 'REFUSING: name the version, V=v<N>'; exit 2;; esac; \
+	set -e; D=$$(mktemp -d); imgs=; $(api_clean) $(api_tools) \
+	$(foreach a,$(API_IMAGES),$(call api_gen,$(a)) \
+	  b=$(call sq,$(call api_dir,$(a))/openapi/$(V).json); rb=$${b#./}; \
+	  if ! grep -q "^    \"/api/$(V)/" "$$D/$(a)/openapi.json"; then echo "REFUSING: the code of API $(a) serves no /api/$(V)/ path"; exit 2; fi; \
+	  if [ ! -f "$$b" ] && [ -n "$$(git log --all -1 --format=%H -- "./$$rb" 2>/dev/null)" ]; then echo "REFUSING: $$b is in the repo's history: restore it (git checkout <rev> -- $$b) rather than write a new one over what consumers read"; exit 2; fi; \
+	  if [ -f "$$b" ]; then od "$$b" "$$D/$(a)/openapi.json" $(V) \
+	    || { echo "REFUSING: the code breaks $(V) (above); a baseline is never rewritten over a break"; exit 1; }; fi; \
+	  if prev "$$rb" > "$$D/prev.json" && [ -s "$$D/prev.json" ]; then od "$$D/prev.json" "$$D/$(a)/openapi.json" $(V) \
+	    || { echo "REFUSING: the code breaks $(V) as its baseline was committed before (above)"; exit 1; }; fi; \
+	  mkdir -p "$$(dirname "$$b")"; cp "$$D/$(a)/openapi.json" "$$b"; echo "api-baseline: wrote $$b";)

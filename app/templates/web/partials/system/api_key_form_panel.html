@@ -1,0 +1,29 @@
+{# New API key panel - loaded via HTMX #}
+{% from "macros/panels.html" import panel_backdrop, panel_header, panel_footer, panel_drawer %}
+{% from "macros/buttons.html" import primary, ghost %}
+{% from "macros/forms.html" import text_input, toggle_row, checkbox %}
+
+{{ panel_backdrop() }}
+
+{% call panel_drawer('max-w-md') %}
+    {{ panel_header('New API Key', 'One key for each system that saves clips') }}
+    <div class="flex-1 min-h-0 overflow-y-auto p-6">
+        <form id="api-key-form" hx-post="{{ key_post_url }}" hx-target="#api-key-result" hx-swap="innerHTML" class="space-y-5">
+            {{ text_input("name", label="Name", placeholder="Home Assistant", required=true, extra_attrs='maxlength="64"') }}
+            <div class="rounded-xl border border-surface-400/50 bg-surface-900/50 p-4">
+                {{ toggle_row("all_cameras", "All cameras", description="Includes cameras added later") }}
+            </div>
+            <fieldset class="space-y-3">
+                <legend class="text-sm font-medium text-white mb-2">Or only these cameras</legend>
+                {% for camera in cameras %}
+                <div>{{ checkbox("camera_ids", camera.name, value=camera.camera_id) }}</div>
+                {% endfor %}
+            </fieldset>
+            <div id="api-key-result"></div>
+        </form>
+    </div>
+    {% call panel_footer() %}
+        {{ ghost('Close', hx_attrs={'onclick': 'Panel.close()'}) }}
+        {{ primary('Create Key', type='submit', icon_name='check', hx_attrs={'form': 'api-key-form'}) }}
+    {% endcall %}
+{% endcall %}

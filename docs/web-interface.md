@@ -743,6 +743,16 @@ Standard authentication page with:
 
 ______________________________________________________________________
 
+## Clips Page
+
+Footage saved around a trigger, newest first, with the events still recording above the list. Filter by camera or status. Play or download a saved clip; an administrator can also delete one, or save one by hand with **Save a Clip**. A clip that could not be saved says why. See [Clips](clips.md) for triggers and Home Assistant.
+
+### API Keys Tab
+
+Under **System**, for administrators. Create one key for each system that saves clips, for all cameras or only the ones it needs, and copy it when it is shown: it is not shown again. **Revoke** stops a key at once.
+
+______________________________________________________________________
+
 ## Documentation
 
 - [Getting Started](getting-started.md) — Setup, first-run wizard, connecting to UniFi Protect

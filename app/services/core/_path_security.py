@@ -29,6 +29,13 @@ def is_safe_thumbnail_path(file_path: str | None) -> bool:
     return _is_safe_path(file_path, config.THUMBNAIL_CACHE_PATH)
 
 
+def is_safe_clip_path(file_path: str | None) -> bool:
+    """Check if a path is safely within the clip output directory."""
+    if not file_path:
+        return False
+    return _is_safe_path(file_path, config.CLIP_OUTPUT_PATH)
+
+
 def _is_safe_path(file_path: str, allowed_base: Path) -> bool:
     """Check if a path is safely within the allowed base directory.
 

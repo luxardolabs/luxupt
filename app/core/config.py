@@ -44,6 +44,28 @@ VIDEO_OUTPUT_PATH = Path(os.getenv("VIDEO_OUTPUT_PATH", "output/videos"))
 # Cached thumbnails for web UI (ephemeral, regenerated as needed)
 THUMBNAIL_CACHE_PATH = Path(os.getenv("THUMBNAIL_CACHE_PATH", "output/thumbnails"))
 
+# Clips saved from Protect's recordings when a trigger fires (kept CLIP_RETENTION_DAYS)
+CLIP_OUTPUT_PATH = Path(os.getenv("CLIP_OUTPUT_PATH", "output/clips"))
+
+# =============================================================================
+# CLIPS (footage saved around a trigger) AND THE API KEYS THAT TRIGGER THEM
+# =============================================================================
+
+# Minutes saved before and after a trigger that names neither.
+CLIP_DEFAULT_PAST_MINUTES = int(os.getenv("CLIP_DEFAULT_PAST_MINUTES", "5"))
+CLIP_DEFAULT_FUTURE_MINUTES = int(os.getenv("CLIP_DEFAULT_FUTURE_MINUTES", "5"))
+# The longest one event may grow, repeat triggers included. Never over an hour: a longer single
+# export can crash the Protect application.
+CLIP_MAX_MINUTES = max(1, min(60, int(os.getenv("CLIP_MAX_MINUTES", "60"))))
+# How many events one API key may have recording at once.
+CLIP_MAX_OPEN_EVENTS = int(os.getenv("CLIP_MAX_OPEN_EVENTS", "10"))
+# Days a finished clip is kept; 0 keeps every clip.
+CLIP_RETENTION_DAYS = max(0, int(os.getenv("CLIP_RETENTION_DAYS", "90")))
+CLIP_MAX_ATTEMPTS = max(1, int(os.getenv("CLIP_MAX_ATTEMPTS", "5")))
+CLIP_EXPORT_TIMEOUT_SECONDS = int(os.getenv("CLIP_EXPORT_TIMEOUT_SECONDS", "900"))
+# Requests per minute from one address to the API, refused keys included.
+API_KEY_RATE_LIMIT = int(os.getenv("API_KEY_RATE_LIMIT", "60"))
+
 # =============================================================================
 # THUMBNAIL SETTINGS (startup-time, affects worker count)
 # =============================================================================
@@ -184,3 +206,4 @@ def ensure_directories() -> None:
     IMAGE_OUTPUT_PATH.mkdir(parents=True, exist_ok=True)
     VIDEO_OUTPUT_PATH.mkdir(parents=True, exist_ok=True)
     THUMBNAIL_CACHE_PATH.mkdir(parents=True, exist_ok=True)
+    CLIP_OUTPUT_PATH.mkdir(parents=True, exist_ok=True)

@@ -23,6 +23,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
+from app.api.v1.routers.clip_events_router import router as clip_events_router
 from app.clients.camera_manager import Camera, CameraManager, CameraManagerSettings
 from app.core import config
 from app.core.logging_config import configure_logging
@@ -32,12 +33,14 @@ from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.db.database import async_session, close_db, get_db_context, init_db
 from app.db.db_wait import database_ready, wait_for_database
 from app.models.enum_model import ActivityType, HealthStatus
+from app.schemas.envelope_schema import ERROR_RESPONSES
 from app.schemas.health_schema import HealthReport, LivenessReport, ReadinessReport
 from app.services.core.health_core_service import HealthCoreService
 from app.services.core.metrics_core_service import MetricsCoreService
 from app.utils.exception_handlers import install_error_handlers
 from app.web.error_pages import web_error_page
 from app.web.rate_limit import limiter
+from app.workers.clip_service import ClipService
 
 from .middleware import (
     AuthRedirectMiddleware,
@@ -341,6 +344,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     backup_service = BackupCoreService()
     tasks.append(_create_monitored_task(backup_service.start(), "backup_service"))
 
+    logger.info("Starting clip service")
+    clip_service = ClipService()
+    tasks.append(_create_monitored_task(clip_service.start(), "clip_service"))
+
     # Record service start in the activity log
     async with get_db_context() as session:
         await activity_crud.log(
@@ -375,6 +382,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await fetch_service.stop()
     await timelapse_service.stop()
     await backup_service.stop()
+    await clip_service.stop()
 
     # Cancel any remaining tasks
     for task in tasks:
@@ -484,6 +492,7 @@ def create_app() -> FastAPI:
         description="Web interface for monitoring and managing time-lapse operations",
         version=os.getenv("BUILD_VERSION", "dev"),
         lifespan=lifespan,
+        responses=ERROR_RESPONSES,
         docs_url="/docs" if config.LOG_LEVEL == "DEBUG" else None,
         redoc_url="/redoc" if config.LOG_LEVEL == "DEBUG" else None,
     )
@@ -538,7 +547,9 @@ def create_app() -> FastAPI:
     from .routers import (  # noqa: PLC0415 (lazy router import avoids the app-factory import cycle)
         account_router,
         admin_bootstrap_router,
+        api_keys_router,
         cameras_router,
+        clips_router,
         images_router,
         pages_router,
         system_router,
@@ -563,7 +574,11 @@ def create_app() -> FastAPI:
         timelapse_scheduler_router, prefix="/timelapses", tags=["timelapses"]
     )
     app.include_router(timelapses_router, prefix="/timelapses", tags=["timelapses"])
+    app.include_router(clips_router, prefix="/clips", tags=["clips"])
+    app.include_router(api_keys_router, prefix="/system/api-keys", tags=["api-keys"])
     app.include_router(system_router, prefix="/system", tags=["system"])
+    # The JSON API: every route in it requires an API key.
+    app.include_router(clip_events_router, prefix="/api/v1/clip-events")
 
     # NOTE: `GET /` is served by pages_router.root_redirect, which is included above and
     # therefore matches first. A second `@app.get("/")` used to be declared here and was

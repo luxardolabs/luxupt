@@ -8,15 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.services.core.activity_core_service import ActivityCoreService
+from app.services.core.api_key_core_service import ApiKeyCoreService
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.capture_cleanup_core_service import CaptureCleanupCoreService
 from app.services.core.capture_core_service import CaptureCoreService
 from app.services.core.capture_stats_core_service import CaptureStatsCoreService
+from app.services.core.clip_core_service import ClipCoreService
 from app.services.core.job_core_service import JobCoreService
 from app.services.core.settings_core_service import SettingsCoreService
 from app.services.core.timelapse_browser_core_service import TimelapseBrowserCoreService
 from app.services.core.user_core_service import UserCoreService
+from app.services.views.api_keys_view_service import ApiKeysViewService
 from app.services.views.cameras_view_service import CamerasViewService
+from app.services.views.clips_view_service import ClipsViewService
 from app.services.views.images_view_service import ImagesViewService
 from app.services.views.system_view_service import SystemViewService
 from app.services.views.timelapses_view_service import TimelapsesViewService
@@ -174,7 +178,23 @@ async def get_users_view_service(
     return UsersViewService(user_service, request)
 
 
+async def get_clips_view_service(
+    request: Request, db: DbSession, camera_service: CameraServiceDep
+) -> ClipsViewService:
+    """Get clips view service instance."""
+    return ClipsViewService(ClipCoreService(db), camera_service, request)
+
+
+async def get_api_keys_view_service(
+    request: Request, db: DbSession, camera_service: CameraServiceDep
+) -> ApiKeysViewService:
+    """Get API keys view service instance."""
+    return ApiKeysViewService(ApiKeyCoreService(db), camera_service, request)
+
+
 # Type aliases for dependency injection - View services
+ApiKeysViewDep = Annotated[ApiKeysViewService, Depends(get_api_keys_view_service)]
+ClipsViewDep = Annotated[ClipsViewService, Depends(get_clips_view_service)]
 CamerasViewDep = Annotated[CamerasViewService, Depends(get_cameras_view_service)]
 ImagesViewDep = Annotated[ImagesViewService, Depends(get_images_view_service)]
 TimelapsesViewDep = Annotated[

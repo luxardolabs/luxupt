@@ -89,6 +89,10 @@ Everything runs through the browser. No SSH, no YAML editing after setup, no res
 | **Images**     | Browse captured snapshots, view full resolution, manage storage     |
 | **System**     | Monitor health, manage users, view configuration                    |
 
+## Clips
+
+Save footage from around a doorbell press, a button or any other trigger. A trigger saves the minutes before and after it. Another trigger with the same name while the clip is still recording keeps it going. See [Clips](docs/clips.md) for the Home Assistant setup.
+
 ## Documentation
 
 Full documentation for every feature, setting, and panel:
@@ -96,6 +100,7 @@ Full documentation for every feature, setting, and panel:
 - **[Getting Started](docs/getting-started.md)** — Detailed setup, first-run wizard, API key instructions
 - **[Web Interface Guide](docs/web-interface.md)** — Every page and panel explained
 - **[Configuration](docs/configuration.md)** — Environment variables, multi-site setup, reverse proxy
+- **[Clips](docs/clips.md)** — Save footage around a trigger, API keys, Home Assistant
 - **[Troubleshooting](docs/troubleshooting.md)** — Common issues and solutions
 - **[Release Notes](docs/release_notes/)** — What's new in each release
 

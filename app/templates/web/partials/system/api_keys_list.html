@@ -1,0 +1,33 @@
+{# API key list - loaded with the page and by HTMX #}
+{% from "macros/buttons.html" import danger_confirm %}
+{% from "macros/badges.html" import chip %}
+{% from "macros/cards.html" import empty_state %}
+{% from "macros/tables.html" import data_table %}
+
+{% if key_rows %}
+    {% call data_table([
+        {"label": "Name"}, {"label": "Key"}, {"label": "Cameras"},
+        {"label": "Last Used"}, {"label": "Actions", "align": "right"}
+    ]) %}
+        {% for row in key_rows %}
+        <tr class="hover:bg-surface-700/30 transition-colors">
+            <td class="px-4 py-3 text-sm font-medium text-white">{{ row.key.name }}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-surface-200 font-mono">{{ row.key.key_prefix }}...</td>
+            <td class="px-4 py-3 text-sm text-surface-200">{{ row.cameras }}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-surface-200">
+                {% if row.key.last_used_at %}{{ row.key.last_used_at | timeago }}{% else %}Never{% endif %}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-right">
+                {% if row.revoke_url %}
+                {{ danger_confirm("Revoke", confirm_text="Click again to revoke", loading_text="Revoking...", size="sm",
+                                  hx_delete=row.revoke_url, hx_target="#api-keys-list", hx_swap="innerHTML") }}
+                {% else %}
+                {{ chip('Revoked', 'danger', size='sm') }}
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    {% endcall %}
+{% else %}
+{{ empty_state('key', 'No API keys', 'Nothing outside LuxUPT can save a clip until you create one') }}
+{% endif %}

@@ -29,7 +29,7 @@ from annotated_types import Ge, Le
 from fastapi import Query
 from pydantic import AfterValidator, BeforeValidator
 
-from app.models.enum_model import ActivityType, TimelapseStatus
+from app.models.enum_model import ActivityType, ClipStatus, TimelapseStatus
 
 
 def empty_to_none(v: object) -> object:
@@ -47,6 +47,12 @@ ActivityTypeFilter = Annotated[
     ActivityType | None,
     BeforeValidator(empty_to_none),
     Query(description="Filter by activity type"),
+]
+
+ClipStatusFilter = Annotated[
+    ClipStatus | None,
+    BeforeValidator(empty_to_none),
+    Query(description="Filter by clip status"),
 ]
 
 # ── Optional integer filters: empty ('') → None before int validation ───────

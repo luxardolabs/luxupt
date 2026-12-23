@@ -86,6 +86,8 @@ services:
       # =============================================================================
       IMAGE_OUTPUT_PATH: "output/images"
       VIDEO_OUTPUT_PATH: "output/videos"
+      CLIP_OUTPUT_PATH: "${CLIP_OUTPUT_PATH:-output/clips}"
+      CLIP_RETENTION_DAYS: "${CLIP_RETENTION_DAYS:-90}"
 
       # =============================================================================
       # LOGGING (startup-time only)

@@ -1,0 +1,31 @@
+{% extends "layouts/base.html" %}
+{% from "macros/forms.html" import filter_select %}
+{% from "macros/buttons.html" import primary %}
+{% from "macros/navigation.html" import page_header, section %}
+
+{% block title %}Clips - LuxUPT{% endblock %}
+
+{% block content %}
+{% call page_header("Clips", "Footage saved around a doorbell press or other trigger") %}
+    <div class="flex flex-wrap items-center gap-3">
+        <form id="filters-form"
+              hx-get="{{ list_url }}"
+              hx-target="#clip-list"
+              hx-trigger="change"
+              hx-swap="innerHTML"
+              class="flex flex-wrap items-center gap-3">
+            {{ filter_select("camera_id", camera_options, selected=filters.camera_id, placeholder="All Cameras") }}
+            {{ filter_select("status", status_options, selected=filters.status, placeholder="All Status") }}
+        </form>
+        {% if session_is_admin %}
+        {{ primary("Save a Clip", icon_name="scissors", hx_attrs={"hx-get": create_url, "hx-target": "#panel-container", "hx-swap": "innerHTML"}) }}
+        {% endif %}
+    </div>
+{% endcall %}
+
+{% call section("Saved Clips", "scissors") %}
+<div id="clip-list">
+    {% include "partials/clips/clip_list.html" %}
+</div>
+{% endcall %}
+{% endblock %}

@@ -227,8 +227,7 @@ class ProtectClient:
 
         NOTE: do NOT pass `fps=N&type=timelapse` here — Protect's server-side
         timelapse renderer can't complete within the server's wall-time cutoff
-        on this hardware. Use this for raw video export (Phase 2 event-manager
-        use case) where Protect streams the on-disk MP4 directly (~45 MB/s).
+        on this hardware. Use this for raw video export (the clip worker), where Protect streams the on-disk MP4 directly (~45 MB/s).
         """
         await path_mkdir(output_path.parent, parents=True, exist_ok=True)
         path = "/proxy/protect/api/video/export"
@@ -245,26 +244,23 @@ class ProtectClient:
         assert self._client is not None
 
         url = f"{self.host}{path}"
-        async with self._client.stream(
-            "GET", url, params=params, headers={"Accept": "video/mp4"}
-        ) as resp:
-            if resp.status_code == 401:
-                await resp.aclose()
-                self._logged_in = False
-                await self._login()
-                async with self._client.stream(
-                    "GET", url, params=params, headers={"Accept": "video/mp4"}
-                ) as resp2:
-                    await self._stream_to_file(
-                        resp2, output_path, chunk_size, progress_callback
+        for attempt in range(2):
+            async with self._client.stream(
+                "GET", url, params=params, headers={"Accept": "video/mp4"}
+            ) as resp:
+                if resp.status_code == 401 and attempt == 0:
+                    self._logged_in = False
+                elif resp.status_code >= 400:
+                    body = await resp.aread()
+                    raise ProtectRequestError(
+                        f"video/export failed for {camera_id}: HTTP {resp.status_code} - {body[:200]!r}"
                     )
-                return
-            if resp.status_code >= 400:
-                body = await resp.aread()
-                raise ProtectRequestError(
-                    f"video/export failed for {camera_id}: HTTP {resp.status_code} - {body[:200]!r}"
-                )
-            await self._stream_to_file(resp, output_path, chunk_size, progress_callback)
+                else:
+                    await self._stream_to_file(
+                        resp, output_path, chunk_size, progress_callback
+                    )
+                    return
+            await self._login()
 
     @staticmethod
     async def _stream_to_file(

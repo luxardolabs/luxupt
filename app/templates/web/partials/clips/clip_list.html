@@ -1,0 +1,60 @@
+{# Clip list - loaded with the page and by HTMX #}
+{% from "macros/buttons.html" import icon_button, danger_confirm %}
+{% from "macros/badges.html" import chip %}
+{% from "macros/cards.html" import empty_state %}
+{% from "macros/tables.html" import data_table %}
+{% from "macros/navigation.html" import pagination_controls %}
+
+{% if recording_events %}
+<ul class="mb-4 space-y-2">
+    {% for event in recording_events %}
+    <li class="flex flex-wrap items-center gap-3 text-sm text-surface-200">
+        {{ chip('Recording', 'warning', size='sm', dot=true) }}
+        <span class="font-medium text-white">{{ event.identifier }}</span>
+        <span>{{ event.start_at | time }} to {{ event.end_at | time }}</span>
+    </li>
+    {% endfor %}
+</ul>
+{% endif %}
+
+{% if clip_rows %}
+    {% call data_table([
+        {"label": "Event"}, {"label": "Camera"}, {"label": "From"}, {"label": "To"},
+        {"label": "Status"}, {"label": "Actions", "align": "right"}
+    ]) %}
+        {% for row in clip_rows %}
+        <tr id="{{ row.row_id }}" class="hover:bg-surface-700/30 transition-colors">
+            <td class="px-4 py-3 text-sm font-medium text-white break-words">{{ row.clip.identifier }}</td>
+            <td class="px-4 py-3 text-sm text-surface-200">{{ row.clip.camera_name }}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-surface-200">{{ row.clip.start_at | format_datetime }}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-surface-200">{{ row.clip.end_at | time }}</td>
+            <td class="px-4 py-3 text-sm text-surface-200">
+                {{ chip(row.status_label, row.status_color, size='sm') }}
+                {% if row.clip.error %}<p class="mt-1 text-xs">{{ row.clip.error }}</p>{% endif %}
+                {% if row.is_saved %}<span class="ml-2 text-xs">{{ row.clip.file_size | file_size }}</span>{% endif %}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-right">
+                <div class="flex items-center justify-end gap-2">
+                    {% if row.is_saved %}
+                    {{ icon_button("play", "Play clip", size="sm", variant="primary",
+                                   hx_attrs={"hx-get": row.view_url, "hx-target": "#lightbox-container", "hx-swap": "innerHTML"}) }}
+                    {{ icon_button("arrow-down-tray", "Download clip", size="sm", variant="success", href=row.video_url) }}
+                    {% endif %}
+                    {% if session_is_admin and row.can_delete %}
+                    {{ danger_confirm("Delete", confirm_text="Click again to delete", loading_text="Deleting...", size="sm",
+                                      hx_delete=row.delete_url, hx_target="#" ~ row.row_id, hx_swap="delete") }}
+                    {% endif %}
+                </div>
+            </td>
+        </tr>
+        {% endfor %}
+    {% endcall %}
+    <div class="mt-4">
+        {{ pagination_controls(pagination, list_url, query_params, target="clip-list") }}
+    </div>
+{% else %}
+{{ empty_state('scissors', 'No clips yet', 'A clip appears here about a minute after its event ends') }}
+{% endif %}
+{% if retention_days %}
+<p class="mt-4 text-xs text-surface-200">Clips are deleted after {{ retention_days }} days.</p>
+{% endif %}

@@ -1,0 +1,11 @@
+{# Result of the save-a-clip form #}
+{% from "macros/alerts.html" import alert %}
+
+{% if error %}
+{{ alert(error, type="danger") }}
+{% else %}
+<div hx-get="{{ clips_list_url }}" hx-target="#clip-list" hx-swap="innerHTML" hx-trigger="load delay:500ms">
+    {{ alert("Clip started. It is saved about a minute after it ends.", type="success") }}
+</div>
+<div data-init="panel-result-close" data-init-delay="1500" class="hidden"></div>
+{% endif %}

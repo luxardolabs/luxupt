@@ -31,6 +31,14 @@ def system_tabs(path: PathFor, *, session_is_admin: bool) -> list[dict[str, str]
                 "icon_name": "users",
             }
         )
+        tabs.append(
+            {
+                "id": "api-keys",
+                "label": "API Keys",
+                "href": str(path("api_keys.keys_page")),
+                "icon_name": "key",
+            }
+        )
     if config.LOG_LEVEL == "DEBUG":
         tabs.append(
             {

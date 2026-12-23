@@ -38,4 +38,6 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-limiter = Limiter(key_func=client_ip)
+# Counted per limited function, not per path: the API key check serves several routes, and a count
+# per path would give each its own budget of guesses.
+limiter = Limiter(key_func=client_ip, key_style="endpoint")

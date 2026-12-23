@@ -87,6 +87,23 @@ class JobStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class ClipEventStatus(StrEnum):
+    """Lifecycle of a trigger's window: open for repeat triggers, then handed to export."""
+
+    RECORDING = "recording"
+    CLOSED = "closed"
+    CANCELLED = "cancelled"
+
+
+class ClipStatus(StrEnum):
+    """Lifecycle of one camera's clip of a closed event."""
+
+    PENDING = "pending"
+    EXPORTING = "exporting"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
 class ActivityType(StrEnum):
     """Category of an activity-log entry."""
 

@@ -25,6 +25,7 @@ _NAV_ITEMS = (
     ("Cameras", "video-camera", "cameras.cameras_page"),
     ("Images", "photo", "images.images_page"),
     ("Timelapses", "film", "timelapses.timelapses_page"),
+    ("Clips", "scissors", "clips.clips_page"),
     ("Activity", "clipboard-document-list", "system.activity_log_page"),
     ("System", "cog-6-tooth", "system.system_page"),
 )

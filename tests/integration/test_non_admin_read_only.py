@@ -26,7 +26,11 @@ OPEN_TO_ANY_USER = {
     "admin.setup",
     "account.change_password_submit",
 }
+# The JSON API takes an API key, never a session: tests/integration/test_clip_api.py holds it.
+KEY_ONLY = {"api.trigger_clip_event", "api.cancel_clip_event"}
 ADMIN_ONLY_PANELS = {
+    "api_keys.key_form_panel",
+    "clips.create_clip_panel",
     "cameras.fetch_settings_panel",
     "cameras.camera_settings_panel",
     "images.delete_images_panel",
@@ -57,7 +61,7 @@ STATE_CHANGING = sorted(
     (method, route.name)
     for route in _routes()
     for method in route.methods - {"GET", "HEAD"}
-    if route.name not in OPEN_TO_ANY_USER
+    if route.name not in OPEN_TO_ANY_USER | KEY_ONLY
 )
 BY_NAME = {route.name: route for route in _routes()}
 

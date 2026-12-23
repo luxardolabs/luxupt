@@ -1,0 +1,23 @@
+{# Save-a-clip panel - loaded via HTMX #}
+{% from "macros/panels.html" import panel_backdrop, panel_header, panel_footer, panel_drawer %}
+{% from "macros/buttons.html" import primary, ghost %}
+{% from "macros/forms.html" import text_input, select %}
+
+{{ panel_backdrop() }}
+
+{% call panel_drawer('max-w-md') %}
+    {{ panel_header('Save a Clip', 'Save footage from around right now') }}
+    <div class="flex-1 min-h-0 overflow-y-auto p-6">
+        <form id="clip-form" hx-post="{{ clip_post_url }}" hx-target="#clip-form-result" hx-swap="innerHTML" class="space-y-5">
+            {{ text_input("identifier", label="Name", placeholder="front-door", required=true, extra_attrs='maxlength="64"') }}
+            {{ select("camera_id", camera_options, label="Camera", placeholder="All cameras") }}
+            {{ text_input("past_minutes", label="Minutes before now", type="number", value=past_minutes, required=true, extra_attrs='min="0" max="' ~ max_minutes ~ '"') }}
+            {{ text_input("future_minutes", label="Minutes after now", type="number", value=future_minutes, required=true, extra_attrs='min="0" max="' ~ max_minutes ~ '"') }}
+            <div id="clip-form-result"></div>
+        </form>
+    </div>
+    {% call panel_footer() %}
+        {{ ghost('Cancel', hx_attrs={'onclick': 'Panel.close()'}) }}
+        {{ primary('Save Clip', type='submit', icon_name='check', hx_attrs={'form': 'clip-form'}) }}
+    {% endcall %}
+{% endcall %}

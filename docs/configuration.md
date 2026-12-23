@@ -100,7 +100,21 @@ That second part is not cosmetic. Images and videos are filed in folders by date
 | `IMAGE_OUTPUT_PATH`    | Where captured images are stored       | `output/images`      |
 | `VIDEO_OUTPUT_PATH`    | Where timelapse videos are stored      | `output/videos`      |
 | `THUMBNAIL_CACHE_PATH` | Where thumbnail cache is stored        | `output/thumbnails`  |
+| `CLIP_OUTPUT_PATH`     | Where saved clips are stored           | `output/clips`       |
 | `DATABASE_DIR`         | Directory for the SQLite database file | Same as `OUTPUT_DIR` |
+
+### Clips
+
+| Variable                      | Description                                                       | Default |
+| ----------------------------- | ----------------------------------------------------------------- | ------- |
+| `CLIP_RETENTION_DAYS`         | Days a clip is kept; `0` keeps every clip                         | `90`    |
+| `CLIP_MAX_MINUTES`            | Longest one event may grow, repeat triggers included (at most 60) | `60`    |
+| `CLIP_DEFAULT_PAST_MINUTES`   | Minutes saved before a trigger that does not say                  | `5`     |
+| `CLIP_DEFAULT_FUTURE_MINUTES` | Minutes saved after a trigger that does not say                   | `5`     |
+| `CLIP_MAX_OPEN_EVENTS`        | Events one API key may have recording at once                     | `10`    |
+| `CLIP_MAX_ATTEMPTS`           | Tries before a clip is marked failed                              | `5`     |
+| `CLIP_EXPORT_TIMEOUT_SECONDS` | Longest one download from Protect may take                        | `900`   |
+| `API_KEY_RATE_LIMIT`          | API requests per minute from one address, refused keys included   | `60`    |
 
 ### Web Server
 
@@ -584,4 +598,5 @@ ______________________________________________________________________
 - [Getting Started](getting-started.md) — Setup, first-run wizard, connecting to UniFi Protect
 - [Web Interface Guide](web-interface.md) — Every page and panel explained
 - **Configuration** (this page)
+- [Clips](clips.md) — Save footage around a trigger, API keys, Home Assistant
 - [Troubleshooting](troubleshooting.md) — Common issues and solutions

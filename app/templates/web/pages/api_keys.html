@@ -1,0 +1,19 @@
+{% extends "layouts/base.html" %}
+{% from "macros/navigation.html" import page_header, tab_nav, section %}
+{% from "macros/buttons.html" import primary %}
+
+{% block title %}API Keys - LuxUPT{% endblock %}
+
+{% block content %}
+{% call page_header("System", "Keys that let Home Assistant and other systems save clips") %}
+    {{ primary("New API Key", icon_name="key", hx_attrs={"hx-get": key_form_url, "hx-target": "#panel-container", "hx-swap": "innerHTML"}) }}
+{% endcall %}
+
+{{ tab_nav(tabs, "api-keys") }}
+
+{% call section("API Keys", "key") %}
+<div id="api-keys-list">
+    {% include "partials/system/api_keys_list.html" %}
+</div>
+{% endcall %}
+{% endblock %}
