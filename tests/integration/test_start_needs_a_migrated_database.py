@@ -5,7 +5,6 @@ there. A database a NEWER build migrated is a rollback, and starts.
 """
 
 import os
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -38,8 +37,13 @@ def _migrate(data_dir: Path, revision: str) -> None:
 
 
 def _stamp(data_dir: Path, revision: str) -> None:
-    with sqlite3.connect(data_dir / "timelapse.db") as conn:
-        conn.execute("UPDATE alembic_version SET version_num = ?", (revision,))
+    script = (
+        "import sqlite3, sys\n"
+        "with sqlite3.connect(sys.argv[1]) as conn:\n"
+        "    conn.execute('UPDATE alembic_version SET version_num = ?', (sys.argv[2],))"
+    )
+    run = _run(data_dir, "-c", script, str(data_dir / "timelapse.db"), revision)
+    assert run.returncode == 0, run.stderr[-2000:]
 
 
 def test_an_empty_database_is_refused_with_the_command_to_run(tmp_path: Path) -> None:

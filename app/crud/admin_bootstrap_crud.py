@@ -128,14 +128,11 @@ async def _end_sessions(db: AsyncSession, user: User) -> None:
 # The cut-off keeps its microseconds as PostgreSQL's timestamptz does; a column that truncates to the
 # second would trust a cookie minted earlier in that second.
 async def _revoke_devices(db: AsyncSession, user: User, at: Stamp) -> None:
-    if "devices_valid_after" not in User.__mapper__.column_attrs:
-        raise RuntimeError(
-            "admin bootstrap: the user model has no mapped `devices_valid_after` column, so a "
-            "password set would revoke no device cookie. Map the column (a nullable aware "
-            "timestamp), or revoke them your app's way in the `_revoke_devices` EDIT THIS region "
-            "of app/crud/admin_bootstrap_crud.py"
-        )
     user.devices_valid_after = at
+    # Stored and read back here, as in `_end_sessions`: the row's `updated_at` is the database's to
+    # set, and the device cookie is made from this row with no database call left to load it.
+    await db.flush()
+    await db.refresh(user)
 
 
 # --- EDIT THIS: end every other credential of this user that acts as them: an API token, an app

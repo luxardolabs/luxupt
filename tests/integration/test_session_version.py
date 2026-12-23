@@ -5,6 +5,7 @@ or name replaces it, so a sequence of edits cannot line a row up with an old tok
 """
 
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -58,7 +59,11 @@ async def test_set_password_replaces_the_version_unpredictably(
     db: AsyncSession, small_version_user: User
 ) -> None:
     await set_password(
-        db, small_version_user, hash_password(NEW_PASSWORD), must_change_password=True
+        db,
+        small_version_user,
+        hash_password(NEW_PASSWORD),
+        must_change_password=True,
+        devices_revoked_at=datetime.now(UTC),
     )
 
     assert small_version_user.session_version > NO_WALK_REACHES
@@ -258,11 +263,19 @@ async def test_each_password_set_draws_a_new_version(
     await user_crud.update_user(db, small_version_user, password=OLD_PASSWORD)
     after_second_admin_set = small_version_user.session_version
     await set_password(
-        db, small_version_user, hash_password(NEW_PASSWORD), must_change_password=True
+        db,
+        small_version_user,
+        hash_password(NEW_PASSWORD),
+        must_change_password=True,
+        devices_revoked_at=datetime.now(UTC),
     )
     after_reset = small_version_user.session_version
     await set_password(
-        db, small_version_user, hash_password(OLD_PASSWORD), must_change_password=False
+        db,
+        small_version_user,
+        hash_password(OLD_PASSWORD),
+        must_change_password=False,
+        devices_revoked_at=datetime.now(UTC),
     )
 
     assert (
