@@ -1,8 +1,8 @@
 """CRUD operations for clip events and clips."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import Select, func, insert, literal, select, update
+from sqlalchemy import Select, exists, func, insert, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
@@ -41,6 +41,7 @@ class CRUDClip:
         event_id: str,
         *,
         end_at: datetime,
+        wanted_until: datetime,
         all_cameras: bool,
         camera_ids: list[str],
     ) -> ClipEvent | None:
@@ -53,6 +54,7 @@ class CRUDClip:
             )
             .values(
                 end_at=end_at,
+                wanted_until=wanted_until,
                 all_cameras=all_cameras,
                 camera_ids=camera_ids,
                 trigger_count=ClipEvent.trigger_count + 1,
@@ -72,19 +74,61 @@ class CRUDClip:
         end_at: datetime,
         all_cameras: bool,
         camera_ids: list[str],
-        max_open: int,
+        now: datetime,
     ) -> ClipEvent | None:
-        """Open an event, unless the caller already has `max_open` recording (then None).
+        """Open an event, unless the caller is at one of its limits (then None).
 
-        The count and the insert are one statement, so no two triggers both take the last place.
+        The limits and the insert are one statement, so no two triggers both take the last place.
+        They are: events recording now, minutes waiting to be saved, and minutes saved in a day.
         """
+        mine = (
+            ClipEvent.api_key_id.is_(None)
+            if api_key_id is None
+            else ClipEvent.api_key_id == api_key_id
+        )
+        # Rounded: a sum of day fractions lands a hair under the limit it has reached.
+        minutes = func.round(
+            func.coalesce(
+                func.sum(
+                    (
+                        func.julianday(ClipEvent.end_at)
+                        - func.julianday(ClipEvent.start_at)
+                    )
+                    * 24
+                    * 60
+                ),
+                0,
+            )
+        )
         recording = (
             select(func.count(ClipEvent.id))
             .where(
-                ClipEvent.api_key_id.is_(None)
-                if api_key_id is None
-                else ClipEvent.api_key_id == api_key_id,
+                mine,
                 ClipEvent.status == ClipEventStatus.RECORDING,
+                ClipEvent.end_at > now,
+            )
+            .scalar_subquery()
+        )
+        waiting = (
+            select(minutes)
+            .where(
+                mine,
+                or_(
+                    ClipEvent.status == ClipEventStatus.RECORDING,
+                    exists().where(
+                        Clip.event_id == ClipEvent.event_id,
+                        Clip.status.in_([ClipStatus.PENDING, ClipStatus.EXPORTING]),
+                    ),
+                ),
+            )
+            .scalar_subquery()
+        )
+        daily = (
+            select(minutes)
+            .where(
+                mine,
+                ClipEvent.status != ClipEventStatus.CANCELLED,
+                ClipEvent.end_at > now - timedelta(days=1),
             )
             .scalar_subquery()
         )
@@ -94,13 +138,18 @@ class CRUDClip:
             "status": ClipEventStatus.RECORDING,
             "start_at": start_at,
             "end_at": end_at,
+            "wanted_until": end_at,
             "all_cameras": all_cameras,
             "camera_ids": camera_ids,
         }
         columns = ClipEvent.__table__.c
         row = select(
             *(literal(value, columns[name].type) for name, value in values.items())
-        ).where(recording < max_open)
+        ).where(
+            recording < config.CLIP_MAX_OPEN_EVENTS,
+            waiting < config.CLIP_MAX_WAITING_MINUTES,
+            daily < config.CLIP_MAX_DAILY_MINUTES,
+        )
         result = await db.execute(
             insert(ClipEvent).from_select(list(values), row).returning(ClipEvent)
         )
@@ -111,6 +160,28 @@ class CRUDClip:
         await db.flush()
         await db.refresh(event)
         return event
+
+    async def cancel_recording(
+        self, db: AsyncSession, api_key_id: int, now: datetime
+    ) -> int:
+        """Cancel every event a key still has recording. Returns how many.
+
+        One whose window has passed is over: its footage is kept, but it does not continue."""
+        mine = (
+            ClipEvent.api_key_id == api_key_id,
+            ClipEvent.status == ClipEventStatus.RECORDING,
+        )
+        await db.execute(
+            update(ClipEvent)
+            .where(*mine, ClipEvent.end_at <= now)
+            .values(wanted_until=ClipEvent.end_at)
+        )
+        return await execute_rowcount(
+            db,
+            update(ClipEvent)
+            .where(*mine, ClipEvent.end_at > now)
+            .values(status=ClipEventStatus.CANCELLED),
+        )
 
     async def list_events(
         self,
@@ -152,10 +223,12 @@ class CRUDClip:
     async def cameras_by_id(
         self, db: AsyncSession, camera_ids: list[str] | None
     ) -> list[Camera]:
-        """The known cameras among these ids, or every one when None."""
+        """The known cameras among these ids, or every enabled one when None."""
         query = select(Camera).order_by(Camera.name)
         if camera_ids is not None:
             query = query.where(Camera.camera_id.in_(camera_ids))
+        else:
+            query = query.where(Camera.is_active.is_(True))
         # unbounded-reads: the cameras of one Protect console (added 2026-12-23)
         result = await db.execute(query)
         return list(result.scalars().all())

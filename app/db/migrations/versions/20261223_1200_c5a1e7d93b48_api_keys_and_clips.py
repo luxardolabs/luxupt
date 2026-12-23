@@ -55,6 +55,7 @@ def upgrade() -> None:
         sa.Column("status", sa.String(32), nullable=False),
         sa.Column("start_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("end_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("wanted_until", sa.DateTime(timezone=True), nullable=False),
         sa.Column("trigger_count", sa.Integer(), nullable=False),
         sa.Column(
             "all_cameras", sa.Boolean(), nullable=False, server_default=sa.false()

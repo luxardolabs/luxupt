@@ -7,6 +7,7 @@ Protect's recordings, and a clip caught mid-export goes back in the queue.
 
 import asyncio
 import logging
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -25,7 +26,9 @@ logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 5
 PRUNE_INTERVAL = timedelta(hours=1)
-RETRY_BASE = timedelta(seconds=30)
+# The wait after each failed attempt; the last repeats. Together most of a day, so a Protect update,
+# a restart or a storage outage delays a clip instead of losing it.
+RETRY_MINUTES = (1, 5, 15, 60, 180, 360, 720)
 # Protect answers a stretch it holds no footage for with a tiny, empty file.
 MIN_CLIP_BYTES = 300
 
@@ -35,10 +38,10 @@ class ClipExportError(Exception):
 
 
 def clip_file(export: ClipExport) -> Path:
-    """Where a clip is saved: by local date and camera, never by anything a caller sent."""
+    """Where a clip is saved, relative to the clip folder: by local date and camera, never by anything a caller sent."""
     started = to_display(export.start_at)
     name = f"{export.camera_safe_name}_{started:%Y%m%d_%H%M%S}_{export.clip_id[:8]}.mp4"
-    return config.CLIP_OUTPUT_PATH / f"{started:%Y/%m/%d}" / name
+    return Path(f"{started:%Y/%m/%d}") / name
 
 
 class ClipService:
@@ -47,23 +50,28 @@ class ClipService:
     def __init__(self) -> None:
         self.running = False
         self._pruned_at: datetime | None = None
+        self._requeued = False
+        # One signed-in client for as long as the credentials stand: Protect limits logins.
+        self._client: ProtectClient | None = None
+        self._credentials: tuple[str, str, str, bool] | None = None
 
     async def start(self) -> None:
         """Run until stopped."""
         self.running = True
-        async with get_db_context() as db:
-            requeued = await clip_crud.requeue_interrupted(db)
-        logger.info("Clip service started", extra={"requeued": requeued})
-        while self.running:
-            try:
-                worked = await self.run_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Clip service error")
-                worked = False
-            if not worked:
-                await asyncio.sleep(POLL_SECONDS)
+        logger.info("Clip service started")
+        try:
+            while self.running:
+                try:
+                    worked = await self.run_once()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("Clip service error")
+                    worked = False
+                if not worked:
+                    await asyncio.sleep(POLL_SECONDS)
+        finally:
+            await self._close_client()
 
     async def stop(self) -> None:
         """Stop after the current step."""
@@ -73,6 +81,11 @@ class ClipService:
     async def run_once(self) -> bool:
         """Close due events and export at most one clip. True when a clip was attempted."""
         now = datetime.now(UTC)
+        if not self._requeued:
+            # Once, before the first claim: only a restart leaves a clip mid-export.
+            async with get_db_context() as db:
+                await clip_crud.requeue_interrupted(db)
+            self._requeued = True
         async with get_db_context() as db:
             await ClipCoreService(db).close_due(now)
         if self._pruned_at is None or now - self._pruned_at > PRUNE_INTERVAL:
@@ -89,7 +102,8 @@ class ClipService:
 
     async def _export(self, export: ClipExport) -> None:
         """Export one claimed clip and record how it went."""
-        target = clip_file(export)
+        file_path = clip_file(export)
+        target = config.CLIP_OUTPUT_PATH / file_path
         partial = target.with_suffix(".part")
         try:
             await self._download(export, partial)
@@ -98,14 +112,16 @@ class ClipService:
                 raise ClipExportError("Protect has no footage for this time")
             await asyncio.to_thread(partial.replace, target)
         except Exception as exc:
-            await async_fs.path_unlink(partial, missing_ok=True)
+            # The disk may be what failed: the clean-up must not stop the failure being recorded.
+            with suppress(OSError):
+                await async_fs.path_unlink(partial, missing_ok=True)
             await self._record_failure(export, exc)
             return
         async with get_db_context() as db:
             saved = await clip_crud.finish(
                 db,
                 export.clip_id,
-                file_path=str(target),
+                file_path=str(file_path),
                 file_size=stat.st_size,
                 completed_at=datetime.now(UTC),
             )
@@ -118,22 +134,36 @@ class ClipService:
 
     async def _download(self, export: ClipExport, partial: Path) -> None:
         """Stream the recording to `partial`, bounded in time."""
-        base_url, username, password, verify_ssl = await read_protect_credentials()
-        if not (base_url and username and password):
-            raise ClipExportError("Protect username and password are not set")
-        async with (
-            asyncio.timeout(config.CLIP_EXPORT_TIMEOUT_SECONDS),
-            ProtectClient(
-                base_url, username, password, verify_ssl=verify_ssl
-            ) as client,
-        ):
+        client = await self._protect()
+        async with asyncio.timeout(config.CLIP_EXPORT_TIMEOUT_SECONDS):
             await client.historical_video(
                 export.camera_id, export.start_at, export.end_at, partial
             )
 
+    async def _protect(self) -> ProtectClient:
+        """The signed-in client, replaced when the credentials change."""
+        credentials = await read_protect_credentials()
+        base_url, username, password, verify_ssl = credentials
+        if not (base_url and username and password):
+            raise ClipExportError("Protect username and password are not set")
+        if self._client is None or credentials != self._credentials:
+            await self._close_client()
+            self._client = ProtectClient(
+                base_url, username, password, verify_ssl=verify_ssl
+            )
+            self._credentials = credentials
+        return self._client
+
+    async def _close_client(self) -> None:
+        """Close the client's connections, if it has any."""
+        if self._client is not None:
+            await self._client.close()
+            self._client = None
+
     async def _record_failure(self, export: ClipExport, exc: Exception) -> None:
         """Queue another attempt, or mark the clip failed after the last one."""
         last = export.attempts >= config.CLIP_MAX_ATTEMPTS
+        wait = RETRY_MINUTES[min(export.attempts, len(RETRY_MINUTES)) - 1]
         if isinstance(exc, ClipExportError):
             error = str(exc)
         elif isinstance(exc, TimeoutError):
@@ -151,6 +181,5 @@ class ClipService:
                 export.clip_id,
                 status=ClipStatus.FAILED if last else ClipStatus.PENDING,
                 error=error,
-                next_attempt_at=datetime.now(UTC)
-                + RETRY_BASE * 2 ** (export.attempts - 1),
+                next_attempt_at=datetime.now(UTC) + timedelta(minutes=wait),
             )

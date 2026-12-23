@@ -29,11 +29,15 @@ def is_safe_thumbnail_path(file_path: str | None) -> bool:
     return _is_safe_path(file_path, config.THUMBNAIL_CACHE_PATH)
 
 
-def is_safe_clip_path(file_path: str | None) -> bool:
-    """Check if a path is safely within the clip output directory."""
+def saved_clip_path(file_path: str | None) -> Path | None:
+    """A clip's file on disk, or None when it is not inside the clip folder.
+
+    The stored path is relative to that folder, so the folder can be moved with its files.
+    """
     if not file_path:
-        return False
-    return _is_safe_path(file_path, config.CLIP_OUTPUT_PATH)
+        return None
+    saved = config.CLIP_OUTPUT_PATH / file_path
+    return saved if _is_safe_path(str(saved), config.CLIP_OUTPUT_PATH) else None
 
 
 def _is_safe_path(file_path: str, allowed_base: Path) -> bool:

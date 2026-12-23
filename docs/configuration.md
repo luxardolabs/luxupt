@@ -105,6 +105,8 @@ That second part is not cosmetic. Images and videos are filed in folders by date
 
 ### Clips
 
+If you mount each folder separately ([tiered storage](#tiered-storage-nvme--hddnas)) and are upgrading from a version without clips, add a mount for clips and set `CLIP_OUTPUT_PATH` first. Without one, clips are lost when the container is recreated. To move the clip folder later, stop the container, move the files, then change the setting.
+
 | Variable                      | Description                                                       | Default |
 | ----------------------------- | ----------------------------------------------------------------- | ------- |
 | `CLIP_RETENTION_DAYS`         | Days a clip is kept; `0` keeps every clip                         | `90`    |
@@ -112,9 +114,11 @@ That second part is not cosmetic. Images and videos are filed in folders by date
 | `CLIP_DEFAULT_PAST_MINUTES`   | Minutes saved before a trigger that does not say                  | `5`     |
 | `CLIP_DEFAULT_FUTURE_MINUTES` | Minutes saved after a trigger that does not say                   | `5`     |
 | `CLIP_MAX_OPEN_EVENTS`        | Events one API key may have recording at once                     | `10`    |
-| `CLIP_MAX_ATTEMPTS`           | Tries before a clip is marked failed                              | `5`     |
+| `CLIP_MAX_WAITING_MINUTES`    | Minutes of footage one key may have waiting to be saved           | `600`   |
+| `CLIP_MAX_DAILY_MINUTES`      | Minutes of footage one key may save in 24 hours                   | `1440`  |
+| `CLIP_MAX_ATTEMPTS`           | Tries, over most of a day, before a clip is marked failed         | `8`     |
 | `CLIP_EXPORT_TIMEOUT_SECONDS` | Longest one download from Protect may take                        | `900`   |
-| `API_KEY_RATE_LIMIT`          | API requests per minute from one address, refused keys included   | `60`    |
+| `API_KEY_RATE_LIMIT`          | API requests per minute from one address, and with one key        | `60`    |
 
 ### Web Server
 
@@ -222,6 +226,8 @@ LuxUPT automatically detects HTTPS when running behind a proxy by reading standa
 | `X-Forwarded-Proto` | Detects if original request was HTTPS |
 | `X-Forwarded-For`   | Gets real client IP                   |
 | `X-Real-IP`         | Alternative for client IP             |
+
+LuxUPT believes these headers by default, so only your proxy should be able to reach its port. When the proxy runs on the same machine, publish the port to that machine only: `"127.0.0.1:8080:8080"`. If clients connect to LuxUPT directly, set `WEB_TRUST_PROXY_HEADERS: "false"`, or anyone can send a false address and avoid the sign-in limit.
 
 The sign-in slows down each address that guesses wrong. For that it needs each visitor's own address, so tell LuxUPT which proxy to believe. With the proxy on the same machine as LuxUPT, give the container network a fixed range, publish the port to that machine only, and name the network's gateway, which is the address your proxy arrives from:
 
@@ -423,12 +429,15 @@ services:
       - /mnt/nvme/luxupt/thumbnails:/app/luxupt/thumbnails
       # Archival videos on HDD/NAS (large files, kept long-term)
       - /mnt/nas/luxupt/videos:/app/luxupt/videos
+      # Saved clips on HDD/NAS
+      - /mnt/nas/luxupt/clips:/app/luxupt/clips
     environment:
       TZ: America/Chicago
       DATABASE_DIR: "/app/luxupt/data"
       IMAGE_OUTPUT_PATH: "/app/luxupt/images"
       VIDEO_OUTPUT_PATH: "/app/luxupt/videos"
       THUMBNAIL_CACHE_PATH: "/app/luxupt/thumbnails"
+      CLIP_OUTPUT_PATH: "/app/luxupt/clips"
 ```
 
 Each path is independently configurable — mount each to whatever storage tier makes sense for your hardware.
@@ -445,6 +454,7 @@ Each path is independently configurable — mount each to whatever storage tier 
 
    # HDD/NAS storage
    mkdir -p /mnt/nas/luxupt/videos
+   mkdir -p /mnt/nas/luxupt/clips
    ```
 
 1. Set ownership to uid 1000 (the container runs as `appuser` with uid 1000):

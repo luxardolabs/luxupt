@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from app.api.deps import ApiKeyDep, ClipServiceDep
+from app.api.deps import ApiKeyDep, ClipServiceDep, KeyFirstRoute
 from app.schemas.clip_schema import (
     ClipCancel,
     ClipEventList,
@@ -19,7 +19,7 @@ from app.services.core.clip_core_service import (
     TooManyEventsError,
 )
 
-router = APIRouter(tags=["clip-events"])
+router = APIRouter(tags=["clip-events"], route_class=KeyFirstRoute)
 
 
 @router.post(

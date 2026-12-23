@@ -47,6 +47,9 @@ class ClipEvent(Base, TimestampMixin):
     )
     start_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
     end_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    # How long footage is still wanted. Past `end_at` when repeat triggers outgrew the longest
+    # event: closing this one then opens another from where it ended.
+    wanted_until: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
     trigger_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     all_cameras: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False

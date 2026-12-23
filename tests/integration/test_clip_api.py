@@ -11,10 +11,10 @@ from app.core import config
 from app.models.api_key_model import ApiKey
 from app.models.camera_model import Camera
 from app.models.clip_model import Clip, ClipEvent
-from app.models.enum_model import ClipEventStatus
+from app.models.enum_model import ClipEventStatus, ClipStatus
 from app.schemas.clip_schema import ClipTrigger
 from app.services.core.api_key_core_service import ApiKeyCoreService
-from app.services.core.clip_core_service import ClipCoreService
+from app.services.core.clip_core_service import ClipCoreService, TooManyEventsError
 from app.web.main import app
 
 URL = "/api/v1/clip-events"
@@ -123,10 +123,11 @@ async def test_the_secret_is_not_stored(db: AsyncSession) -> None:
 async def test_guessing_keys_is_rate_limited_across_routes(client: AsyncClient) -> None:
     for i in range(config.API_KEY_RATE_LIMIT):
         url = URL if i % 2 else f"{URL}/cancel"
-        response = await client.post(url, json={"identifier": "x"})
+        guess = {"Authorization": f"Bearer luxupt_{i:012x}_guess"}
+        response = await client.post(url, headers=guess, json={"identifier": "x"})
         assert response.status_code == 401
 
-    refused = await client.post(URL, json={"identifier": "x"})
+    refused = await client.post(URL, headers=guess, json={"identifier": "x"})
 
     assert refused.status_code == 429
     assert refused.json()["error"] == "TOO_MANY_REQUESTS"
@@ -195,11 +196,18 @@ async def test_a_stuck_button_cannot_run_all_day(
     start = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
     press = ClipTrigger(identifier="stuck", past_minutes=5, future_minutes=5)
     for minute in range(24 * 60):
-        await service.trigger(None, press, now=start + timedelta(minutes=minute))
+        try:
+            await service.trigger(None, press, now=start + timedelta(minutes=minute))
+        except TooManyEventsError:
+            continue
 
     events = list((await db.execute(select(ClipEvent))).scalars())
     longest = max(e.end_at - e.start_at for e in events)
     assert longest <= timedelta(minutes=config.CLIP_MAX_MINUTES)
+    total = sum(((e.end_at - e.start_at) for e in events), timedelta())
+    # The last event may pass the limit by its own length.
+    allowed = config.CLIP_MAX_WAITING_MINUTES + config.CLIP_MAX_MINUTES
+    assert total <= timedelta(minutes=allowed)
 
 
 async def test_a_repeat_without_cameras_keeps_the_original_ones(
@@ -355,3 +363,59 @@ async def test_a_trigger_for_no_time_at_all_is_refused(
     )
 
     assert response.status_code == 400
+
+
+async def test_repeat_presses_for_a_long_future_do_not_make_tiny_clips(
+    db: AsyncSession, cameras: None
+) -> None:
+    service = ClipCoreService(db)
+    start = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    press = ClipTrigger(identifier="long", past_minutes=0, future_minutes=60)
+    for second in range(30):
+        await service.trigger(None, press, now=start + timedelta(seconds=second))
+    await service.close_due(start + timedelta(hours=5))
+
+    clips = [
+        c for c in (await db.execute(select(Clip))).scalars() if c.camera_id == DOOR
+    ]
+    assert len(clips) == 2
+    assert clips[0].end_at == clips[1].start_at
+    assert clips[1].end_at == start + timedelta(minutes=60, seconds=29)
+
+
+async def test_a_long_event_keeps_its_cameras_when_it_continues(
+    db: AsyncSession, cameras: None
+) -> None:
+    service = ClipCoreService(db)
+    start = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    for minute in range(0, 90, 4):
+        press = ClipTrigger(identifier="d", cameras=[DOOR] if minute == 0 else None)
+        await service.trigger(None, press, now=start + timedelta(minutes=minute))
+    await service.close_due(start + timedelta(hours=5))
+
+    clips = list((await db.execute(select(Clip).order_by(Clip.id))).scalars())
+    assert {c.camera_id for c in clips} == {DOOR}
+    assert clips[0].start_at == start - timedelta(minutes=5)
+    assert clips[-1].end_at == start + timedelta(minutes=93)
+    for before, after in zip(clips, clips[1:], strict=False):
+        assert before.end_at == after.start_at
+
+
+async def test_a_day_of_footage_is_the_most_one_key_saves(
+    db: AsyncSession, cameras: None
+) -> None:
+    service = ClipCoreService(db)
+    now = datetime.now(UTC)
+    whole_hour = ClipTrigger(identifier="x", past_minutes=60, future_minutes=0)
+    refused = 0
+    for _ in range(40):
+        try:
+            await service.trigger(None, whole_hour, now=now)
+        except TooManyEventsError:
+            refused += 1
+        await service.close_due(now)
+        for clip in (await db.execute(select(Clip))).scalars():
+            clip.status = ClipStatus.COMPLETED
+        await db.flush()
+
+    assert refused == 40 - config.CLIP_MAX_DAILY_MINUTES // 60

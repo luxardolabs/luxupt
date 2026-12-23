@@ -32,10 +32,13 @@ async def clip(
         identifier="<b>door</b>",
         start_at=now,
         end_at=now,
+        wanted_until=now,
         status=ClipEventStatus.CLOSED,
     )
     db.add(event)
-    db.add(ClipEvent(identifier="still-going", start_at=now, end_at=now))
+    db.add(
+        ClipEvent(identifier="still-going", start_at=now, end_at=now, wanted_until=now)
+    )
     await db.flush()
     row = Clip(
         event_id=event.event_id,

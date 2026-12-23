@@ -255,6 +255,14 @@ class ProtectClient:
                     raise ProtectRequestError(
                         f"video/export failed for {camera_id}: HTTP {resp.status_code} - {body[:200]!r}"
                     )
+                elif resp.headers.get("content-type", "").startswith(
+                    ("text/", "application/json")
+                ):
+                    # A page (an update notice, a sign-in form) answered with a 200.
+                    raise ProtectRequestError(
+                        f"video/export for {camera_id} answered "
+                        f"{resp.headers['content-type']!r}, not video"
+                    )
                 else:
                     await self._stream_to_file(
                         resp, output_path, chunk_size, progress_callback

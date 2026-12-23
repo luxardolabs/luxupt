@@ -73,6 +73,7 @@ class ClipEventRead(BaseModel):
     status: ClipEventStatus
     start_at: datetime
     end_at: datetime
+    wanted_until: datetime
     trigger_count: int
     all_cameras: bool
     camera_ids: list[str]

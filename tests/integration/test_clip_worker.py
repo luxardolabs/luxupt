@@ -66,8 +66,10 @@ def _breaks_midway(path: Path) -> None:
 
 
 def _files(folder: Path) -> dict[Path, bytes]:
-    """Every file under a folder, with its content."""
-    return {p.resolve(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    """Every file under a folder, by its path in it, with its content."""
+    return {
+        p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()
+    }
 
 
 async def _ended_event(db: AsyncSession, identifier: str = "door") -> None:
@@ -78,6 +80,7 @@ async def _ended_event(db: AsyncSession, identifier: str = "door") -> None:
             identifier=identifier,
             start_at=ended - timedelta(minutes=10),
             end_at=ended,
+            wanted_until=ended,
             all_cameras=True,
         )
     )
@@ -101,9 +104,7 @@ async def test_an_event_that_ended_while_the_app_was_down_is_still_saved(
     clip = await _clip(db)
     assert clip.status == ClipStatus.COMPLETED
     assert clip.file_size == len(VIDEO)
-    assert {str(p): data for p, data in _files(tmp_path).items()} == {
-        clip.file_path: VIDEO
-    }
+    assert _files(tmp_path) == {Path(str(clip.file_path)): VIDEO}
 
 
 async def test_the_identifier_never_reaches_the_file_path(
@@ -165,7 +166,11 @@ async def test_old_clips_are_deleted_with_their_files(
 ) -> None:
     old = datetime.now(UTC) - timedelta(days=config.CLIP_RETENTION_DAYS + 1)
     event = ClipEvent(
-        identifier="old", start_at=old, end_at=old, status=ClipEventStatus.CLOSED
+        identifier="old",
+        start_at=old,
+        end_at=old,
+        wanted_until=old,
+        status=ClipEventStatus.CLOSED,
     )
     db.add(event)
     await db.flush()

@@ -8,7 +8,6 @@ so a restart in between loses nothing.
 
 import logging
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +24,8 @@ from app.schemas.clip_schema import (
     ClipRead,
     ClipTrigger,
 )
-from app.services.core._path_security import is_safe_clip_path
+from app.services.core._path_security import saved_clip_path
+from app.utils.async_fs import remove_file
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +65,13 @@ class ClipCoreService:
     ) -> tuple[bool, list[str]]:
         """(every camera, the camera ids) a trigger asks for, held to what the key allows."""
         if trigger.cameras is None or trigger.cameras == "all":
-            if key is None or key.all_cameras:
-                return True, []
-            return False, list(key.camera_ids)
+            every = key is None or key.all_cameras
+            covered = await clip_crud.cameras_by_id(
+                self.db, None if key is None or every else key.camera_ids
+            )
+            if not covered:
+                raise UnknownCameraError("There is no camera to save footage from")
+            return every, [] if every else [c.camera_id for c in covered]
         wanted = list(dict.fromkeys(trigger.cameras))
         # The key first: a refused caller is not told which other cameras exist.
         if key is not None and not all(key.allows(c) for c in wanted):
@@ -89,32 +93,64 @@ class ClipCoreService:
         future = config.CLIP_DEFAULT_FUTURE_MINUTES if future is None else future
         if past == 0 and future == 0:
             raise EmptyWindowError("past_minutes and future_minutes are both 0")
-        event = await clip_crud.get_recording_for_update(
-            self.db, api_key_id=api_key_id, identifier=trigger.identifier
-        )
-        if event is not None and event.end_at <= now:
-            # Its window passed before the worker closed it: this trigger is a new event.
-            await self.close(event)
-            event = None
+        event = await self._recording(api_key_id, trigger.identifier, now)
         if event is not None:
-            return await self._extend(
-                event, key, trigger, now + timedelta(minutes=future)
-            )
+            return await self._extend(event, key, trigger, now, future)
 
         all_cameras, camera_ids = await self._resolve_cameras(key, trigger)
-        start_at = now - timedelta(minutes=past)
+        # The trigger is always inside the window: a long past gives way before the future does.
+        longest = timedelta(minutes=config.CLIP_MAX_MINUTES)
+        end_at = now + min(timedelta(minutes=future), longest)
+        return await self._open(
+            api_key_id=api_key_id,
+            identifier=trigger.identifier,
+            start_at=max(now - timedelta(minutes=past), end_at - longest),
+            end_at=end_at,
+            all_cameras=all_cameras,
+            camera_ids=camera_ids,
+            now=now,
+        )
+
+    async def _recording(
+        self, api_key_id: int | None, identifier: str, now: datetime
+    ) -> ClipEvent | None:
+        """The caller's event recording at `now`, closing any whose window has passed first."""
+        event = await clip_crud.get_recording_for_update(
+            self.db, api_key_id=api_key_id, identifier=identifier
+        )
+        while event is not None and event.end_at <= now:
+            await self.close(event, now)
+            event = await clip_crud.get_recording_for_update(
+                self.db, api_key_id=api_key_id, identifier=identifier
+            )
+        return event
+
+    async def _open(
+        self,
+        *,
+        api_key_id: int | None,
+        identifier: str,
+        start_at: datetime,
+        end_at: datetime,
+        all_cameras: bool,
+        camera_ids: list[str],
+        now: datetime,
+    ) -> ClipEventRead:
+        """Store a new event, or refuse it at one of the caller's limits."""
         event = await clip_crud.open_event(
             self.db,
             api_key_id=api_key_id,
-            identifier=trigger.identifier,
+            identifier=identifier,
             start_at=start_at,
-            end_at=self._capped(start_at, now + timedelta(minutes=future)),
+            end_at=end_at,
             all_cameras=all_cameras,
             camera_ids=camera_ids,
-            max_open=config.CLIP_MAX_OPEN_EVENTS,
+            now=now,
         )
         if event is None:
-            raise TooManyEventsError("Too many events are recording already")
+            raise TooManyEventsError(
+                "Too many events are recording, waiting to be saved, or were saved today"
+            )
         logger.info("Clip event opened", extra={"event_id": event.event_id})
         return ClipEventRead.model_validate(event)
 
@@ -123,9 +159,17 @@ class ClipCoreService:
         event: ClipEvent,
         key: ApiKeyRead | None,
         trigger: ClipTrigger,
-        end_at: datetime,
+        now: datetime,
+        future: int,
     ) -> ClipEventRead:
-        """Move an event's end out, never in, and add any cameras the trigger names."""
+        """Move an event's end out, never in, and add any cameras the trigger names.
+
+        One that would outgrow the longest event ends there and `close` opens another from that
+        moment, so no minute the trigger asked for is dropped.
+        """
+        longest = timedelta(minutes=config.CLIP_MAX_MINUTES)
+        asked = now + min(timedelta(minutes=future), longest)
+        wanted_until = max(event.wanted_until, asked)
         all_cameras, camera_ids = event.all_cameras, list(event.camera_ids)
         if trigger.cameras is not None:
             more_all, more_ids = await self._resolve_cameras(key, trigger)
@@ -136,7 +180,8 @@ class ClipCoreService:
         extended = await clip_crud.extend_event(
             self.db,
             event.event_id,
-            end_at=max(event.end_at, self._capped(event.start_at, end_at)),
+            end_at=min(wanted_until, event.start_at + longest),
+            wanted_until=wanted_until,
             all_cameras=all_cameras,
             camera_ids=camera_ids,
         )
@@ -151,17 +196,14 @@ class ClipCoreService:
         )
         return ClipEventRead.model_validate(extended)
 
-    @staticmethod
-    def _capped(start_at: datetime, end_at: datetime) -> datetime:
-        """The end, held to the longest an event may be."""
-        return min(end_at, start_at + timedelta(minutes=config.CLIP_MAX_MINUTES))
-
     async def cancel(
         self, key: ApiKeyRead | None, identifier: str
     ) -> ClipEventRead | None:
-        """Cancel the caller's recording event; None when there is none."""
-        event = await clip_crud.get_recording_for_update(
-            self.db, api_key_id=key.id if key else None, identifier=identifier
+        """Cancel the caller's recording event; None when there is none.
+
+        One whose window has passed is over, not recording: its footage is saved."""
+        event = await self._recording(
+            key.id if key else None, identifier, datetime.now(UTC)
         )
         if event is None:
             return None
@@ -170,8 +212,10 @@ class ClipCoreService:
         logger.info("Clip event cancelled", extra={"event_id": event.event_id})
         return ClipEventRead.model_validate(event)
 
-    async def close(self, event: ClipEvent) -> int:
-        """End an event's window and queue one clip per camera. Returns how many."""
+    async def close(self, event: ClipEvent, now: datetime) -> int:
+        """End an event's window and queue one clip per camera. Returns how many.
+
+        Footage wanted past the end is a new event from there, within the caller's limits."""
         cameras = await clip_crud.cameras_by_id(
             self.db, None if event.all_cameras else event.camera_ids
         )
@@ -194,14 +238,33 @@ class ClipCoreService:
             "Clip event closed",
             extra={"event_id": event.event_id, "clips": len(clips)},
         )
+        if event.wanted_until > event.end_at:
+            try:
+                await self._open(
+                    api_key_id=event.api_key_id,
+                    identifier=event.identifier,
+                    start_at=event.end_at,
+                    end_at=event.wanted_until,
+                    all_cameras=event.all_cameras,
+                    camera_ids=event.camera_ids,
+                    now=now,
+                )
+            except TooManyEventsError:
+                logger.warning(
+                    "Clip event not continued: the caller is at a limit",
+                    extra={"event_id": event.event_id},
+                )
         return len(clips)
 
     async def close_due(self, now: datetime) -> int:
         """Close every event whose window has passed. Returns how many."""
-        due = await clip_crud.list_due_events(self.db, now)
-        for event in due:
-            await self.close(event)
-        return len(due)
+        closed = 0
+        # Until none is left: closing one may open its continuation, which may be over too.
+        while due := await clip_crud.list_due_events(self.db, now):
+            for event in due:
+                await self.close(event, now)
+            closed += len(due)
+        return closed
 
     async def answers(
         self, key: ApiKeyRead, identifier: str | None = None
@@ -224,14 +287,15 @@ class ClipCoreService:
         event: ClipEventRead, clips: list[ClipRead] | None = None
     ) -> ClipEventOut:
         """One event as the API answers it."""
-        remaining = (event.end_at - datetime.now(UTC)).total_seconds()
         recording = event.status == ClipEventStatus.RECORDING
+        end_at = event.wanted_until if recording else event.end_at
+        remaining = (end_at - datetime.now(UTC)).total_seconds()
         return ClipEventOut(
             event_id=event.event_id,
             identifier=event.identifier,
             status=event.status,
             start_at=event.start_at,
-            end_at=event.end_at,
+            end_at=end_at,
             remaining_seconds=max(0, int(remaining)) if recording else 0,
             trigger_count=event.trigger_count,
             cameras="all" if event.all_cameras else event.camera_ids,
@@ -283,11 +347,10 @@ class ClipCoreService:
         clip = await clip_crud.get_clip(self.db, clip_id)
         if clip is None or clip.status == ClipStatus.EXPORTING:
             return False
-        file_path = clip.file_path
+        saved = saved_clip_path(clip.file_path)
         await clip_crud.delete_clip(self.db, clip)
-        if file_path is not None and is_safe_clip_path(file_path):
-            saved = Path(file_path)
-            after_commit(self.db, lambda: saved.unlink(missing_ok=True))
+        if saved is not None:
+            after_commit(self.db, lambda: remove_file(saved))
         return True
 
     async def prune(self, now: datetime) -> int:

@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.api_key_crud import api_key_crud
+from app.crud.clip_crud import clip_crud
 from app.schemas.api_key_schema import ApiKeyCreate, ApiKeyRead
 
 logger = logging.getLogger(__name__)
@@ -72,9 +73,15 @@ class ApiKeyCoreService:
         ]
 
     async def revoke(self, api_key_id: int) -> ApiKeyRead | None:
-        """Stop a key working at once."""
+        """Stop a key working at once, and cancel what it still has recording."""
         row = await api_key_crud.revoke(self.db, api_key_id)
         if row is None:
             return None
-        logger.info("API key revoked", extra={"key_prefix": row.key_prefix})
+        cancelled = await clip_crud.cancel_recording(
+            self.db, api_key_id, datetime.now(UTC)
+        )
+        logger.info(
+            "API key revoked",
+            extra={"key_prefix": row.key_prefix, "events_cancelled": cancelled},
+        )
         return ApiKeyRead.model_validate(row)

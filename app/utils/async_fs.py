@@ -1,8 +1,11 @@
 """Async wrappers for blocking filesystem operations."""
 
 import asyncio
+import logging
 import os
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 async def path_exists(p: Path) -> bool:
@@ -56,3 +59,14 @@ async def file_exists_and_size(path: str) -> tuple[bool, int]:
         return False, 0
 
     return await asyncio.to_thread(_check)
+
+
+def remove_file(path: Path) -> None:
+    """Delete a file whose row is gone, for `after_commit`, which is synchronous.
+
+    One that cannot be deleted is logged, so it does not stop the others queued with it.
+    """
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.exception("Could not delete a file", extra={"path": str(path)})

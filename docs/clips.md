@@ -8,12 +8,14 @@ LuxUPT needs a Protect username and password for this (Cameras, Fetch Settings),
 
 - A trigger opens an event from 5 minutes before it to 5 minutes after it. Both are yours to set.
 - Another trigger with the same `identifier`, while the event is recording, moves its end to 5 minutes after that trigger. Pressing a button three times gives one longer clip, not three.
-- An event is at most 60 minutes long, however often it is triggered. The next trigger starts a new event.
-- About a minute after the event ends, LuxUPT saves one video per camera. A failed export is tried again, and one that keeps failing is shown as failed on the Clips page.
+- One video is at most 60 minutes long. If triggers keep coming, the event continues in a second video from the moment the first ends.
+- A repeat trigger moves only the end. `past_minutes` counts on the first one.
+- One key saves at most 24 hours of footage a day, with at most 10 hours waiting to be saved. Past that, triggers are refused with a 409.
+- About a minute after the event ends, LuxUPT saves one video per camera. A failed export is tried again for most of a day, so a Protect update or restart only delays it. One that still fails is shown as failed on the Clips page.
 
 ## Create an API key
 
-An administrator creates keys under System, API Keys. Give each system its own key, limited to the cameras it needs. The key is shown once. Revoking it stops it at once.
+An administrator creates keys under System, API Keys. Give each system its own key, limited to the cameras it needs. The key is shown once. Revoking it stops it at once and cancels any event it still has recording.
 
 Send it with every request:
 
@@ -77,16 +79,16 @@ The request body is the same. Change the address and add the `authorization` hea
 | `POST /api/v1/clip-events/cancel` | `identifier`                                              | Cancels the recording event; nothing is saved    |
 | `GET /api/v1/clip-events`         | `identifier` (optional)                                   | This key's recent events, and how each clip went |
 
-Only `identifier` is required. `cameras` is a list of camera ids, or `"all"` for every camera the key covers. A key sees, extends and cancels only the events it opened.
+Only `identifier` is required. `cameras` is a list of camera ids, or `"all"` for every enabled camera the key covers. A key sees, extends and cancels only the events it opened.
 
 A success is `{"data": ...}`. An error is `{"error": "<CODE>", "message": "..."}`:
 
-| Status | Means                                                         |
-| ------ | ------------------------------------------------------------- |
-| 400    | A camera does not exist, or the trigger covers no time at all |
-| 401    | The key is missing, wrong or revoked                          |
-| 403    | The key does not cover one of those cameras                   |
-| 404    | Nothing is recording under that name to cancel                |
-| 409    | The key already has too many events recording                 |
-| 422    | A field is missing or out of range                            |
-| 429    | Too many requests; try again in a minute                      |
+| Status | Means                                                                              |
+| ------ | ---------------------------------------------------------------------------------- |
+| 400    | A camera does not exist, the key has no camera left, or the trigger covers no time |
+| 401    | The key is missing, wrong or revoked                                               |
+| 403    | The key does not cover one of those cameras                                        |
+| 404    | Nothing is recording under that name to cancel                                     |
+| 409    | The key is at its limit of events or footage                                       |
+| 422    | A field is missing or out of range                                                 |
+| 429    | Too many requests; try again in a minute                                           |
