@@ -88,6 +88,7 @@ class ClipsViewService:
             "retention_days": config.CLIP_RETENTION_DAYS,
             "list_url": str(self.path("clips.clips_list_partial")),
             "create_url": str(self.path("clips.create_clip_panel")),
+            "setup_url": f"{self.path('api_keys.keys_page')}#home-assistant",
         }
 
     async def _camera_options(self) -> list[dict[str, str]]:

@@ -1,0 +1,97 @@
+{# How Home Assistant saves clips, with this install's address and cameras filled in. The blocks are
+   the ones in docs/clips.md, held the same by a test. #}
+{% from "macros/navigation.html" import section %}
+{% from "macros/surfaces.html" import copy_block, page_address %}
+{% from "macros/tables.html" import data_table %}
+
+<div id="home-assistant" class="scroll-mt-20">
+{% call section("Set Up Home Assistant", "home") %}
+<p class="mb-6 max-w-3xl text-sm text-surface-200">When a doorbell or sensor goes off, Home Assistant asks LuxUPT to save the footage from 5 minutes before to 5 minutes after. Your cameras must be recording in Protect, and a Protect username and password must be saved under Cameras, Fetch Settings.</p>
+
+<ol class="max-w-3xl space-y-8 text-sm text-surface-200">
+    <li class="space-y-3">
+        <h3 class="font-medium text-white">1. Create a key</h3>
+        <p>Use <strong class="text-white">New API Key</strong> above and choose the cameras it may save. The simplest setup is one key for one camera: its automation then needs no camera id. A second camera with its own key also needs its own line in secrets.yaml and its own command.</p>
+    </li>
+    <li class="space-y-3">
+        <h3 class="font-medium text-white">2. Store the key in Home Assistant</h3>
+        <p>The new key's panel has this line with the key filled in.</p>
+        {% call copy_block("secrets.yaml") %}
+luxupt_authorization: "Bearer &lt;key&gt;"
+        {%- endcall %}
+    </li>
+    <li class="space-y-3">
+        <h3 class="font-medium text-white">3. Add the command</h3>
+        <p>If the file already has a <code class="font-mono text-white">rest_command:</code> line, add only the part below it. If that line is <code class="font-mono text-white">rest_command: !include rest_command.yaml</code>, paste into that file instead, without the first line and with two fewer spaces before each other line. Then restart Home Assistant.</p>
+        {% call copy_block("configuration.yaml") %}
+rest_command:
+  save_clip:
+    url: "{{ page_address(trigger_path) }}"
+    method: POST
+    headers:
+      authorization: !secret luxupt_authorization
+      content-type: "application/json"
+{%- raw %}
+    payload: >
+      {
+        "identifier": "{{ identifier }}",
+        "past_minutes": {{ past_minutes | default(5) }},
+        "future_minutes": {{ future_minutes | default(5) }},
+        "cameras": {{ cameras | default("all") | tojson }}
+      }
+{%- endraw %}
+        {%- endcall %}
+        <p>This is the address you opened this page at. Home Assistant must be able to reach it. Add <code class="font-mono text-white">verify_ssl: false</code> under <code class="font-mono text-white">method</code> only if LuxUPT uses a self-signed certificate.</p>
+    </li>
+    <li class="space-y-3">
+        <h3 class="font-medium text-white">4. Add an automation</h3>
+        <p>In Home Assistant, create an automation, choose <strong class="text-white">Edit in YAML</strong> and paste this. Change the trigger to your own doorbell or sensor. If LuxUPT refuses the request or does not answer, you get a notification in Home Assistant. To get it on your phone, replace <code class="font-mono text-white">persistent_notification.create</code> with your phone's action, such as <code class="font-mono text-white">notify.mobile_app_your_phone</code>. Keep this part: otherwise a revoked key or a reached limit shows only in Home Assistant's log.</p>
+        {% call copy_block("Automation") %}
+{%- raw %}
+alias: Save a clip when the doorbell rings
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.front_door_doorbell
+    to: "on"
+actions:
+  - action: rest_command.save_clip
+    data:
+      identifier: front-door
+    response_variable: saved
+    continue_on_error: true
+  - if: "{{ saved is not defined or saved.status != 200 }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: LuxUPT did not save a clip
+          message: "{{ saved.content.message | default(saved.content) if saved is defined else 'LuxUPT did not answer' }}"
+{%- endraw %}
+        {%- endcall %}
+        <p><code class="font-mono text-white">identifier</code> is your name for the event. Another trigger with the same name while it is recording makes the clip longer. Add <code class="font-mono text-white">past_minutes</code> or <code class="font-mono text-white">future_minutes</code> under it to change the 5 minutes.</p>
+    </li>
+    <li class="space-y-3">
+        <h3 class="font-medium text-white">5. Choose cameras, if the key covers more than one</h3>
+        <p>Without <code class="font-mono text-white">cameras</code>, every camera the key covers is saved. To save only some, paste their lines under <code class="font-mono text-white">identifier</code>.</p>
+        {% if cameras %}
+        {% call data_table([{"label": "Camera"}, {"label": "Camera ID"}]) %}
+            {% for camera in cameras %}
+            <tr>
+                <td class="px-4 py-3 text-sm font-medium text-white">{{ camera.name }}</td>
+                <td class="px-4 py-3">{% call copy_block("Lines for " ~ camera.name) %}
+      cameras:
+        - {{ camera.camera_id }}
+                {%- endcall %}</td>
+            </tr>
+            {% endfor %}
+        {% endcall %}
+        {% else %}
+        <p>No cameras yet. Connect LuxUPT to Protect under Cameras, Fetch Settings, and their ids appear here.</p>
+        {% endif %}
+    </li>
+    <li class="space-y-3">
+        <h3 class="font-medium text-white">6. Try it</h3>
+        <p>Run the automation in Home Assistant. The event shows on the Clips page at once, and its clip about a minute after the event ends.</p>
+    </li>
+</ol>
+{% endcall %}
+</div>

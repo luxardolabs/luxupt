@@ -1,4 +1,5 @@
 {# Surface macros: the bordered, padded box a block of content sits in #}
+{% from "macros/buttons.html" import ghost %}
 
 {% macro box(tone="nested", extra_class="", role=none) %}
 {# A rounded, bordered, padded box around caller() content.
@@ -28,3 +29,20 @@
     {{ caller() }}
 </div>
 {% endmacro %}
+
+{% macro copy_block(label, wrap=false) %}
+{# Text to copy, exactly as caller() gives it (its outer blank lines dropped), under a label with a
+   Copy button. wrap breaks a long single line (a key) instead of scrolling it. #}
+<div class="rounded-lg border border-surface-400/30 bg-surface-900/50" data-copy-block>
+    <div class="flex items-center justify-between gap-3 border-b border-surface-400/20 px-4 py-2">
+        <span class="text-xs font-medium text-surface-200">{{ label }}</span>
+        {{ ghost("Copy", size="sm", icon_name="clipboard-document", hx_attrs={"onclick": "App.copyBlock(this)", "aria-label": "Copy " ~ label}) }}
+    </div>
+    <pre class="p-4 text-xs text-white font-mono {{ 'whitespace-pre-wrap break-all' if wrap else 'overflow-x-auto' }}"><code class="select-all" data-copy-source>{{ caller().strip('\n') }}</code></pre>
+</div>
+{% endmacro %}
+
+{% macro page_address(path) %}
+{#- `path` on this install, as the full address the browser has open -#}
+<span x-data data-path="{{ path }}" x-text="location.origin + $el.dataset.path">{{ path }}</span>
+{%- endmacro %}

@@ -1,7 +1,9 @@
 """The clip and API key pages, rendered with rows on them."""
 
 import os
+import re
 from datetime import UTC, datetime
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -220,3 +222,86 @@ async def test_a_key_no_one_has_used_says_so(
 
     assert "Doorbell" in keys.text
     assert "Never" in keys.text
+
+
+def _copied(page: str) -> list[str]:
+    """What each Copy button on a page copies, with the address as its path: the browser adds the rest."""
+    return [
+        # A tag left in a block is text the browser would drop from what is copied.
+        unescape(re.sub(r"</?span[^>]*>", "", block))
+        for block in re.findall(r"data-copy-source>(.*?)</code>", page, re.S)
+    ]
+
+
+def _documented() -> list[str]:
+    """The YAML blocks of docs/clips.md, without the indent of the list they sit in."""
+    text = (Path(__file__).parents[2] / "docs" / "clips.md").read_text()
+    return [
+        "\n".join(line.removeprefix("   ") for line in block.splitlines())
+        for block in re.findall(r"   ```yaml\n(.*?)\n   ```", text, re.S)
+    ]
+
+
+async def test_the_home_assistant_setup_is_this_installs_and_the_documented_one(
+    auth_client: AsyncClient, db: AsyncSession, clip: Clip
+) -> None:
+    db.add(Camera(camera_id="off", name="Old", safe_name="old", is_active=False))
+    await db.commit()
+
+    page = await auth_client.get("/system/api-keys")
+
+    address = "/api/v1/clip-events"
+    copied = _copied(page.text)
+    assert f'data-path="{address}" x-text="location.origin + $el.dataset.path"' in (
+        page.text
+    )
+    assert "      cameras:\n        - cam" in copied
+    assert not any("- off" in block for block in copied)
+    assert [
+        block.replace(address, f"https://<your LuxUPT address>{address}")
+        for block in copied[:3]
+    ] == _documented()[:3]
+    raw = re.findall(r"data-copy-source>(.*?)</code>", page.text, re.S)
+    assert not any("<" in re.sub(r"</?span[^>]*>", "", block) for block in raw)
+    assert _documented()[3].startswith("      cameras:\n        - ")
+
+
+async def test_the_setup_says_where_camera_ids_come_from_before_there_are_any(
+    auth_client: AsyncClient,
+) -> None:
+    page = await auth_client.get("/system/api-keys")
+
+    assert "No cameras yet" in page.text
+
+
+async def test_a_new_key_comes_with_the_lines_that_use_it(
+    auth_client: AsyncClient, clip: Clip
+) -> None:
+    created = await auth_client.post(
+        "/system/api-keys", data={"name": "Doorbell", "camera_ids": ["cam"]}
+    )
+
+    token, secrets_line, command = _copied(created.text)
+    assert token.startswith("luxupt_")
+    assert secrets_line == f'luxupt_authorization: "Bearer {token}"'
+    assert f'"Authorization: Bearer {token}"' in command
+    assert command.endswith(" /api/v1/clip-events")
+
+
+async def test_only_an_administrator_is_sent_to_the_setup(
+    auth_client: AsyncClient, client: AsyncClient, db: AsyncSession, clip: Clip
+) -> None:
+    link = "/system/api-keys#home-assistant"
+    assert link in (await auth_client.get("/clips")).text
+    assert "Camera ID" in (await auth_client.get("/cameras/cam/panel")).text
+
+    await client.post("/logout")
+    await user_crud.create_user(
+        db, username="looker", password=PASSWORD, is_admin=False
+    )
+    await db.commit()
+    await client.post("/login", data={"username": "looker", "password": PASSWORD})
+    page = await client.get("/clips")
+
+    assert page.status_code == 200
+    assert link not in page.text

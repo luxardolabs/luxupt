@@ -253,15 +253,17 @@ class App {
 	}
 
 	/**
-	 * Copy text to clipboard
+	 * Copy the text of the copy_block a button sits in. Where the browser refuses the clipboard,
+	 * the text is selected for the keyboard's own copy.
 	 */
-	static async copyToClipboard(text) {
+	static async copyBlock(button) {
+		const source = button.closest('[data-copy-block]').querySelector('[data-copy-source]');
 		try {
-			await navigator.clipboard.writeText(text);
-			Toast.show('Copied to clipboard', 'success');
-		} catch (err) {
-			console.error('Failed to copy text: ', err);
-			Toast.show('Failed to copy to clipboard', 'error');
+			await navigator.clipboard.writeText(source.textContent);
+			Toast.show('Copied', 'success');
+		} catch {
+			globalThis.getSelection().selectAllChildren(source);
+			Toast.show('Selected. Press Ctrl+C (Cmd+C on a Mac) to copy', 'info');
 		}
 	}
 }

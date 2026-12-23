@@ -22,13 +22,19 @@ class ApiKeysViewService:
     ):
         """Initialize with core services, and the request URLs are resolved through."""
         self.path = request.app.url_path_for
+        # The path only: the page adds the address the browser has open, since behind a proxy the
+        # server may not know its own scheme or port.
+        self.trigger_path = str(self.path("api.trigger_clip_event"))
         self.api_key_service = api_key_service
         self.camera_service = camera_service
 
     async def get_keys_context(self) -> dict[str, Any]:
         """Every key, with the cameras it covers by name."""
-        names = {c.camera_id: c.name for c in await self.camera_service.get_active()}
+        cameras = await self.camera_service.get_active()
+        names = {c.camera_id: c.name for c in cameras}
         return {
+            "cameras": cameras,
+            "trigger_path": self.trigger_path,
             "tabs": system_tabs(self.path, session_is_admin=True),
             "key_form_url": str(self.path("api_keys.key_form_panel")),
             "key_rows": [
@@ -66,7 +72,12 @@ class ApiKeysViewService:
         elif not all_cameras and not set(camera_ids) <= known:
             error = "One of those cameras does not exist"
         if error:
-            return {"error": error, "token": None, "keys_list_url": None}, 400
+            return {
+                "error": error,
+                "token": None,
+                "keys_list_url": None,
+                "trigger_path": None,
+            }, 400
         _, token = await self.api_key_service.issue(
             name=name, all_cameras=all_cameras, camera_ids=camera_ids
         )
@@ -74,6 +85,7 @@ class ApiKeysViewService:
             "error": None,
             "token": token,
             "keys_list_url": str(self.path("api_keys.keys_list_partial")),
+            "trigger_path": self.trigger_path,
         }, 200
 
     async def revoke_key(self, api_key_id: int) -> dict[str, Any] | None:

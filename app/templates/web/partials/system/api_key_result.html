@@ -1,11 +1,16 @@
 {# Result of the new key form. The only place the whole key is ever shown. #}
-{% from "macros/alerts.html" import alert, alert_block %}
+{% from "macros/alerts.html" import alert %}
+{% from "macros/surfaces.html" import copy_block, page_address %}
 
 {% if error %}
 {{ alert(error, type="danger") }}
 {% else %}
-{% call alert_block(type="success", title="Copy this key now. It is not shown again.") %}
-    <code class="block break-all select-all font-mono text-sm text-white">{{ token }}</code>
-{% endcall %}
+<div class="space-y-4">
+    {{ alert("Copy this key now. It is not shown again.", type="success") }}
+    {% call copy_block("The key", wrap=true) %}{{ token }}{% endcall %}
+    {% call copy_block("For Home Assistant: add to secrets.yaml", wrap=true) %}luxupt_authorization: "Bearer {{ token }}"{% endcall %}
+    {% call copy_block("To test it: run in a terminal", wrap=true) %}curl -H "Authorization: Bearer {{ token }}" {{ page_address(trigger_path) }}{% endcall %}
+    <p class="text-sm text-surface-200">A key that works answers with <code class="font-mono text-white">"data"</code>. The other steps are under Set Up Home Assistant on this page.</p>
+</div>
 <div hx-get="{{ keys_list_url }}" hx-target="#api-keys-list" hx-swap="innerHTML" hx-trigger="load" class="hidden"></div>
 {% endif %}

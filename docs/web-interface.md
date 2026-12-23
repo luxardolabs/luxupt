@@ -749,7 +749,7 @@ Footage saved around a trigger, newest first, with the events still recording ab
 
 ### API Keys Tab
 
-Under **System**, for administrators. Create one key for each system that saves clips, for all cameras or only the ones it needs, and copy it when it is shown: it is not shown again. **Revoke** stops a key at once.
+Under **System**, for administrators. Create one key for each system that saves clips, for all cameras or only the ones it needs, and copy it when it is shown: it is not shown again. **Revoke** stops a key at once. **Set Up Home Assistant**, on the same page, gives the settings to copy, with your address and each camera's id filled in.
 
 ______________________________________________________________________
 
