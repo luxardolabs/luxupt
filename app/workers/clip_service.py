@@ -11,7 +11,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from app.clients.protect_client import ProtectClient
+from app.clients.protect_client import ProtectAuthError, ProtectClient
 from app.core import config
 from app.crud.clip_crud import clip_crud
 from app.db.database import get_db_context
@@ -29,6 +29,8 @@ PRUNE_INTERVAL = timedelta(hours=1)
 # The wait after each failed attempt; the last repeats. Together most of a day, so a Protect update,
 # a restart or a storage outage delays a clip instead of losing it.
 RETRY_MINUTES = (1, 5, 15, 60, 180, 360, 720)
+# How long to leave Protect alone after it refused a sign-in: it limits them.
+SIGN_IN_PAUSE = timedelta(minutes=5)
 # Protect answers a stretch it holds no footage for with a tiny, empty file.
 MIN_CLIP_BYTES = 300
 
@@ -54,6 +56,7 @@ class ClipService:
         # One signed-in client for as long as the credentials stand: Protect limits logins.
         self._client: ProtectClient | None = None
         self._credentials: tuple[str, str, str, bool] | None = None
+        self._refused_at: datetime | None = None
 
     async def start(self) -> None:
         """Run until stopped."""
@@ -80,9 +83,19 @@ class ClipService:
 
     async def run_once(self) -> bool:
         """Close due events and export at most one clip. True when a clip was attempted."""
+        try:
+            return await self._step()
+        except Exception:
+            # The clip in hand may still be marked as exporting. This loop is the only one that
+            # claims, so the next step can put it back.
+            self._requeued = False
+            raise
+
+    async def _step(self) -> bool:
+        """One step of the loop."""
         now = datetime.now(UTC)
         if not self._requeued:
-            # Once, before the first claim: only a restart leaves a clip mid-export.
+            # After a start or a failed step, the two that leave a clip mid-export.
             async with get_db_context() as db:
                 await clip_crud.requeue_interrupted(db)
             self._requeued = True
@@ -92,6 +105,8 @@ class ClipService:
             async with get_db_context() as db:
                 await ClipCoreService(db).prune(now)
             self._pruned_at = now
+        if await self._signed_out(now):
+            return False
         async with get_db_context() as db:
             clip = await clip_crud.claim_next(db, now)
             export = ClipExport.model_validate(clip) if clip else None
@@ -140,6 +155,18 @@ class ClipService:
                 export.camera_id, export.start_at, export.end_at, partial
             )
 
+    async def _signed_out(self, now: datetime) -> bool:
+        """Whether Protect just refused these credentials: every clip would be refused too."""
+        if self._refused_at is None:
+            return False
+        if (
+            now - self._refused_at < SIGN_IN_PAUSE
+            and await read_protect_credentials() == self._credentials
+        ):
+            return True
+        self._refused_at = None
+        return False
+
     async def _protect(self) -> ProtectClient:
         """The signed-in client, replaced when the credentials change."""
         credentials = await read_protect_credentials()
@@ -166,6 +193,9 @@ class ClipService:
         wait = RETRY_MINUTES[min(export.attempts, len(RETRY_MINUTES)) - 1]
         if isinstance(exc, ClipExportError):
             error = str(exc)
+        elif isinstance(exc, ProtectAuthError):
+            self._refused_at = datetime.now(UTC)
+            error = "Protect refused the sign-in. Check its username and password"
         elif isinstance(exc, TimeoutError):
             error = "The export from Protect took too long"
         else:

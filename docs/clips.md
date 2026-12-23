@@ -10,7 +10,7 @@ LuxUPT needs a Protect username and password for this (Cameras, Fetch Settings),
 - Another trigger with the same `identifier`, while the event is recording, moves its end to 5 minutes after that trigger. Pressing a button three times gives one longer clip, not three.
 - One video is at most 60 minutes long. If triggers keep coming, the event continues in a second video from the moment the first ends.
 - A repeat trigger moves only the end. `past_minutes` counts on the first one.
-- One key saves at most 24 hours of footage a day, with at most 10 hours waiting to be saved. Past that, triggers are refused with a 409.
+- Once a key has saved more than 24 hours of footage in a day, or has 10 hours waiting to be saved, new events are refused with a 409.
 - About a minute after the event ends, LuxUPT saves one video per camera. A failed export is tried again for most of a day, so a Protect update or restart only delays it. One that still fails is shown as failed on the Clips page.
 
 ## Create an API key
@@ -73,11 +73,11 @@ The request body is the same. Change the address and add the `authorization` hea
 
 ## API
 
-| Request                           | Body or query                                             | Does                                             |
-| --------------------------------- | --------------------------------------------------------- | ------------------------------------------------ |
-| `POST /api/v1/clip-events`        | `identifier`, `past_minutes`, `future_minutes`, `cameras` | Opens an event, or extends the one recording     |
-| `POST /api/v1/clip-events/cancel` | `identifier`                                              | Cancels the recording event; nothing is saved    |
-| `GET /api/v1/clip-events`         | `identifier` (optional)                                   | This key's recent events, and how each clip went |
+| Request                           | Body or query                                             | Does                                                                     |
+| --------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `POST /api/v1/clip-events`        | `identifier`, `past_minutes`, `future_minutes`, `cameras` | Opens an event, or extends the one recording                             |
+| `POST /api/v1/clip-events/cancel` | `identifier`                                              | Cancels the event that is recording; a video it already finished is kept |
+| `GET /api/v1/clip-events`         | `identifier` (optional)                                   | This key's recent events, and how each clip went                         |
 
 Only `identifier` is required. `cameras` is a list of camera ids, or `"all"` for every enabled camera the key covers. A key sees, extends and cancels only the events it opened.
 

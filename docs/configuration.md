@@ -107,18 +107,18 @@ That second part is not cosmetic. Images and videos are filed in folders by date
 
 If you mount each folder separately ([tiered storage](#tiered-storage-nvme--hddnas)) and are upgrading from a version without clips, add a mount for clips and set `CLIP_OUTPUT_PATH` first. Without one, clips are lost when the container is recreated. To move the clip folder later, stop the container, move the files, then change the setting.
 
-| Variable                      | Description                                                       | Default |
-| ----------------------------- | ----------------------------------------------------------------- | ------- |
-| `CLIP_RETENTION_DAYS`         | Days a clip is kept; `0` keeps every clip                         | `90`    |
-| `CLIP_MAX_MINUTES`            | Longest one event may grow, repeat triggers included (at most 60) | `60`    |
-| `CLIP_DEFAULT_PAST_MINUTES`   | Minutes saved before a trigger that does not say                  | `5`     |
-| `CLIP_DEFAULT_FUTURE_MINUTES` | Minutes saved after a trigger that does not say                   | `5`     |
-| `CLIP_MAX_OPEN_EVENTS`        | Events one API key may have recording at once                     | `10`    |
-| `CLIP_MAX_WAITING_MINUTES`    | Minutes of footage one key may have waiting to be saved           | `600`   |
-| `CLIP_MAX_DAILY_MINUTES`      | Minutes of footage one key may save in 24 hours                   | `1440`  |
-| `CLIP_MAX_ATTEMPTS`           | Tries, over most of a day, before a clip is marked failed         | `8`     |
-| `CLIP_EXPORT_TIMEOUT_SECONDS` | Longest one download from Protect may take                        | `900`   |
-| `API_KEY_RATE_LIMIT`          | API requests per minute from one address, and with one key        | `60`    |
+| Variable                      | Description                                                        | Default |
+| ----------------------------- | ------------------------------------------------------------------ | ------- |
+| `CLIP_RETENTION_DAYS`         | Days a clip is kept; `0` keeps every clip                          | `90`    |
+| `CLIP_MAX_MINUTES`            | Longest one event may grow, repeat triggers included (at most 60)  | `60`    |
+| `CLIP_DEFAULT_PAST_MINUTES`   | Minutes saved before a trigger that does not say                   | `5`     |
+| `CLIP_DEFAULT_FUTURE_MINUTES` | Minutes saved after a trigger that does not say                    | `5`     |
+| `CLIP_MAX_OPEN_EVENTS`        | Events one API key may have recording at once                      | `10`    |
+| `CLIP_MAX_WAITING_MINUTES`    | Minutes of footage one key may have waiting to be saved            | `600`   |
+| `CLIP_MAX_DAILY_MINUTES`      | Minutes of footage one key may save in 24 hours                    | `1440`  |
+| `CLIP_MAX_ATTEMPTS`           | Tries, over most of a day, before a clip is marked failed          | `8`     |
+| `CLIP_EXPORT_TIMEOUT_SECONDS` | Longest one download from Protect may take                         | `900`   |
+| `API_KEY_RATE_LIMIT`          | API requests per minute with one key, and refused ones per address | `60`    |
 
 ### Web Server
 

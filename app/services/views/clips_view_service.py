@@ -102,8 +102,12 @@ class ClipsViewService:
         """The form that saves a clip by hand."""
         return {
             "camera_options": await self._camera_options(),
-            "past_minutes": config.CLIP_DEFAULT_PAST_MINUTES,
-            "future_minutes": config.CLIP_DEFAULT_FUTURE_MINUTES,
+            "past_minutes": min(
+                config.CLIP_DEFAULT_PAST_MINUTES, config.CLIP_MAX_MINUTES
+            ),
+            "future_minutes": min(
+                config.CLIP_DEFAULT_FUTURE_MINUTES, config.CLIP_MAX_MINUTES
+            ),
             "max_minutes": config.CLIP_MAX_MINUTES,
             "clip_post_url": str(self.path("clips.create_clip")),
         }

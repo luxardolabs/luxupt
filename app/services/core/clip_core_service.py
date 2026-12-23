@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 # Protect needs about a minute before footage can be exported from its recordings.
 RECORDING_LAG = timedelta(seconds=60)
 
+_AT_A_LIMIT = "Too many events are recording, waiting to be saved, or were saved today"
+
 
 class ClipRefusedError(Exception):
     """A trigger the rules refuse. Its text is for the caller."""
@@ -67,7 +69,9 @@ class ClipCoreService:
         if trigger.cameras is None or trigger.cameras == "all":
             every = key is None or key.all_cameras
             covered = await clip_crud.cameras_by_id(
-                self.db, None if key is None or every else key.camera_ids
+                self.db,
+                None if key is None or every else key.camera_ids,
+                enabled_only=True,
             )
             if not covered:
                 raise UnknownCameraError("There is no camera to save footage from")
@@ -98,18 +102,26 @@ class ClipCoreService:
             return await self._extend(event, key, trigger, now, future)
 
         all_cameras, camera_ids = await self._resolve_cameras(key, trigger)
-        # The trigger is always inside the window: a long past gives way before the future does.
+        # A window longer than the longest event is saved as this one and its continuation.
         longest = timedelta(minutes=config.CLIP_MAX_MINUTES)
-        end_at = now + min(timedelta(minutes=future), longest)
-        return await self._open(
+        start_at = now - timedelta(minutes=past)
+        wanted_until = now + min(timedelta(minutes=future), longest)
+        opened = await self._open(
             api_key_id=api_key_id,
             identifier=trigger.identifier,
-            start_at=max(now - timedelta(minutes=past), end_at - longest),
-            end_at=end_at,
+            start_at=start_at,
+            wanted_until=wanted_until,
             all_cameras=all_cameras,
             camera_ids=camera_ids,
             now=now,
         )
+        if opened.end_at > now or opened.end_at == wanted_until:
+            return opened
+        # The first part is over already: go on to the one that is recording.
+        event = await self._recording(api_key_id, trigger.identifier, now)
+        if event is None:
+            raise TooManyEventsError(_AT_A_LIMIT)
+        return ClipEventRead.model_validate(event)
 
     async def _recording(
         self, api_key_id: int | None, identifier: str, now: datetime
@@ -131,26 +143,26 @@ class ClipCoreService:
         api_key_id: int | None,
         identifier: str,
         start_at: datetime,
-        end_at: datetime,
+        wanted_until: datetime,
         all_cameras: bool,
         camera_ids: list[str],
         now: datetime,
     ) -> ClipEventRead:
         """Store a new event, or refuse it at one of the caller's limits."""
+        longest = timedelta(minutes=config.CLIP_MAX_MINUTES)
         event = await clip_crud.open_event(
             self.db,
             api_key_id=api_key_id,
             identifier=identifier,
             start_at=start_at,
-            end_at=end_at,
+            end_at=min(wanted_until, start_at + longest),
+            wanted_until=wanted_until,
             all_cameras=all_cameras,
             camera_ids=camera_ids,
             now=now,
         )
         if event is None:
-            raise TooManyEventsError(
-                "Too many events are recording, waiting to be saved, or were saved today"
-            )
+            raise TooManyEventsError(_AT_A_LIMIT)
         logger.info("Clip event opened", extra={"event_id": event.event_id})
         return ClipEventRead.model_validate(event)
 
@@ -217,7 +229,9 @@ class ClipCoreService:
 
         Footage wanted past the end is a new event from there, within the caller's limits."""
         cameras = await clip_crud.cameras_by_id(
-            self.db, None if event.all_cameras else event.camera_ids
+            self.db,
+            None if event.all_cameras else event.camera_ids,
+            enabled_only=event.all_cameras,
         )
         clips = [
             Clip(
@@ -244,7 +258,7 @@ class ClipCoreService:
                     api_key_id=event.api_key_id,
                     identifier=event.identifier,
                     start_at=event.end_at,
-                    end_at=event.wanted_until,
+                    wanted_until=event.wanted_until,
                     all_cameras=event.all_cameras,
                     camera_ids=event.camera_ids,
                     now=now,

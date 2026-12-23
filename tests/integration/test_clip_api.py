@@ -418,4 +418,5 @@ async def test_a_day_of_footage_is_the_most_one_key_saves(
             clip.status = ClipStatus.COMPLETED
         await db.flush()
 
-    assert refused == 40 - config.CLIP_MAX_DAILY_MINUTES // 60
+    # The trigger that finds the day exactly full is the last one taken.
+    assert refused == 40 - (config.CLIP_MAX_DAILY_MINUTES // 60 + 1)

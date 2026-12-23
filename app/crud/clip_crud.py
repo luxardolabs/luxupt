@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import Select, exists, func, insert, literal, or_, select, update
+from sqlalchemy import Select, and_, exists, func, insert, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
@@ -72,6 +72,7 @@ class CRUDClip:
         identifier: str,
         start_at: datetime,
         end_at: datetime,
+        wanted_until: datetime,
         all_cameras: bool,
         camera_ids: list[str],
         now: datetime,
@@ -86,19 +87,18 @@ class CRUDClip:
             if api_key_id is None
             else ClipEvent.api_key_id == api_key_id
         )
-        # Rounded: a sum of day fractions lands a hair under the limit it has reached.
-        minutes = func.round(
+        day_ago = literal(now - timedelta(days=1), ClipEvent.start_at.type)
+        ended = func.julianday(ClipEvent.end_at)
+        started = func.julianday(ClipEvent.start_at)
+        # Rounded: a sum of day fractions lands a hair off the limit it has reached.
+        whole = func.round(func.coalesce(func.sum(ended - started), 0) * 24 * 60)
+        # Only the part of each event that is inside the last day.
+        in_day = func.round(
             func.coalesce(
-                func.sum(
-                    (
-                        func.julianday(ClipEvent.end_at)
-                        - func.julianday(ClipEvent.start_at)
-                    )
-                    * 24
-                    * 60
-                ),
-                0,
+                func.sum(ended - func.max(started, func.julianday(day_ago))), 0
             )
+            * 24
+            * 60
         )
         recording = (
             select(func.count(ClipEvent.id))
@@ -110,25 +110,30 @@ class CRUDClip:
             .scalar_subquery()
         )
         waiting = (
-            select(minutes)
+            select(whole)
             .where(
                 mine,
                 or_(
                     ClipEvent.status == ClipEventStatus.RECORDING,
                     exists().where(
                         Clip.event_id == ClipEvent.event_id,
-                        Clip.status.in_([ClipStatus.PENDING, ClipStatus.EXPORTING]),
+                        # Not one that was tried and waits to be retried: a camera that is
+                        # offline all day would otherwise hold the caller at the limit.
+                        or_(
+                            Clip.status == ClipStatus.EXPORTING,
+                            and_(Clip.status == ClipStatus.PENDING, Clip.attempts == 0),
+                        ),
                     ),
                 ),
             )
             .scalar_subquery()
         )
         daily = (
-            select(minutes)
+            select(in_day)
             .where(
                 mine,
                 ClipEvent.status != ClipEventStatus.CANCELLED,
-                ClipEvent.end_at > now - timedelta(days=1),
+                ClipEvent.end_at > day_ago,
             )
             .scalar_subquery()
         )
@@ -138,7 +143,7 @@ class CRUDClip:
             "status": ClipEventStatus.RECORDING,
             "start_at": start_at,
             "end_at": end_at,
-            "wanted_until": end_at,
+            "wanted_until": wanted_until,
             "all_cameras": all_cameras,
             "camera_ids": camera_ids,
         }
@@ -148,7 +153,8 @@ class CRUDClip:
         ).where(
             recording < config.CLIP_MAX_OPEN_EVENTS,
             waiting < config.CLIP_MAX_WAITING_MINUTES,
-            daily < config.CLIP_MAX_DAILY_MINUTES,
+            # Not `<`: one name triggered without a break fills a day exactly.
+            daily <= config.CLIP_MAX_DAILY_MINUTES,
         )
         result = await db.execute(
             insert(ClipEvent).from_select(list(values), row).returning(ClipEvent)
@@ -221,13 +227,17 @@ class CRUDClip:
         return list(result.scalars().all())
 
     async def cameras_by_id(
-        self, db: AsyncSession, camera_ids: list[str] | None
+        self,
+        db: AsyncSession,
+        camera_ids: list[str] | None,
+        *,
+        enabled_only: bool = False,
     ) -> list[Camera]:
-        """The known cameras among these ids, or every enabled one when None."""
+        """The known cameras among these ids, or every one when None."""
         query = select(Camera).order_by(Camera.name)
         if camera_ids is not None:
             query = query.where(Camera.camera_id.in_(camera_ids))
-        else:
+        if enabled_only:
             query = query.where(Camera.is_active.is_(True))
         # unbounded-reads: the cameras of one Protect console (added 2026-12-23)
         result = await db.execute(query)

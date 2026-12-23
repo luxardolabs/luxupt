@@ -248,8 +248,12 @@ class ProtectClient:
             async with self._client.stream(
                 "GET", url, params=params, headers={"Accept": "video/mp4"}
             ) as resp:
-                if resp.status_code == 401 and attempt == 0:
+                if resp.status_code == 401:
                     self._logged_in = False
+                    if attempt:
+                        raise ProtectAuthError(
+                            f"video/export for {camera_id} refused a fresh sign-in"
+                        )
                 elif resp.status_code >= 400:
                     body = await resp.aread()
                     raise ProtectRequestError(

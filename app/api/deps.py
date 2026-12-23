@@ -3,11 +3,13 @@
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import Depends, Header, HTTPException, Request, Response, status
+from fastapi import Depends, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from limits import parse
 
 from app.core import config
+from app.db.database import get_db_context
 from app.schemas.api_key_schema import ApiKeyRead
 from app.services.core.api_key_core_service import ApiKeyCoreService
 from app.services.core.clip_core_service import ClipCoreService
@@ -17,8 +19,13 @@ from app.web.rate_limit import limiter
 API_RATE = f"{config.API_KEY_RATE_LIMIT} per minute"
 
 
-def _key_required() -> HTTPException:
-    """The one answer to a missing, wrong or revoked key."""
+@limiter.limit(API_RATE)
+async def refused_key(request: Request) -> HTTPException:
+    """The one answer to a missing, wrong or revoked key, limited per address.
+
+    Only refusals count against an address, so nobody without a key can use up the requests of a
+    caller that has one (FLEET-RATE-LIMIT-STANDARD section 3).
+    """
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="A valid API key is required",
@@ -26,41 +33,19 @@ def _key_required() -> HTTPException:
     )
 
 
-class KeyFirstRoute(APIRoute):
-    """A route that refuses a request with no key before it reads the body."""
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """FastAPI parses a body before any dependency runs, so this check comes before both."""
-        handle = super().get_route_handler()
-
-        async def key_first(request: Request) -> Response:
-            if not request.headers.get("Authorization"):
-                raise _key_required()
-            return await handle(request)
-
-        return key_first
+def _token(request: Request) -> str | None:
+    """The bearer token, when the header has one."""
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    return token.strip() or None if scheme.lower() == "bearer" else None
 
 
-@limiter.limit(API_RATE)
-async def require_api_key(
-    request: Request,
-    db: DbSession,
-    authorization: Annotated[str | None, Header()] = None,
-) -> ApiKeyRead:
-    """The live key in `Authorization: Bearer <key>`, or a 401.
-
-    The limit is on this check, not on the routes: it counts refused keys too, so they cannot be
-    guessed freely (FLEET-RATE-LIMIT-STANDARD section 3). A valid key has the same limit of its own,
-    so its holder gains nothing by changing address.
-    """
-    scheme, _, token = (authorization or "").partition(" ")
-    key = (
-        await ApiKeyCoreService(db).verify(token.strip())
-        if scheme.lower() == "bearer"
-        else None
-    )
+async def require_api_key(request: Request, db: DbSession) -> ApiKeyRead:
+    """The live key in `Authorization: Bearer <key>`, held to its own request limit."""
+    token = _token(request)
+    key = await ApiKeyCoreService(db).verify(token) if token else None
     if key is None:
-        raise _key_required()
+        raise await refused_key(request)
+    request.state.api_key_checked = True
     if not limiter.limiter.hit(parse(API_RATE), "api_key", str(key.id)):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -68,6 +53,35 @@ async def require_api_key(
             headers={"Retry-After": "60"},
         )
     return key
+
+
+class KeyFirstRoute(APIRoute):
+    """A route that answers for the key before the body.
+
+    FastAPI parses a body before any dependency runs, so a request with no key would be read, and a
+    broken body would be answered, before `require_api_key` saw it.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Refuse a missing key unread, and a wrong one whatever its body."""
+        handle = super().get_route_handler()
+
+        async def key_first(request: Request) -> Response:
+            token = _token(request)
+            if token is None:
+                raise await refused_key(request)
+            try:
+                return await handle(request)
+            except RequestValidationError:
+                if not getattr(request.state, "api_key_checked", False):
+                    # The body did not parse, so no dependency ran and no session is open.
+                    async with get_db_context() as db:
+                        key = await ApiKeyCoreService(db).verify(token)
+                    if key is None:
+                        raise await refused_key(request) from None
+                raise
+
+        return key_first
 
 
 async def get_clip_service(db: DbSession) -> ClipCoreService:
