@@ -66,7 +66,7 @@ class HealthCoreService:
             # post-db-filter: `cameras` is the UniFi Protect API response, not a query (added 2026-10-30)
             camera_count = len(cameras) if cameras else 0
             connected_count = (
-                # post-db-filter: the Protect API response, not a query — no WHERE to use (added 2026-09-08)
+                # post-db-filter: `cameras` is the Protect API's answer, so no query can count it (added 2026-12-23)
                 sum(1 for c in cameras if c.is_connected) if cameras else 0
             )
 

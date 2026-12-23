@@ -824,7 +824,7 @@ class CamerasViewService:
             },
             # post-db-filter: counted off the camera list the page already loaded and shows (added 2026-10-30)
             "total_cameras": len(cameras),
-            # post-db-filter: counted off the already-loaded camera list (added 2026-09-20)
+            # post-db-filter: counts the uncapped list the page draws its cards from (added 2026-12-23)
             "connected_cameras": sum(1 for c in cameras if c.is_connected),
             "total_captures": capture_stats.total_captures,
             "successful_captures": capture_stats.successful_captures,

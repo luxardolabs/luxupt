@@ -821,9 +821,9 @@ class TimelapsesViewService:
 
         # Split active jobs into running and pending. This is a 2-way partition of one
         # already-fetched list — two queries to avoid one pass over it would be slower.
-        # post-db-filter: partitions an already-fetched result set (added 2026-09-08)
+        # post-db-filter: get_active is running and pending only, uncapped; both are shown (added 2026-12-23)
         running_jobs = [j for j in active_jobs if j.status == "running"]
-        # post-db-filter: the other half of the partition above (added 2026-09-08)
+        # post-db-filter: the other half of that list, shown as its own cards (added 2026-12-23)
         pending_jobs = [j for j in active_jobs if j.status == "pending"]
 
         return {
@@ -865,9 +865,9 @@ class TimelapsesViewService:
 
         # Split active jobs into running and pending. This is a 2-way partition of one
         # already-fetched list — two queries to avoid one pass over it would be slower.
-        # post-db-filter: partitions an already-fetched result set (added 2026-09-08)
+        # post-db-filter: get_active is running and pending only, uncapped; both are shown (added 2026-12-23)
         running_jobs = [j for j in active_jobs if j.status == "running"]
-        # post-db-filter: the other half of the partition above (added 2026-09-08)
+        # post-db-filter: the other half of that list, shown as its own cards (added 2026-12-23)
         pending_jobs = [j for j in active_jobs if j.status == "pending"]
 
         # Cap display columns at 4 for running jobs
