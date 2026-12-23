@@ -3003,26 +3003,26 @@
       },
       {
         "rule": "repo.luxpm_receipt_current",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.211.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "re-issue it and commit the text VERBATIM: `luxpm_issue_sync_receipt` for this project, written to `.luxpm-receipt`. Editing any byte invalidates the signature, which is the point \u2014 the counts are the TRACKER's statement, not the repo's. If it names a different repository_url it was copied from a sibling and attests nothing about this one.",
+        "fix": "",
         "example": ""
       },
       {
         "rule": "repo.luxpm_backlog_triaged",
-        "status": "INERT",
+        "status": "PASS",
         "since": "0.252.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": true,
-        "inert_reason": "`.luxpm-receipt` is stale or undated (issued 2026-12-05T17:23:26+00:00) \u2014 the backlog counts are only trusted from a verified receipt (`repo.luxpm_receipt_current` says what to fix). NOT a clearance",
+        "inert": false,
+        "inert_reason": "",
         "unjudged": [],
         "fix": "",
         "example": ""
@@ -3790,20 +3790,20 @@
       }
     ],
     "summary": {
-      "PASS": 79,
-      "FAIL": 1,
+      "PASS": 81,
+      "FAIL": 0,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 11
+      "INERT": 10
     }
   },
   "summary": {
-    "PASS": 235,
-    "FAIL": 1,
+    "PASS": 237,
+    "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 53
+    "INERT": 52
   },
-  "commit": "bc35110a5c55f633dbc3a1588ed5adf88ba37046",
-  "generated_at": "2026-12-23T10:49:38Z"
+  "commit": "6d6f59e151e41226cb494ac0660a040400beab2d",
+  "generated_at": "2026-12-23T11:20:13Z"
 }
