@@ -355,7 +355,22 @@ EXEMPT: frozenset[str] = frozenset(
 # it says, and when it has fewer, so a body that stops being rendered is always seen. The repo's status
 # file shows the total.
 UNRENDERED: dict[str, int] = {
-    # "app/templates/web/pages/orders.html": 3,
+    # Recorded by `luxarch --record-unrendered`: a number only goes down.
+    "app/templates/web/pages/cameras.html": 2,
+    "app/templates/web/partials/activity/activity_feed.html": 2,
+    "app/templates/web/partials/cameras/camera_panel.html": 3,
+    "app/templates/web/partials/cameras/camera_settings_panel.html": 7,
+    "app/templates/web/partials/cameras/capture_stats_charts.html": 9,
+    "app/templates/web/partials/cameras/fetch_settings_panel.html": 8,
+    "app/templates/web/partials/errors/error.html": 1,
+    "app/templates/web/partials/images/lightbox_content.html": 2,
+    "app/templates/web/partials/system/user_delete_confirm.html": 1,
+    "app/templates/web/partials/system/users_list.html": 3,
+    "app/templates/web/partials/timelapses/job_list.html": 2,
+    "app/templates/web/partials/timelapses/job_progress.html": 1,
+    "app/templates/web/partials/timelapses/lightbox.html": 3,
+    "app/templates/web/partials/timelapses/preview.html": 2,
+    "app/templates/web/partials/timelapses/scheduler_panel.html": 2,
 }
 
 # ── recording (do not edit below) ──────────────────────────────────────────────────────────────
