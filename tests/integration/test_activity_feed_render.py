@@ -5,10 +5,15 @@ template into SystemViewService (fw.no_template_logic). The route smoke requests
 feed with no rows; this test seeds rows so the per-row branch actually renders.
 """
 
+from datetime import UTC, datetime
+
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import config
 from app.crud import activity_crud
+from app.models.activity_model import Activity
 from app.models.enum_model import ActivityType
 
 
@@ -51,3 +56,28 @@ async def test_activity_page_offers_all_events_first(auth_client: AsyncClient) -
 
     assert resp.status_code == 200
     assert resp.text.index("All Events") < resp.text.index("Capture success")
+
+
+async def test_an_evening_event_is_listed_under_its_local_day(
+    auth_client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "DISPLAY_TIMEZONE", "America/Chicago")
+    for message, at in (
+        ("afternoon", datetime(2026, 1, 15, 23, 0, tzinfo=UTC)),
+        ("evening", datetime(2026, 1, 16, 3, 20, tzinfo=UTC)),
+    ):
+        db.add(
+            Activity(
+                activity_type=ActivityType.CAPTURE_FAILED, message=message, timestamp=at
+            )
+        )
+    await db.commit()
+
+    resp = await auth_client.get(
+        "/system/partials/activity", params={"show": "all", "period": "all"}
+    )
+
+    assert resp.text.count("Thursday, January 15") == 1
+    assert "Friday, January 16" not in resp.text
+    assert "9:20 pm" in resp.text
+    assert "5:00 pm" in resp.text

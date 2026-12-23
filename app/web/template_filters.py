@@ -36,7 +36,7 @@ DURATION ({{ seconds | duration }}):
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
-from app.utils.timezones import business_day
+from app.utils.timezones import business_day, to_display
 
 if TYPE_CHECKING:
     from fastapi.templating import Jinja2Templates
@@ -70,6 +70,13 @@ DATETIME_FORMATS = {
 }
 
 
+def _local[T: (date, time)](value: T) -> T:
+    """An instant in the site's zone. A calendar day or a clock time has no zone and stays as it is."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return to_display(value)
+    return value
+
+
 def _get_format(fmt: str, format_dict: dict[str, str]) -> str:
     """Get format string from named format or use as-is if custom."""
     if fmt in format_dict:
@@ -96,7 +103,7 @@ def format_datetime(dt: datetime | None, fmt: str = "default") -> str:
     if fmt == "relative":
         return timeago(dt)
     format_str = _get_format(fmt, DATETIME_FORMATS)
-    return dt.strftime(format_str)
+    return _local(dt).strftime(format_str)
 
 
 def format_date(dt: datetime | None, fmt: str = "default") -> str:
@@ -116,7 +123,7 @@ def format_date(dt: datetime | None, fmt: str = "default") -> str:
     if dt is None:
         return "--"
     format_str = _get_format(fmt, DATE_FORMATS)
-    return dt.strftime(format_str)
+    return _local(dt).strftime(format_str)
 
 
 def format_time(dt: datetime | time | None, fmt: str = "default") -> str:
@@ -136,7 +143,7 @@ def format_time(dt: datetime | time | None, fmt: str = "default") -> str:
     if dt is None:
         return "--"
     format_str = _get_format(fmt, TIME_FORMATS)
-    return dt.strftime(format_str)
+    return _local(dt).strftime(format_str)
 
 
 # Abbreviations for time units
@@ -249,6 +256,7 @@ def date_range(
     """
     if start_dt is None or end_dt is None:
         return "--"
+    start_dt, end_dt = _local(start_dt), _local(end_dt)
 
     if period in ("1h", "6h"):
         if start_dt.date() == end_dt.date():

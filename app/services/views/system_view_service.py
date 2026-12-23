@@ -340,12 +340,12 @@ class SystemViewService:
             since=since,
         )
 
-        # Group this page's rows by calendar day (list preserves newest-first order).
+        # Group this page's rows by local calendar day (list preserves newest-first order).
         # The day's LABEL is the template's job (the day_label filter) -- grouping is not.
         # Each row carries its icon and accent colour, resolved here from the event kind.
         activity_groups: list[dict[str, Any]] = []
         for a in activities:
-            day = a.timestamp.date()
+            day = business_day(a.timestamp)
             if not activity_groups or activity_groups[-1]["date"] != day:
                 activity_groups.append({"date": day, "items": []})
             icon_name, color = ACTIVITY_TYPE_META.get(

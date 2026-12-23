@@ -5,11 +5,18 @@ crashing output in the templates the render smokes exercise. All are pure — no
 no wall-clock (timeago takes an explicit `now`).
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
+import pytest
+
+from app.core import config
 from app.web.template_filters import (
+    date_range,
     duration,
     file_size_filter,
+    format_date,
+    format_datetime,
+    format_time,
     number_format,
     timeago,
 )
@@ -75,3 +82,32 @@ class TestTimeago:
         assert timeago(NOW - timedelta(minutes=5), NOW) == "5m ago"
         assert timeago(NOW - timedelta(hours=2), NOW) == "2h ago"
         assert timeago(NOW - timedelta(days=1), NOW) == "1d ago"
+
+
+class TestDisplayZone:
+    """A stored instant is UTC; a page shows it in the site's zone."""
+
+    EVENING = datetime(
+        2026, 12, 24, 3, 20, tzinfo=UTC
+    )  # 9:20 pm the day before in Chicago
+
+    @pytest.fixture(autouse=True)
+    def _chicago(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(config, "DISPLAY_TIMEZONE", "America/Chicago")
+
+    def test_an_instant_is_shown_in_local_time(self) -> None:
+        assert format_datetime(self.EVENING) == "Dec 23, 2026, 9:20 pm"
+        assert format_date(self.EVENING) == "2026-12-23"
+        assert format_time(self.EVENING) == "9:20 pm"
+
+    def test_summer_time_is_followed(self) -> None:
+        assert format_time(datetime(2026, 7, 1, 17, 0, tzinfo=UTC)) == "12:00 pm"
+
+    def test_a_range_is_local(self) -> None:
+        end = self.EVENING + timedelta(hours=1)
+        assert date_range(self.EVENING, end, "1h") == "Dec 23 9:20 pm - 10:20 pm"
+        assert date_range(self.EVENING, end, "24h") == "Dec 23, 2026"
+
+    def test_a_calendar_day_and_a_clock_time_are_shown_as_they_are(self) -> None:
+        assert format_date(date(2026, 12, 24)) == "2026-12-24"
+        assert format_time(time(1, 0), "24h") == "01:00"
