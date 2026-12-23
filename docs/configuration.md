@@ -224,6 +224,8 @@ networks:
 
 Without it every visitor looks like one address, and a stranger's wrong guesses slow down your sign-in from a new browser. A browser you have signed in from before is not affected.
 
+This is for a proxy running on the machine itself. A proxy in a container arrives from its own address instead: put it on a network it shares with LuxUPT, give it a fixed `ipv4_address` there, name that address in `FORWARDED_ALLOW_IPS`, and publish no port for LuxUPT.
+
 ### Cookie Security
 
 Session cookies are always issued with `Secure`, `HttpOnly`, and `SameSite=Lax`. Browsers drop a `Secure` cookie on a plain HTTP connection, so login does not work there.

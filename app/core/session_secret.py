@@ -9,7 +9,10 @@ they sign in from.
 import hashlib
 import logging
 import os
+import re
 import secrets
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from app.core import config
@@ -19,6 +22,7 @@ logger = logging.getLogger(__name__)
 KEPT_IN = "session_secret"
 # What the device cookies' key asks for (the admin bootstrap's `_device_key`).
 _FULL_LENGTH = 32
+_WHOLE = re.compile(rf"[A-Za-z0-9_-]{{{_FULL_LENGTH},}}")
 # For a data folder that cannot be written: one secret for the life of the process.
 _unsaved: list[str] = []
 
@@ -28,32 +32,51 @@ def _folder() -> Path:
     return Path(os.getenv("DATABASE_DIR") or os.getenv("OUTPUT_DIR") or "output")
 
 
+def _usable(path: Path) -> str | None:
+    """The secret in the file, or None when it holds none: cut short, zero-filled, not text."""
+    found = path.read_bytes().decode("ascii", "replace").strip()
+    return found if _WHOLE.fullmatch(found) else None
+
+
+def _write(path: Path, *, replace: bool) -> None:
+    """Put a new secret at `path` whole, for its owner alone; without `replace`, only if none is."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{KEPT_IN}.")  # 0600
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(_FULL_LENGTH))
+            f.flush()
+            os.fsync(f.fileno())
+        if replace:
+            os.replace(name, path)
+        else:
+            # A link never overwrites: of two first starts, one makes the secret and both read it.
+            with suppress(FileExistsError):
+                os.link(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 def _kept() -> str:
     """The secret kept in the data folder, made on the first call."""
     path = _folder() / KEPT_IN
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            found = path.read_text().strip()
-            if len(found) >= _FULL_LENGTH:
-                return found
-            # Cut short by a crash or a full disk: unusable, so it is replaced.
-            fd = os.open(path, os.O_WRONLY | os.O_TRUNC)
-        made = secrets.token_urlsafe(_FULL_LENGTH)
-        with os.fdopen(fd, "w") as f:
-            f.write(made)
-        return made
-    except OSError:
-        if not _unsaved:
-            logger.warning(
-                "session_secret_not_saved",
-                extra={"path": str(path)},
-                exc_info=True,
-            )
-            _unsaved.append(secrets.token_urlsafe(_FULL_LENGTH))
-        return _unsaved[0]
+        if not path.exists():
+            _write(path, replace=False)
+        if (found := _usable(path)) is None:
+            _write(path, replace=True)
+            found = _usable(path)
+        if found is not None:
+            return found
+        reason: OSError | None = None
+    except OSError as exc:
+        reason = exc
+    if not _unsaved:
+        logger.warning(
+            "session_secret_not_saved", extra={"path": str(path)}, exc_info=reason
+        )
+        _unsaved.append(secrets.token_urlsafe(_FULL_LENGTH))
+    return _unsaved[0]
 
 
 def session_secret() -> str:

@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.user_crud import user_crud
 from app.schemas.user_schema import UserRead
+from app.services.core.admin_bootstrap_core_service import sign_in_count_forgotten
 
 
 class UserCoreService:
@@ -33,6 +34,7 @@ class UserCoreService:
             is_admin=is_admin,
             must_change_password=True,
         )
+        sign_in_count_forgotten(user.id)
         return UserRead.model_validate(user)
 
     async def update(
@@ -60,6 +62,9 @@ class UserCoreService:
             is_admin=is_admin,
             must_change_password=True if password is not None else None,
         )
+        if password is not None:
+            # The new password must work now, whatever a stranger's guesses locked before it.
+            sign_in_count_forgotten(user_id)
         return UserRead.model_validate(updated)
 
     async def delete(self, user_id: int) -> bool:

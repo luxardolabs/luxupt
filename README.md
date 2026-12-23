@@ -45,6 +45,7 @@ services:
 
 ```bash
 docker compose pull
+docker compose stop luxupt
 docker compose run --rm luxupt alembic -c app/alembic.ini upgrade head
 docker compose up -d
 ```

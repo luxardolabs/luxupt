@@ -201,7 +201,11 @@ SIGN_IN_ACCOUNT_MAX_FAILURES = 100
 SIGN_IN_ACCOUNT_WINDOW_SECONDS = 86_400.0
 # The device cookie: its name (`__Host-`: Secure, path /, no Domain), and how long a browser stays
 # trusted after its last sign-in.
-DEVICE_COOKIE_NAME = "__Host-sign_in_device"
+# The port, as in the session cookie's name (app/web/auth.py): cookies ignore ports, and two sites on
+# one host name would otherwise overwrite each other's.
+DEVICE_COOKIE_NAME = (
+    f"__Host-sign_in_device_{importlib.import_module('app.core.config').WEB_PORT}"
+)
 # Fleet choice: 90 days; OWASP's device-cookie protocol names no figure.
 DEVICE_COOKIE_MAX_AGE_SECONDS = 90 * 86_400
 # A recovery reset's temporary password: this prefix, then 20 URL-safe characters (120 random bits).
@@ -387,6 +391,12 @@ async def sign_in_count_cleared(db: AsyncSession, key: str) -> None:
     entry[0], entry[1] = 0.0, now
 
 
+def sign_in_count_forgotten(user_id: int) -> None:
+    """Drop an account's count and its lockout: an administrator just set its password, or the id is a
+    new user's (SQLite gives a deleted user's out again) and the count is not theirs."""
+    _sign_in_counts.pop(f"account:{user_id}", None)
+
+
 async def _to_its_end(step: Coroutine[object, object, None]) -> None:
     """Run `step` to its end even when this task is cancelled, for SIGN_IN_STEP_SECONDS at most: as a task
     of its own, waited for behind a shield, since a cancelled anyio scope (Starlette's task groups) cancels
@@ -479,7 +489,8 @@ def device_cookie_secret() -> str:
 # a usable secret and no name does not start (`configuration_problem`).
 def device_cookie_app() -> str:
     config = importlib.import_module("app.core.config")
-    return str(config.SERVICE_NAME)
+    # Each site is an app of its own, though two may share a secret and number their users alike.
+    return f"{config.SERVICE_NAME}:{config.WEB_PORT}"
 
 
 def configuration_problem() -> str:
