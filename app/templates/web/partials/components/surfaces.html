@@ -1,7 +1,7 @@
 {# =========================================================================
    SURFACES & BACKGROUNDS - Layer hierarchy for dark UI
    ========================================================================= #}
-{% from "macros/surfaces.html" import box %}
+{% from "macros/surfaces.html" import box, copy_block, page_address %}
 <div id="surfaces" class="scroll-mt-20">
     <h2 class="text-lg font-bold text-white mb-1">Surfaces & Backgrounds</h2>
     <p class="text-sm text-surface-200 mb-4">
@@ -131,6 +131,12 @@
                 </div>
             </div>
         {% endcall %}
+
+        {# ===== TEXT TO COPY ===== #}
+        <div>
+            <p class="text-xs font-medium text-info-400 uppercase mb-4">Text to Copy (copy_block, page_address)</p>
+            {% call copy_block("A command with this install's address") %}curl {{ page_address("/an/example") }}{% endcall %}
+        </div>
 
         {# ===== LIVE EXAMPLE ===== #}
         <div>

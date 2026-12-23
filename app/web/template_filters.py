@@ -70,11 +70,9 @@ DATETIME_FORMATS = {
 }
 
 
-def _local[T: (date, time)](value: T) -> T:
-    """An instant in the site's zone. A calendar day or a clock time has no zone and stays as it is."""
-    if isinstance(value, datetime) and value.tzinfo is not None:
-        return to_display(value)
-    return value
+def _local(value: datetime) -> datetime:
+    """An instant in the site's zone. A value without a zone is already a local one."""
+    return value if value.tzinfo is None else to_display(value)
 
 
 def _get_format(fmt: str, format_dict: dict[str, str]) -> str:
@@ -106,7 +104,7 @@ def format_datetime(dt: datetime | None, fmt: str = "default") -> str:
     return _local(dt).strftime(format_str)
 
 
-def format_date(dt: datetime | None, fmt: str = "default") -> str:
+def format_date(dt: date | None, fmt: str = "default") -> str:
     """Format a datetime as a date string.
 
     Args:
@@ -122,8 +120,10 @@ def format_date(dt: datetime | None, fmt: str = "default") -> str:
     """
     if dt is None:
         return "--"
+    if isinstance(dt, datetime):
+        dt = _local(dt)
     format_str = _get_format(fmt, DATE_FORMATS)
-    return _local(dt).strftime(format_str)
+    return dt.strftime(format_str)
 
 
 def format_time(dt: datetime | time | None, fmt: str = "default") -> str:
@@ -142,8 +142,10 @@ def format_time(dt: datetime | time | None, fmt: str = "default") -> str:
     """
     if dt is None:
         return "--"
+    if isinstance(dt, datetime):
+        dt = _local(dt)
     format_str = _get_format(fmt, TIME_FORMATS)
-    return _local(dt).strftime(format_str)
+    return dt.strftime(format_str)
 
 
 # Abbreviations for time units
