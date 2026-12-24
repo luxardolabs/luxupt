@@ -1,6 +1,6 @@
 """What a request needs around a slow call, read and written in OWNED short transactions.
 
-The app begins every transaction IMMEDIATE, so a session that has run any statement holds the
+A session that may write begins IMMEDIATE, so once it has run any statement it holds the
 database's one write lock until it commits. A request that read its inputs on its own session and
 then called the console or a camera, or checked a file on a mounted disk, would hold that lock for
 the whole call, stalling every page and the fetch worker. The request paths that make such a call

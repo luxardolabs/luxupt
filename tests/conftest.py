@@ -229,7 +229,7 @@ def durable_db(real_commits: None) -> async_sessionmaker[AsyncSession]:
 def write_lock_free(real_commits: None) -> Callable[[], Awaitable[bool]]:
     """Whether another connection can take the write lock right now, waiting at most 0.3s.
 
-    The app begins every transaction IMMEDIATE, so a session that has run any statement holds the
+    A session that may write begins IMMEDIATE, so once it has run any statement it holds the
     database's one write lock until it commits. Call this from inside a stubbed slow call (a camera
     probe, a Protect request): False means the code under test is holding the lock across it, and
     every page and the fetch worker would wait out that call.

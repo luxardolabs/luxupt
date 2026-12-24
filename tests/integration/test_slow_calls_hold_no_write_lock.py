@@ -1,6 +1,6 @@
 """No slow call (a camera or Protect request) runs while this process holds the write lock.
 
-Every transaction begins IMMEDIATE, so a session that has run any statement holds the database's
+A session that may write begins IMMEDIATE, so once it has run any statement it holds the database's
 one write lock until it commits. A camera request made inside such a session stalls every page and
 the fetch worker for as long as the camera takes to answer. Each test stubs the slow call so that,
 while it is in flight, another connection tries to take the lock; the call must find it free.
