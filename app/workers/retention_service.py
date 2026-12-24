@@ -13,7 +13,11 @@ from app.core import config
 from app.db.database import get_db_context
 from app.schemas.retention_schema import PruneCounts
 from app.services.core.retention_core_service import RetentionCoreService
-from app.utils.capture_files import delete_images, delete_thumbnails
+from app.utils.capture_files import (
+    delete_images,
+    delete_thumbnails,
+    images_are_away,
+)
 from app.utils.timezones import business_day
 
 logger = logging.getLogger(__name__)
@@ -26,11 +30,16 @@ LOG_EVERY_BATCHES = 100
 
 
 class PruneRefusedError(RuntimeError):
-    """The removal stopped; the message says why."""
+    """The removal stopped; the message says why, and `removed` what went before that."""
+
+    def __init__(self, reason: str, removed: PruneCounts) -> None:
+        """Keep the counts so far with the reason."""
+        super().__init__(reason)
+        self.removed = removed
 
 
 class StuckImageError(PruneRefusedError):
-    """An image could not be deleted, so its capture is kept."""
+    """An image could not be deleted or found where it should be, so its capture is kept."""
 
 
 async def count_older(before: date) -> PruneCounts:
@@ -62,11 +71,17 @@ async def prune_captures(before: date) -> PruneCounts:
             retention = RetentionCoreService(db)
             if await retention.has_active_job(before):
                 raise PruneRefusedError(
-                    f"a timelapse of a day before {before} is waiting or being made"
+                    f"a timelapse of a day before {before} is waiting or being made",
+                    removed,
                 )
             files = await retention.oldest_captures(before, BATCH_ROWS)
         if not files:
             return removed
+        if await asyncio.to_thread(images_are_away, files):
+            raise StuckImageError(
+                f"the image folder {config.IMAGE_OUTPUT_PATH} is empty: is its disk mounted?",
+                removed,
+            )
         deleted, stuck = await asyncio.to_thread(_delete_files, files)
         gone = [capture for capture in files if capture["file_path"] not in stuck]
         async with get_db_context() as db:
@@ -78,7 +93,8 @@ async def prune_captures(before: date) -> PruneCounts:
         removed.images += deleted
         if stuck:
             raise StuckImageError(
-                f"{len(stuck)} images could not be deleted, {min(stuck)} among them"
+                f"{len(stuck)} images could not be deleted, {min(stuck)} among them",
+                removed,
             )
         batches += 1
         if batches % LOG_EVERY_BATCHES == 0:
@@ -130,7 +146,7 @@ class RetentionService:
                 await self.run_once()
             except StuckImageError as e:
                 logger.warning(
-                    "Retention stopped at an image it cannot delete; trying again in an hour",
+                    "Retention stopped at images it cannot delete; trying again in an hour",
                     extra={"error_type": type(e).__name__},
                     exc_info=True,
                 )
@@ -169,5 +185,8 @@ class RetentionService:
             captures = await prune_captures(
                 today - timedelta(days=max(config.CAPTURE_RETENTION_DAYS, needed))
             )
-            logger.info("Old captures removed", extra={"removed": captures.captures})
+            logger.info(
+                "Old captures removed",
+                extra={"removed": captures.captures, "images": captures.images},
+            )
         self._done_for = today

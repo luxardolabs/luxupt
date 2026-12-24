@@ -17,6 +17,9 @@ from app.core import config
 
 logger = logging.getLogger(__name__)
 
+# camera/interval/year/month/day/name
+IMAGE_PATH_PARTS = 6
+
 
 def delete_capture_files(file_info: list[dict[str, Any]]) -> tuple[int, int]:
     """Delete deleted captures' image files and only their own thumbnails.
@@ -33,13 +36,43 @@ def delete_capture_files(file_info: list[dict[str, Any]]) -> tuple[int, int]:
 def delete_images(file_info: list[dict[str, Any]]) -> tuple[int, set[str]]:
     """Delete these captures' image files.
 
-    Returns how many were deleted, and the paths that may still be there: any failure but "no such
-    file" is one, a folder that cannot be entered included.
+    Returns how many were deleted, and the stored paths of those that may still be there: any
+    failure but "no such file" is one, a folder that cannot be entered included.
     """
-    paths = {item["file_path"] for item in file_info if item["file_path"]}
-    outcomes = {path: _unlink(Path(path)) for path in paths}
-    deleted = [path for path, removed in outcomes.items() if removed]
-    return len(deleted), {path for path, removed in outcomes.items() if removed is None}
+    deleted = 0
+    stuck: set[str] = set()
+    for stored in {item["file_path"] for item in file_info if item["file_path"]}:
+        outcomes = [_unlink(path) for path in image_paths(stored)]
+        if None in outcomes:
+            stuck.add(stored)
+        elif any(outcomes):
+            deleted += 1
+    return deleted, stuck
+
+
+def image_paths(stored: str) -> list[Path]:
+    """Where a capture's image may be: its stored path, and its place in today's image folder.
+
+    The folder may have been moved since the capture (another mount, another IMAGE_OUTPUT_PATH).
+    Inside it an image is always camera/interval/year/month/day/name.
+    """
+    path = Path(stored)
+    if len(path.parts) < IMAGE_PATH_PARTS:
+        return [path]
+    moved = config.IMAGE_OUTPUT_PATH.joinpath(*path.parts[-IMAGE_PATH_PARTS:])
+    return [path] if moved == path else [path, moved]
+
+
+def images_are_away(file_info: list[dict[str, Any]]) -> bool:
+    """Whether the image folder is missing or empty and none of these captures' images is found.
+
+    That is a disk that is not mounted, not a set of images already deleted.
+    """
+    stored = [item["file_path"] for item in file_info if item["file_path"]]
+    root = config.IMAGE_OUTPUT_PATH
+    if not stored or (root.is_dir() and any(root.iterdir())):
+        return False
+    return not any(path.exists() for item in stored for path in image_paths(item))
 
 
 def delete_thumbnails(file_info: list[dict[str, Any]]) -> int:
@@ -78,7 +111,8 @@ def _unlink(path: Path) -> bool | None:
     """Remove one file. False when it was already gone, None when it could not be removed (logged)."""
     try:
         path.unlink()
-    except FileNotFoundError:
+    # A path through a plain file names nothing either.
+    except FileNotFoundError, NotADirectoryError:
         return False
     except OSError as e:
         logger.warning(

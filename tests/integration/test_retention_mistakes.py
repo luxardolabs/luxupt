@@ -113,6 +113,9 @@ async def test_a_stopped_removal_is_finished_by_the_next_one(
 ) -> None:
     """Stopped after the files and before the rows, nothing is left that no row names."""
     image = await _seed(durable_db, tmp_path, date(2026, 3, 1))
+    # The folder holds other images: it is mounted.
+    await _seed(durable_db, tmp_path, date(2026, 3, 20))
+    monkeypatch.setattr(config, "IMAGE_OUTPUT_PATH", tmp_path)
 
     async def stopped(*_args: object) -> None:
         raise KeyboardInterrupt
@@ -121,10 +124,10 @@ async def test_a_stopped_removal_is_finished_by_the_next_one(
         patch.setattr(retention.RetentionCoreService, "delete_captures", stopped)
         with pytest.raises(KeyboardInterrupt):
             await retention.prune_captures(date(2026, 3, 10))
-    assert (image.exists(), (await _left(durable_db))[0]) == (False, 1)
+    assert (image.exists(), (await _left(durable_db))[0]) == (False, 2)
 
     await retention.prune_captures(date(2026, 3, 10))
-    assert (await _left(durable_db))[0] == 0
+    assert (await _left(durable_db))[0] == 1
 
 
 async def test_a_capture_whose_image_cannot_be_deleted_keeps_its_row(

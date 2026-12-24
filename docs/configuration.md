@@ -591,7 +591,7 @@ A large history makes the database bigger and slower to back up. This removes ev
    docker exec -it luxupt python -m app.main prune --before 2026-06-01 --apply yes
    ```
 
-Add `--only captures` or `--only activities` to remove just one of them. LuxUPT can keep running. Ctrl-C stops the command, but only with the `-it` shown here: without it, or when the terminal is closed, the removal carries on in the container. However it was stopped, run it again to finish. It refuses while a timelapse from before that date is waiting or being made.
+Add `--only captures` or `--only activities` to remove just one of them. LuxUPT can keep running. Ctrl-C stops the command, but only with the `-it` shown here: without it, or when the terminal is closed, the removal carries on in the container. However it was stopped, run it again to finish. It refuses while a timelapse from before that date is waiting or being made, and when the image folder is empty, which means its disk is not mounted.
 
 The date's own day is kept. To keep the history short from then on, set `CAPTURE_RETENTION_DAYS` and `ACTIVITY_RETENTION_DAYS` ([History](#history)).
 

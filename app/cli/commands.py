@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 
 from app.core.startup import print_banner, print_configuration
 from app.db.database import get_db_context
+from app.schemas.retention_schema import PruneCounts
 from app.services.core.settings_core_service import SettingsCoreService
 from app.utils.timezones import business_day
 from app.web.main import start_web_server
@@ -149,14 +150,22 @@ async def prune(before: date, only: str | None, *, apply: bool) -> None:
     if not apply:
         sys.stdout.write("Nothing was removed. Add --apply yes to remove it\n")
         return
-    if only in (None, "captures"):
-        captures = await prune_captures(before)
-        sys.stdout.write(
-            f"Removed {captures.captures} captures and {captures.images} image files\n"
-        )
     if only in (None, "activities"):
         activities = await prune_activities(before)
         sys.stdout.write(f"Removed {activities.activities} activity log entries\n")
+    if only in (None, "captures"):
+        try:
+            captures = await prune_captures(before)
+        except PruneRefusedError as e:
+            _print_removed(e.removed)
+            raise
+        _print_removed(captures)
+
+
+def _print_removed(removed: PruneCounts) -> None:
+    sys.stdout.write(
+        f"Removed {removed.captures} captures and {removed.images} image files\n"
+    )
 
 
 def _prune_flags(argv: list[str]) -> dict[str, str]:
@@ -195,7 +204,9 @@ async def _run_prune(argv: list[str]) -> None:
     try:
         await prune(before, only, apply=flags.get("apply") == "yes")
     except PruneRefusedError as e:
-        sys.stderr.write(f"prune stopped: {e}. Run it again to finish\n")
+        sys.stderr.write(
+            f"prune stopped: {e}. Once that is settled, run it again to finish\n"
+        )
         sys.exit(1)
 
 
