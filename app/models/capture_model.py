@@ -36,16 +36,14 @@ class Capture(Base, TimestampMixin):
         nullable=True,
         index=True,
     )
-    camera_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    camera_safe_name: Mapped[str] = mapped_column(
-        String(255), nullable=False, index=True
-    )
+    camera_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    camera_safe_name: Mapped[str] = mapped_column(String(255), nullable=False)
 
     # Capture metadata
     timestamp: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
     capture_datetime: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
-    capture_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    interval: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    capture_date: Mapped[date] = mapped_column(Date, nullable=False)
+    interval: Mapped[int] = mapped_column(Integer, nullable=False)
 
     # File information
     file_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -57,7 +55,6 @@ class Capture(Base, TimestampMixin):
         str_enum(CaptureStatus),
         default=CaptureStatus.SUCCESS,
         nullable=False,
-        index=True,
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     capture_method: Mapped[CaptureMethod | None] = mapped_column(
@@ -69,16 +66,19 @@ class Capture(Base, TimestampMixin):
     camera: Mapped[Camera] = relationship("Camera", back_populates="captures")
 
     __table_args__ = (
-        # Primary query indexes using camera_id
+        # Every capture writes every index here, so each one serves a query of its own. Counts and
+        # filter lists read capture_totals (CaptureTotal), never this table.
+        # One camera's day
         Index("ix_captures_camera_id_date", "camera_id", "capture_date"),
-        Index("ix_captures_camera_id_interval", "camera_id", "interval"),
-        Index("ix_captures_camera_id_timestamp", "camera_id", "timestamp"),
+        # One camera's images in time order, and its latest
+        Index(
+            "ix_captures_camera_id_status_timestamp", "camera_id", "status", "timestamp"
+        ),
+        # One day, and the oldest days first (retention)
         Index("ix_captures_date_interval", "capture_date", "interval"),
         # Index for image browser: filter by status, order by timestamp DESC, id DESC
         Index("ix_captures_status_timestamp_id", "status", "timestamp", "id"),
-        # Legacy indexes using camera_safe_name (for display/file path lookups)
-        Index("ix_captures_camera_date", "camera_safe_name", "capture_date"),
-        Index("ix_captures_camera_interval", "camera_safe_name", "interval"),
+        # The frames of one image folder, which is named by camera_safe_name
         Index("ix_captures_camera_timestamp", "camera_safe_name", "timestamp"),
     )
 

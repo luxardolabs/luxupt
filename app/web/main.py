@@ -41,6 +41,7 @@ from app.utils.exception_handlers import install_error_handlers
 from app.web.error_pages import web_error_page
 from app.web.rate_limit import limiter
 from app.workers.clip_service import ClipService
+from app.workers.retention_service import RetentionService
 
 from .middleware import (
     AuthRedirectMiddleware,
@@ -91,7 +92,7 @@ async def log_database_settings() -> None:
         scheduler_settings_crud,
     )
 
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         try:
             # Get fetch settings
             fetch_settings = await fetch_settings_crud.get_settings(db)
@@ -288,7 +289,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await bootstrap_on_startup()
     # An install upgraded from the WEB_PASSWORD login keeps that account with a placeholder hash
     # that verifies against nothing. Say how to get back in, where the operator will look.
-    async with get_db_context() as session:
+    async with get_db_context(read_only=True) as session:
         retired = await UserCoreService(session).retired_env_logins()
     for username in retired:
         logger.warning(
@@ -300,7 +301,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
 
     # Load CameraManager settings from database
-    async with get_db_context() as session:
+    async with get_db_context(read_only=True) as session:
         fetch_settings = await fetch_settings_crud.get_settings(session)
         cm_settings = CameraManagerSettings(
             base_url=config.UNIFI_PROTECT_BASE_URL or fetch_settings.base_url or "",
@@ -349,6 +350,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     clip_service = ClipService()
     tasks.append(_create_monitored_task(clip_service.start(), "clip_service"))
 
+    logger.info("Starting retention service")
+    retention_service = RetentionService()
+    tasks.append(_create_monitored_task(retention_service.start(), "retention_service"))
+
     # Record service start in the activity log
     async with get_db_context() as session:
         await activity_crud.log(
@@ -384,6 +389,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await timelapse_service.stop()
     await backup_service.stop()
     await clip_service.stop()
+    await retention_service.stop()
 
     # Cancel any remaining tasks
     for task in tasks:
@@ -403,7 +409,7 @@ async def health_check(request: Request, response: Response) -> HealthReport:
     camera_manager = getattr(request.app.state, "camera_manager", None)
     health_service = HealthCoreService(camera_manager=camera_manager)
 
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         health_status = await health_service.get_health_status(db)
 
     if health_status.status == HealthStatus.UNHEALTHY:
@@ -432,7 +438,7 @@ async def readiness_check(response: Response) -> ReadinessReport:
         )
     health_service = HealthCoreService()
 
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         readiness = await health_service.get_readiness(db)
 
     if readiness.status == HealthStatus.UNHEALTHY:
@@ -445,7 +451,7 @@ async def prometheus_metrics(request: Request) -> PlainTextResponse:
     start_time = getattr(request.app.state, "start_time", datetime.now(UTC))
     metrics_service = MetricsCoreService(start_time=start_time)
 
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         metrics = await metrics_service.get_all_metrics(db)
 
     return PlainTextResponse(

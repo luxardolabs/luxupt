@@ -62,19 +62,19 @@ def camera_manager_settings(s: FetchSettings) -> CameraManagerSettings:
 
 async def read_protect_credentials() -> tuple[str, str, str, bool]:
     """The Protect credentials in effect, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         return protect_credentials(await fetch_settings_crud.get_settings(db))
 
 
 async def read_camera_manager_settings() -> CameraManagerSettings:
     """The CameraManager settings in effect, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         return camera_manager_settings(await fetch_settings_crud.get_settings(db))
 
 
 async def read_scheduler_settings() -> SchedulerSettingsRead:
     """The scheduler settings, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         return SchedulerSettingsRead.model_validate(
             await scheduler_settings_crud.get_settings(db)
         )
@@ -82,20 +82,20 @@ async def read_scheduler_settings() -> SchedulerSettingsRead:
 
 async def read_active_cameras() -> list[CameraRead]:
     """The active cameras, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         return [CameraRead.model_validate(c) for c in await camera_crud.get_active(db)]
 
 
 async def read_camera(camera_id: str) -> CameraRead | None:
     """One camera by its UniFi camera ID, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         camera = await camera_crud.get_by_camera_id(db, camera_id)
         return CameraRead.model_validate(camera) if camera else None
 
 
 async def read_camera_by_safe_name(safe_name: str) -> CameraRead | None:
     """One camera by its safe name, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         camera = await camera_crud.get_by_safe_name(db, safe_name)
         return CameraRead.model_validate(camera) if camera else None
 
@@ -104,7 +104,7 @@ async def read_capture(
     camera_id: str, timestamp: int, interval: int | None
 ) -> CaptureRead | None:
     """One capture by camera and timestamp, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         capture = await capture_crud.get_by_camera_and_timestamp(
             db, camera_id, timestamp, interval
         )
@@ -113,14 +113,14 @@ async def read_capture(
 
 async def read_timelapse(timelapse_id: int) -> TimelapseRead | None:
     """One timelapse by id, read in an owned transaction."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         timelapse = await timelapse_crud.get(db, timelapse_id)
         return TimelapseRead.model_validate(timelapse) if timelapse else None
 
 
 async def read_clip_file(clip_id: str) -> str | None:
     """A saved clip's file, when it is inside the clip folder and on disk."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         clip = await clip_crud.get_clip(db, clip_id)
         saved = saved_clip_path(clip.file_path if clip else None)
     if saved is None or not await async_fs.path_exists(saved):

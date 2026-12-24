@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.base_crud import CRUDBase
 from app.models.camera_model import Camera
 from app.models.capture_model import Capture
+from app.models.capture_total_model import CaptureTotal
+from app.models.enum_model import CaptureStatus
 from app.models.timelapse_model import Timelapse
 from app.schemas.camera_schema import CameraCreate, CameraUpdate
 from app.utils.timezones import business_day
@@ -151,9 +153,9 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         """Get statistics for many cameras in a fixed number of queries, keyed by camera_id.
 
         The per-camera form issued SIX queries each, so rendering the cameras page — which
-        shows a card per camera — cost 6xN round-trips against a captures table with hundreds
-        of thousands of rows. This does the same work in four, by grouping on ``camera_id``
-        instead of filtering to one.
+        shows a card per camera — cost 6xN round-trips. This does the same work in four, by
+        grouping on ``camera_id`` instead of filtering to one. The all-time counts come from the
+        capture totals, and only today's rows are read from captures.
 
         ``get_camera_stats`` delegates here rather than keeping its own copy of the counting
         and expected-vs-actual arithmetic, so the single- and many-camera answers cannot
@@ -168,15 +170,21 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         totals_rows = (
             await db.execute(
                 select(
-                    Capture.camera_id,
-                    func.count(Capture.id).label("total"),
-                    func.sum(case((Capture.status == "failed", 1), else_=0)).label(
-                        "failed"
-                    ),
-                    func.count(func.distinct(Capture.capture_date)).label("days"),
+                    CaptureTotal.camera_id,
+                    func.sum(CaptureTotal.captures).label("total"),
+                    func.sum(
+                        case(
+                            (
+                                CaptureTotal.status == CaptureStatus.FAILED,
+                                CaptureTotal.captures,
+                            ),
+                            else_=0,
+                        )
+                    ).label("failed"),
+                    func.count(func.distinct(CaptureTotal.capture_date)).label("days"),
                 )
-                .where(Capture.camera_id.in_(ids))
-                .group_by(Capture.camera_id)
+                .where(CaptureTotal.camera_id.in_(ids))
+                .group_by(CaptureTotal.camera_id)
             )
         ).fetchall()
         totals = {r.camera_id: r for r in totals_rows}

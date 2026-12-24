@@ -24,6 +24,7 @@ from app.services.core.historical_fetch_core_service import (
     fetch_windows,
 )
 from app.utils import async_fs, ffmpeg
+from app.utils.error_text import shown_error
 from app.utils.timezones import business_day, display_zone
 from app.workers.timelapse_service import EncodingSettings, TimelapseService
 
@@ -311,7 +312,7 @@ class JobProcessor:
 
     async def _load_camera_manager_settings(self) -> CameraManagerSettings:
         """Load settings for CameraManager from database."""
-        async with get_db_context() as session:
+        async with get_db_context(read_only=True) as session:
             fetch_settings = await fetch_settings_crud.get_settings(session)
 
             return CameraManagerSettings(
@@ -395,7 +396,7 @@ class JobProcessor:
             write them into the same image tree, then run the live_daily assembly step.
         """
         # Get settings and ensure semaphore exists (thread-safe)
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             scheduler_settings = await scheduler_settings_crud.get_settings(db)
             job_obj = await job_crud.get_by_job_id(db, job_id)
         semaphore = await self._ensure_semaphore(scheduler_settings.concurrent_jobs)
@@ -523,7 +524,7 @@ class JobProcessor:
                         )
 
             except Exception as e:
-                error_msg = str(e) if str(e) else type(e).__name__
+                error_msg = shown_error(e)
                 logger.exception(
                     "Job failed",
                     extra={"job_id": job_id, "error_type": type(e).__name__},
@@ -548,7 +549,7 @@ class JobProcessor:
           historical_combined:       {camera}_{YYYYMMDD}_to_{YYYYMMDD}_{interval}s.mp4
         """
         # Pull the job upfront so we can branch on job_type
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             job = await job_crud.get_by_job_id(db, job_id)
 
         if (
@@ -586,7 +587,7 @@ class JobProcessor:
         file_size = file_size_raw if output_exists else None
 
         # Load encoding settings from database
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             scheduler_settings = await scheduler_settings_crud.get_settings(db)
             frame_rate = scheduler_settings.frame_rate
             probe_timeout = (

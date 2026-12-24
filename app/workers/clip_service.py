@@ -48,7 +48,7 @@ class ClipExportError(Exception):
 
 async def read_protect_credentials() -> tuple[str, str, str, bool]:
     """The Protect account in effect, read in a transaction that ends before any call to it."""
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         return await SettingsCoreService(db).get_protect_credentials()
 
 

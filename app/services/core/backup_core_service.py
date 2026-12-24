@@ -46,7 +46,7 @@ class BackupCoreService:
         while self.running:
             try:
                 # Load settings from database
-                async with get_db_context() as session:
+                async with get_db_context(read_only=True) as session:
                     settings = await backup_settings_crud.get_settings(session)
 
                 if not settings.enabled:
@@ -163,7 +163,7 @@ class BackupCoreService:
 
         Returns the backup path on success, None on failure.
         """
-        async with get_db_context() as session:
+        async with get_db_context(read_only=True) as session:
             settings = await backup_settings_crud.get_settings(session)
 
         backup_path = await self._create_backup(settings.backup_dir)

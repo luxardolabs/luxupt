@@ -504,7 +504,7 @@ ______________________________________________________________________
 
 **Cause:** The SQLite database is on NFS-mounted storage with high fsync latency. SQLite issues an fsync on every write transaction. On NAS devices with spinning disks and no SSD write cache (ZFS SLOG), each fsync can take 10-20ms vs under 2ms on local SSD. This adds up quickly across multiple queries per page load.
 
-**Solution:** Move the database to local storage using the `DATABASE_DIR` environment variable. See [Separating Database from Output Storage](configuration.md#separating-database-from-output-storage-nfs) in the Configuration guide.
+**Solution:** If the history goes back a long way, [remove the old part](configuration.md#removing-old-history). Then move the database to local storage, an SSD if you have one, using the `DATABASE_DIR` environment variable. See [Separating Database from Output Storage](configuration.md#separating-database-from-output-storage-nfs) in the Configuration guide.
 
 ______________________________________________________________________
 
@@ -531,6 +531,8 @@ ______________________________________________________________________
 **Symptom:** Captures or video creation failing, disk usage at 100%.
 
 **Solutions:**
+
+1. **Remove old history in one go**: see [Removing Old History](configuration.md#removing-old-history)
 
 1. **Delete old images**
 

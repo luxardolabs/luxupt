@@ -12,6 +12,7 @@ imports resolve; an unknown command exits 2):
     python -m app.main timelapse         - Run timelapse service only
     python -m app.main web               - Run the web server
     python -m app.main set-protect-creds - Store Protect credentials
+    python -m app.main prune             - Remove old captures and activity log entries
     python -m app.main help              - Show help
 """
 

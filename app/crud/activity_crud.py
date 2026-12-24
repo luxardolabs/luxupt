@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
@@ -190,91 +190,49 @@ class CRUDActivity(CRUDBase[Activity, ActivityCreate, ActivityUpdate]):
         *,
         hours: int = 24,
     ) -> ActivitySummary:
-        """Get activity summary for the last N hours in a single query.
-
-        Uses CASE expressions to count all activity types at once,
-        avoiding N+1 query pattern.
-        """
+        """Get activity summary for the last N hours: one count per type, off the index."""
         since = datetime.now(UTC) - timedelta(hours=hours)
-
-        # Single query with CASE expressions to count each type
         result = await db.execute(
-            select(
-                func.count(Activity.id).label("total"),
-                func.sum(
-                    case(
-                        (Activity.activity_type == ActivityType.CAPTURE_SUCCESS, 1),
-                        else_=0,
-                    )
-                ).label("capture_success"),
-                func.sum(
-                    case(
-                        (Activity.activity_type == ActivityType.CAPTURE_FAILED, 1),
-                        else_=0,
-                    )
-                ).label("capture_failed"),
-                func.sum(
-                    case(
-                        (Activity.activity_type == ActivityType.TIMELAPSE_STARTED, 1),
-                        else_=0,
-                    )
-                ).label("timelapse_started"),
-                func.sum(
-                    case(
-                        (Activity.activity_type == ActivityType.TIMELAPSE_COMPLETED, 1),
-                        else_=0,
-                    )
-                ).label("timelapse_completed"),
-                func.sum(
-                    case(
-                        (Activity.activity_type == ActivityType.TIMELAPSE_FAILED, 1),
-                        else_=0,
-                    )
-                ).label("timelapse_failed"),
-                func.sum(
-                    case((Activity.activity_type == ActivityType.ERROR, 1), else_=0)
-                ).label("error"),
-                func.sum(
-                    case(
-                        (Activity.activity_type == ActivityType.CAMERA_ONLINE, 1),
-                        else_=0,
-                    )
-                ).label("cameras_online"),
-                func.sum(
-                    case(
-                        (Activity.activity_type == ActivityType.CAMERA_OFFLINE, 1),
-                        else_=0,
-                    )
-                ).label("cameras_offline"),
-            ).where(Activity.timestamp >= since)
+            select(Activity.activity_type, func.count())
+            .where(Activity.timestamp >= since)
+            .group_by(Activity.activity_type)
         )
-        row = result.one()
+        counts: dict[ActivityType, int] = {row[0]: row[1] for row in result}
 
         return ActivitySummary(
-            total_events=row.total or 0,
-            capture_success_count=row.capture_success or 0,
-            capture_failed_count=row.capture_failed or 0,
-            timelapse_started_count=row.timelapse_started or 0,
-            timelapse_completed_count=row.timelapse_completed or 0,
-            timelapse_failed_count=row.timelapse_failed or 0,
-            error_count=row.error or 0,
-            cameras_online=row.cameras_online or 0,
-            cameras_offline=row.cameras_offline or 0,
+            total_events=sum(counts.values()),
+            capture_success_count=counts.get(ActivityType.CAPTURE_SUCCESS, 0),
+            capture_failed_count=counts.get(ActivityType.CAPTURE_FAILED, 0),
+            timelapse_started_count=counts.get(ActivityType.TIMELAPSE_STARTED, 0),
+            timelapse_completed_count=counts.get(ActivityType.TIMELAPSE_COMPLETED, 0),
+            timelapse_failed_count=counts.get(ActivityType.TIMELAPSE_FAILED, 0),
+            error_count=counts.get(ActivityType.ERROR, 0),
+            cameras_online=counts.get(ActivityType.CAMERA_ONLINE, 0),
+            cameras_offline=counts.get(ActivityType.CAMERA_OFFLINE, 0),
         )
 
-    async def cleanup_old(
-        self,
-        db: AsyncSession,
-        *,
-        days: int = 30,
-    ) -> int:
-        """Delete activities older than N days. Returns count of deleted records."""
-        cutoff = datetime.now(UTC) - timedelta(days=days)
-        count = await execute_rowcount(
-            db, delete(Activity).where(Activity.timestamp < cutoff)
+    async def count_before(self, db: AsyncSession, *, before: datetime) -> int:
+        """How many activities are older than `before`."""
+        result = await db.execute(
+            select(func.count())
+            .select_from(Activity)
+            .where(Activity.timestamp < before)
         )
-        await db.flush()
-        return count
+        return result.scalar() or 0
+
+    async def delete_oldest_before(
+        self, db: AsyncSession, *, before: datetime, limit: int
+    ) -> int:
+        """Delete up to `limit` activities older than `before`, oldest first. Returns the count."""
+        oldest = (
+            select(Activity.id)
+            .where(Activity.timestamp < before)
+            .order_by(Activity.timestamp)
+            .limit(limit)
+        )
+        return await execute_rowcount(
+            db, delete(Activity).where(Activity.id.in_(oldest))
+        )
 
 
 activity_crud = CRUDActivity(Activity)

@@ -4,13 +4,20 @@
 
 import logging
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from app.core.startup import print_banner, print_configuration
 from app.db.database import get_db_context
 from app.services.core.settings_core_service import SettingsCoreService
+from app.utils.timezones import business_day
 from app.web.main import start_web_server
 from app.workers.fetch_service import FetchService
+from app.workers.retention_service import (
+    PruneRefusedError,
+    count_older,
+    prune_activities,
+    prune_captures,
+)
 from app.workers.timelapse_service import TimelapseService
 
 logger = logging.getLogger(__name__)
@@ -128,6 +135,62 @@ async def set_protect_creds(username: str, password: str) -> None:
     )
 
 
+async def prune(before: date, only: str | None, *, apply: bool) -> None:
+    """Report what is older than `before`, and with `apply` remove it."""
+    found = await count_older(before)
+    logger.info(
+        "Older than the cut-off",
+        extra={
+            "before": str(before),
+            "captures": found.captures,
+            "captures_mb": round(found.captures_size / 1024 / 1024),
+            "activities": found.activities,
+        },
+    )
+    if not apply:
+        logger.info("Nothing was removed. Add --apply yes to remove it")
+        return
+    if only in (None, "captures"):
+        captures = await prune_captures(before)
+        logger.info(
+            "Removed captures with their images",
+            extra={"captures": captures.captures},
+        )
+    if only in (None, "activities"):
+        activities = await prune_activities(before)
+        logger.info(
+            "Removed activity log entries", extra={"activities": activities.activities}
+        )
+
+
+async def _run_prune(argv: list[str]) -> None:
+    """Read the prune command's flags and run it. A wrong flag or a refusal exits non-zero."""
+    try:
+        flags = _parse_kv_args(argv)
+        unknown = set(flags) - {"before", "only", "apply"}
+        if unknown:
+            raise ValueError(f"unknown flag --{min(unknown)}")
+        before = date.fromisoformat(flags.get("before", ""))
+        if before > business_day():
+            raise ValueError("--before is in the future")
+        only = flags.get("only")
+        if only not in (None, "captures", "activities"):
+            raise ValueError("--only takes captures or activities")
+        if flags.get("apply", "no") not in ("yes", "no"):
+            raise ValueError("--apply takes yes or no")
+    except ValueError as e:
+        sys.stderr.write(
+            f"prune: {e}. Usage: prune --before YYYY-MM-DD "
+            "[--only captures|activities] [--apply yes]\n"
+        )
+        sys.exit(2)
+    try:
+        await prune(before, only, apply=flags.get("apply") == "yes")
+    except PruneRefusedError as e:
+        sys.stderr.write(f"prune stopped: {e}. Run it again when that is done\n")
+        sys.exit(1)
+
+
 def _parse_kv_args(argv: list[str]) -> dict[str, str]:
     """Parse --key=value or --key value pairs from argv. Stops at first non-flag."""
     out: dict[str, str] = {}
@@ -164,6 +227,7 @@ def show_help() -> None:
                 "timelapse": "Run only the time-lapse creation service",
                 "web": "Run only the web interface (dev)",
                 "set-protect-creds": "Store Protect username/password (--username X --password Y)",
+                "prune": "Remove old captures and activity log entries (--before YYYY-MM-DD [--only captures|activities] [--apply yes])",
                 "help": "Show this help message",
             },
         },
@@ -229,6 +293,10 @@ async def handle_cli_command(command: str) -> bool:
             )
             return True
         await set_protect_creds(username, password)
+        return True
+
+    elif command == "prune":
+        await _run_prune(sys.argv[2:])
         return True
 
     elif command in ["help", "-h", "--help"]:

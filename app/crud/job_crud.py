@@ -33,6 +33,18 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         )
         return list(result.scalars().all())
 
+    async def count_active_before(self, db: AsyncSession, *, before: date) -> int:
+        """How many waiting or running jobs are for a day earlier than `before`."""
+        result = await db.execute(
+            select(func.count())
+            .select_from(Job)
+            .where(
+                Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+                Job.target_date < before,
+            )
+        )
+        return result.scalar() or 0
+
     async def get_pending(self, db: AsyncSession) -> list[Job]:
         """Get all pending jobs."""
         result = await db.execute(

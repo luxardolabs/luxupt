@@ -41,6 +41,21 @@ IMAGE_OUTPUT_PATH = Path(os.getenv("IMAGE_OUTPUT_PATH", "output/images"))
 # Compiled timelapse videos (write-once, archival — kept long-term)
 VIDEO_OUTPUT_PATH = Path(os.getenv("VIDEO_OUTPUT_PATH", "output/videos"))
 
+# Days of history kept; 0 keeps everything. A capture goes with its image and thumbnails.
+# Timelapses and clips are never removed by these. A week at least, so no image is removed before
+# the nightly timelapse has been made from it.
+_MIN_RETENTION_DAYS = 7
+
+
+def retention_days(name: str) -> int:
+    """The setting's number of days, or 0 when it is off."""
+    days = int(os.getenv(name, "0") or 0)
+    return max(_MIN_RETENTION_DAYS, days) if days > 0 else 0
+
+
+CAPTURE_RETENTION_DAYS = retention_days("CAPTURE_RETENTION_DAYS")
+ACTIVITY_RETENTION_DAYS = retention_days("ACTIVITY_RETENTION_DAYS")
+
 # Cached thumbnails for web UI (ephemeral, regenerated as needed)
 THUMBNAIL_CACHE_PATH = Path(os.getenv("THUMBNAIL_CACHE_PATH", "output/thumbnails"))
 

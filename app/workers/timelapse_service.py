@@ -238,7 +238,7 @@ class TimelapseService:
 
     async def _load_camera_manager_settings(self) -> CameraManagerSettings:
         """Load settings for CameraManager from database."""
-        async with get_db_context() as session:
+        async with get_db_context(read_only=True) as session:
             fetch_settings = await fetch_settings_crud.get_settings(session)
 
             return CameraManagerSettings(
@@ -499,7 +499,7 @@ class TimelapseService:
             encoding_settings: FFmpeg encoding settings from database (default loads from db).
         """
         # Load settings from database if not provided
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             settings = await scheduler_settings_crud.get_settings(db)
             if encoding_settings is None:
                 encoding_settings = EncodingSettings.from_scheduler_settings(settings)
@@ -526,7 +526,7 @@ class TimelapseService:
             intervals_to_process = enabled_intervals
         else:
             # Load intervals from database
-            async with get_db_context() as db:
+            async with get_db_context(read_only=True) as db:
                 fetch_settings = await fetch_settings_crud.get_settings(db)
                 intervals_to_process = fetch_settings.get_intervals()
 
@@ -647,7 +647,7 @@ class TimelapseService:
         await job_processor._process_job(job_id, date_str, camera_safe_name, interval)
 
         # Check the result
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             result_job = await job_crud.get_by_job_id(db, job_id)
             if result_job and result_job.status == "completed":
                 return True
@@ -718,7 +718,7 @@ class TimelapseService:
         job_processor = get_job_processor()
         await job_processor._process_job(job_id, date_str, camera_safe_name, interval)
 
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             result_job = await job_crud.get_by_job_id(db, job_id)
             if result_job and result_job.status == "completed":
                 return True

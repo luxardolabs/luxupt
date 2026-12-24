@@ -15,5 +15,13 @@ async def ping(db: AsyncSession) -> None:
 
 
 async def incremental_vacuum(db: AsyncSession, pages: int = 1000) -> None:
-    """Reclaim freed SQLite pages in small increments (requires auto_vacuum=INCREMENTAL)."""
-    await db.execute(text(f"PRAGMA incremental_vacuum({int(pages)})"))
+    """Reclaim up to `pages` freed SQLite pages (requires auto_vacuum=INCREMENTAL).
+
+    SQLite frees one page each time the statement is stepped, and the statement has no columns, so
+    SQLAlchemy takes it for one without rows and stops after the first step. The driver's own fetch
+    steps it to the end.
+    """
+    connection = await (await db.connection()).get_raw_connection()
+    driver = connection.driver_connection
+    if driver is not None:
+        await driver.execute_fetchall(f"PRAGMA incremental_vacuum({int(pages)})")

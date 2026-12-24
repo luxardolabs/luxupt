@@ -30,6 +30,7 @@ from app.services.views._camera_options import (
     job_urls,
 )
 from app.services.views._settings_validation import validation_message
+from app.utils.error_text import shown_error
 from app.utils.timezones import business_day, display_zone, to_display
 
 logger = logging.getLogger(__name__)
@@ -758,7 +759,10 @@ class TimelapsesViewService:
                 "Error creating historical timelapse",
                 extra={"error_type": type(e).__name__, "type": type(e).__name__},
             )
-            return {"success": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+            return {
+                "success": False,
+                "error": f"{type(e).__name__}: {shown_error(e)[:200]}",
+            }
 
     async def get_browser_context(
         self,

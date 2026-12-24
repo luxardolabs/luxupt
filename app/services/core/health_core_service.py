@@ -22,6 +22,7 @@ from app.schemas.health_schema import (
     LivenessReport,
     ReadinessReport,
 )
+from app.utils.error_text import shown_error
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ class HealthCoreService:
             )
             return {
                 "status": HealthStatus.UNHEALTHY,
-                "message": f"Database error: {str(e)}",
+                "message": f"Database error: {shown_error(e)}",
             }
 
     async def check_camera_manager(self) -> dict[str, Any]:

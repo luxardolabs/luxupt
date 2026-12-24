@@ -120,6 +120,17 @@ If you mount each folder separately ([tiered storage](#tiered-storage-nvme--hddn
 | `CLIP_EXPORT_TIMEOUT_SECONDS` | Longest one download from Protect may take                         | `900`   |
 | `API_KEY_RATE_LIMIT`          | API requests per minute with one key, and refused ones per address | `60`    |
 
+### History
+
+LuxUPT keeps every capture and activity log entry unless you set an age. Removal runs once a day in small steps, so capturing carries on meanwhile.
+
+| Variable                  | Description                                                                            | Default |
+| ------------------------- | -------------------------------------------------------------------------------------- | ------- |
+| `CAPTURE_RETENTION_DAYS`  | Days a capture is kept, with its image and thumbnails; `0` keeps all, `7` is the least | `0`     |
+| `ACTIVITY_RETENTION_DAYS` | Days an activity log entry is kept; `0` keeps all, `7` is the least                    | `0`     |
+
+Timelapse videos and clips are never removed by these settings. A timelapse can only be made from images that are still there, so keep captures for as long as you may want to remake one. To clear a large history now, see [Removing Old History](#removing-old-history).
+
 ### Web Server
 
 | Variable                  | Description                                                                                                                           | Default |
@@ -362,7 +373,7 @@ output/
 - **Images**: Accumulate quickly. A single camera at 60-second intervals captures 1,440 images per day. Images are ephemeral — they are deleted after timelapse compilation.
 - **Videos**: Much smaller. A day's timelapse is typically 10-50 MB depending on quality settings. Videos are archival and kept long-term.
 - **Thumbnails**: Cached versions of images for the web UI. Regenerated as needed.
-- **Database**: Grows slowly. Contains metadata only, not image data.
+- **Database**: Contains metadata only, not image data. It grows with every capture, so set how long [history](#history) is kept if you capture often.
 
 Plan storage accordingly. Use the scheduler's "Keep Source Images" setting to automatically delete images after video creation if storage is limited.
 
@@ -479,25 +490,25 @@ ______________________________________________________________________
 For advanced users, LuxUPT supports command-line modes for testing and manual operation:
 
 ```bash
-# Validate configuration against rate limits
-docker exec luxupt python3 main.py validate
-
 # Test camera connectivity
-docker exec luxupt python3 main.py test
+docker exec luxupt python -m app.main test
 
 # Create timelapses immediately (all cameras, yesterday)
-docker exec luxupt python3 main.py create
+docker exec luxupt python -m app.main create
 
 # Run image capture only (no scheduler)
-docker exec luxupt python3 main.py fetch
+docker exec luxupt python -m app.main fetch
 
 # Run video creation only (no capture)
-docker exec luxupt python3 main.py timelapse
+docker exec luxupt python -m app.main timelapse
+
+# Remove captures and activity log entries from before a date (see Removing Old History)
+docker exec luxupt python -m app.main prune --before 2026-06-01
 ```
 
 These are useful for:
 
-- Testing configuration before enabling automatic operation
+- Testing the camera connection before enabling automatic operation
 - Running one-off timelapse creation
 - Debugging connectivity issues
 
@@ -560,6 +571,28 @@ src.close()
 print('Backup complete')
 "
 ```
+
+### Removing Old History
+
+A large history makes the database bigger and slower to back up. This removes everything from before a date: captures with their image files and thumbnails, and activity log entries. Timelapse videos, clips and jobs stay.
+
+1. **Back up the database** ([Manual Backup](#manual-backup)). Image files are not in that backup, and removing them cannot be undone.
+
+1. **See what would go.** This removes nothing:
+
+   ```bash
+   docker exec luxupt python -m app.main prune --before 2026-06-01
+   ```
+
+1. **Remove it:**
+
+   ```bash
+   docker exec luxupt python -m app.main prune --before 2026-06-01 --apply yes
+   ```
+
+Add `--only captures` or `--only activities` to remove just one of them. LuxUPT can keep running. You can stop the command at any time and run it again to finish. It refuses while a timelapse from before that date is waiting or being made.
+
+The date's own day is kept. To keep the history short from then on, set `CAPTURE_RETENTION_DAYS` and `ACTIVITY_RETENTION_DAYS` ([History](#history)).
 
 ### Database Location
 

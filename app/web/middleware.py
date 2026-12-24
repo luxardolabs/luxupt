@@ -223,7 +223,7 @@ class AuthRedirectMiddleware(BaseHTTPMiddleware):
         # A seeded, reset or admin-assigned password is changed before ANY other page, not just
         # at sign-in: the same cookie must not reach the rest of the app on a temporary password.
         forced = ""
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             user = await session_user(db, token)
             if user is not None:
                 request.state.session_is_admin = user.is_admin
@@ -250,7 +250,7 @@ class AuthRedirectMiddleware(BaseHTTPMiddleware):
             get_db_context,
         )
 
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             return await needs_setup(request, db)
 
     async def _create_auth_redirect(self, request: Request) -> Response:

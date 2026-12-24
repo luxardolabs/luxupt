@@ -74,6 +74,7 @@ class App {
 			// Handle errors (skip 4xx since those show inline validation errors)
 			if (status >= 500) {
 				App._onServerError();
+				App._warnUnsaved(event.detail.requestConfig);
 			} else if (status === 401) {
 				Toast.show('Authentication required. Please login again.', 'error');
 			} else if (status && status < 400 && App._errorState.active) {
@@ -82,8 +83,9 @@ class App {
 		});
 
 		// Handle network-level failures (server completely unreachable)
-		document.addEventListener('htmx:sendError', function() {
+		document.addEventListener('htmx:sendError', function(event) {
 			App._onServerError();
+			App._warnUnsaved(event.detail.requestConfig);
 		});
 
 		// Handle authentication errors
@@ -164,6 +166,17 @@ class App {
 			state.active = true;
 			state.count = 0;
 			state.toastId = Toast.show('Server unavailable', 'error', 0);
+		}
+	}
+
+	/**
+	 * Say that a change got no answer. The notice stays until it is closed: the "Server
+	 * unavailable" one goes away at the next successful refresh, and with it the only sign that
+	 * the change was lost.
+	 */
+	static _warnUnsaved(requestConfig) {
+		if (requestConfig && requestConfig.verb !== 'get') {
+			Toast.show('Your change may not have been saved. Reload the page to check.', 'error', 0);
 		}
 	}
 
@@ -274,6 +287,7 @@ class App {
 class Toast {
 	static container = null;
 	static toasts = new Map();
+	static lastId = 0;
 
 	static init() {
 		this.container = document.getElementById('toast-container');
@@ -288,7 +302,7 @@ class Toast {
 			return;
 		}
 
-		const id = Date.now().toString();
+		const id = String(++this.lastId);
 		const toast = this.createToast(id, message, type);
 
 		this.container.appendChild(toast);

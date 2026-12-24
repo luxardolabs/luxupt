@@ -95,7 +95,7 @@ class FetchService:
         """Load camera settings from database."""
         settings = {}
         try:
-            async with get_db_context() as session:
+            async with get_db_context(read_only=True) as session:
                 cameras = await camera_crud.get_active(session)
                 for cam in cameras:
                     settings[cam.camera_id] = {
@@ -117,7 +117,7 @@ class FetchService:
         """Load default capture settings from database."""
         defaults: dict[str, Any] = {}
         try:
-            async with get_db_context() as session:
+            async with get_db_context(read_only=True) as session:
                 fetch_settings = await fetch_settings_crud.get_settings(session)
                 defaults["default_capture_method"] = (
                     fetch_settings.default_capture_method
@@ -144,7 +144,7 @@ class FetchService:
 
     async def _load_camera_manager_settings(self) -> CameraManagerSettings:
         """Load settings for CameraManager from database."""
-        async with get_db_context() as session:
+        async with get_db_context(read_only=True) as session:
             fetch_settings = await fetch_settings_crud.get_settings(session)
 
             return CameraManagerSettings(
@@ -645,7 +645,7 @@ class FetchService:
     async def _check_fetch_enabled(self) -> bool:
         """Check if fetch is globally enabled in database settings."""
         try:
-            async with get_db_context() as session:
+            async with get_db_context(read_only=True) as session:
                 return await fetch_settings_crud.is_enabled(session)
         except Exception as e:
             logger.warning(

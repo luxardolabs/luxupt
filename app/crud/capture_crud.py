@@ -7,12 +7,15 @@ from typing import Any
 from pydantic import BaseModel
 from sqlalchemy import Integer, and_, case, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core import config
 from app.crud.base_crud import CRUDBase
 from app.db.dml import execute_rowcount
 from app.models.capture_model import Capture
+from app.models.capture_total_model import CaptureTotal
+from app.models.enum_model import CaptureStatus
 from app.schemas.capture_schema import CaptureCreate, CaptureStats
 
 
@@ -59,17 +62,17 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         interval: int | None = None,
         status: str | None = None,
     ) -> int:
-        """Count captures matching filters."""
-        query = select(func.count(Capture.id))
+        """Count captures matching filters, from the totals."""
+        query = select(func.sum(CaptureTotal.captures))
 
         if camera:
-            query = query.where(Capture.camera_id == camera)
+            query = query.where(CaptureTotal.camera_id == camera)
         if capture_date:
-            query = query.where(Capture.capture_date == capture_date)
+            query = query.where(CaptureTotal.capture_date == capture_date)
         if interval:
-            query = query.where(Capture.interval == interval)
+            query = query.where(CaptureTotal.interval == interval)
         if status:
-            query = query.where(Capture.status == status)
+            query = query.where(CaptureTotal.status == status)
 
         result = await db.execute(query)
         return result.scalar() or 0
@@ -91,28 +94,29 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
     async def get_latest_per_camera(self, db: AsyncSession) -> dict[str, Capture]:
         """Get the latest successful capture for each camera in a single query.
 
-        Uses a subquery to find max timestamp per camera, avoiding N+1 queries.
+        The totals name the cameras, and one index seek per camera finds its latest capture.
         Returns dict keyed by camera_id (UUID).
         """
-        # Subquery: get max timestamp per camera for successful captures
-        max_timestamp_subq = (
-            select(
-                Capture.camera_id,
-                func.max(Capture.timestamp).label("max_ts"),
-            )
-            .where(Capture.status == "success")
-            .group_by(Capture.camera_id)
+        cameras = (
+            select(CaptureTotal.camera_id)
+            .where(CaptureTotal.status == CaptureStatus.SUCCESS)
+            .distinct()
             .subquery()
         )
-
-        # Main query: join captures with subquery to get full records
-        query = select(Capture).join(
-            max_timestamp_subq,
-            and_(
-                Capture.camera_id == max_timestamp_subq.c.camera_id,
-                Capture.timestamp == max_timestamp_subq.c.max_ts,
-                Capture.status == "success",
-            ),
+        latest = aliased(Capture)
+        latest_id = (
+            select(latest.id)
+            .where(
+                latest.camera_id == cameras.c.camera_id,
+                latest.status == CaptureStatus.SUCCESS,
+            )
+            .order_by(latest.timestamp.desc())
+            .limit(1)
+            .correlate(cameras)
+            .scalar_subquery()
+        )
+        query = select(Capture).where(
+            Capture.id.in_(select(latest_id).select_from(cameras))
         )
 
         result = await db.execute(query)
@@ -127,19 +131,21 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         camera: str | None = None,
     ) -> list[date]:
         """Get list of dates with captures."""
-        query = select(Capture.capture_date).distinct()
+        query = select(CaptureTotal.capture_date).distinct()
 
         if camera:
-            query = query.where(Capture.camera_id == camera)
+            query = query.where(CaptureTotal.camera_id == camera)
 
-        query = query.order_by(Capture.capture_date.desc())
+        query = query.order_by(CaptureTotal.capture_date.desc())
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
 
     async def get_available_cameras(self, db: AsyncSession) -> list[str]:
         """Get list of camera_ids with captures."""
-        # DISTINCT camera_id is one row per camera (8 on the larger site), read off its index.
-        query = select(Capture.camera_id).distinct().order_by(Capture.camera_id)
+        # DISTINCT camera_id is one row per camera (8 on the larger site).
+        query = (
+            select(CaptureTotal.camera_id).distinct().order_by(CaptureTotal.camera_id)
+        )
         # unbounded-reads: grows with the cameras, never with the captures (added 2026-10-30)
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
@@ -152,34 +158,51 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         capture_date: date | None = None,
     ) -> list[int]:
         """Get list of intervals used."""
-        query = select(Capture.interval).distinct()
+        query = select(CaptureTotal.interval).distinct()
 
         if camera:
-            query = query.where(Capture.camera_id == camera)
+            query = query.where(CaptureTotal.camera_id == camera)
         if capture_date:
-            query = query.where(Capture.capture_date == capture_date)
+            query = query.where(CaptureTotal.capture_date == capture_date)
 
-        query = query.order_by(Capture.interval)
+        query = query.order_by(CaptureTotal.interval)
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
 
     async def get_stats(self, db: AsyncSession) -> CaptureStats:
-        """Get overall capture statistics in a single query."""
-        # Combine all aggregations into one query
-        result = await db.execute(
-            select(
-                func.count(Capture.id).label("total"),
-                func.sum(case((Capture.status == "success", 1), else_=0)).label(
-                    "successful"
-                ),
-                func.count(func.distinct(Capture.camera_id)).label("unique_cameras"),
-                func.count(func.distinct(Capture.capture_date)).label("unique_dates"),
-                func.coalesce(func.sum(Capture.file_size), 0).label("total_size"),
-                func.min(Capture.capture_datetime).label("oldest"),
-                func.max(Capture.capture_datetime).label("newest"),
+        """Get overall capture statistics, from the totals."""
+        row = (
+            await db.execute(
+                select(
+                    func.sum(CaptureTotal.captures).label("total"),
+                    func.sum(
+                        case(
+                            (
+                                CaptureTotal.status == CaptureStatus.SUCCESS,
+                                CaptureTotal.captures,
+                            ),
+                            else_=0,
+                        )
+                    ).label("successful"),
+                    func.count(func.distinct(CaptureTotal.camera_id)).label(
+                        "unique_cameras"
+                    ),
+                    func.count(func.distinct(CaptureTotal.capture_date)).label(
+                        "unique_dates"
+                    ),
+                    func.sum(CaptureTotal.file_size).label("total_size"),
+                )
             )
-        )
-        row = result.one()
+        ).one()
+        # Each end of the timestamp index
+        oldest, newest = [
+            (
+                await db.execute(
+                    select(Capture.capture_datetime).order_by(order).limit(1)
+                )
+            ).scalar_one_or_none()
+            for order in (Capture.timestamp.asc(), Capture.timestamp.desc())
+        ]
 
         total = row.total or 0
         successful = row.successful or 0
@@ -191,8 +214,8 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
             unique_cameras=row.unique_cameras or 0,
             unique_dates=row.unique_dates or 0,
             total_file_size=row.total_size or 0,
-            oldest_capture=row.oldest,
-            newest_capture=row.newest,
+            oldest_capture=oldest,
+            newest_capture=newest,
         )
 
     async def get_recent_failures(
@@ -576,40 +599,45 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         camera: str | None = None,
         capture_date: date | None = None,
         interval: int | None = None,
+        before: date | None = None,
     ) -> list[dict[str, Any]]:
         """Get summary of captures that would be deleted, grouped by camera/date/interval.
 
         Args:
             camera: camera_id (UUID) to filter by.
+            before: only days earlier than this one.
 
         Returns list of dicts with camera (safe_name for paths), camera_id, date, interval, count, total_size.
         """
         query = select(
-            Capture.camera_id,
-            Capture.camera_safe_name,
-            Capture.capture_date,
-            Capture.interval,
-            func.count(Capture.id).label("count"),
-            func.coalesce(func.sum(Capture.file_size), 0).label("total_size"),
-            func.coalesce(func.sum(Capture.timestamp), 0).label("timestamp_sum"),
+            CaptureTotal.camera_id,
+            CaptureTotal.camera_safe_name,
+            CaptureTotal.capture_date,
+            CaptureTotal.interval,
+            func.sum(CaptureTotal.captures).label("count"),
+            func.sum(CaptureTotal.file_size).label("total_size"),
+            func.sum(CaptureTotal.timestamp_sum).label("timestamp_sum"),
         )
 
         if camera:
-            query = query.where(Capture.camera_id == camera)
+            query = query.where(CaptureTotal.camera_id == camera)
         if capture_date:
-            query = query.where(Capture.capture_date == capture_date)
+            query = query.where(CaptureTotal.capture_date == capture_date)
         if interval:
-            query = query.where(Capture.interval == interval)
+            query = query.where(CaptureTotal.interval == interval)
+
+        if before:
+            query = query.where(CaptureTotal.capture_date < before)
 
         query = query.group_by(
-            Capture.camera_id,
-            Capture.camera_safe_name,
-            Capture.capture_date,
-            Capture.interval,
+            CaptureTotal.camera_id,
+            CaptureTotal.camera_safe_name,
+            CaptureTotal.capture_date,
+            CaptureTotal.interval,
         ).order_by(
-            Capture.capture_date.desc(),
-            Capture.camera_safe_name,
-            Capture.interval,
+            CaptureTotal.capture_date.desc(),
+            CaptureTotal.camera_safe_name,
+            CaptureTotal.interval,
         )
 
         result = await db.execute(query)
@@ -785,6 +813,41 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         )
         await db.flush()
         return count
+
+    async def delete_oldest_before(
+        self, db: AsyncSession, *, before: date, limit: int
+    ) -> list[dict[str, Any]]:
+        """Delete up to `limit` captures of the days earlier than `before`, oldest day first.
+
+        Returns the deleted captures' cleanup metadata, as get_file_paths_by_filters does.
+        """
+        result = await db.execute(
+            select(
+                Capture.id,
+                Capture.camera_safe_name,
+                Capture.capture_date,
+                Capture.interval,
+                Capture.timestamp,
+                Capture.file_path,
+            )
+            .where(Capture.capture_date < before)
+            .order_by(Capture.capture_date)
+            .limit(limit)
+        )
+        rows = result.all()
+        for start in range(0, len(rows), FRAME_CHUNK):
+            chunk = [row.id for row in rows[start : start + FRAME_CHUNK]]
+            await db.execute(delete(Capture).where(Capture.id.in_(chunk)))
+        return [
+            {
+                "camera": row.camera_safe_name,
+                "date": row.capture_date,
+                "interval": row.interval,
+                "timestamp": row.timestamp,
+                "file_path": row.file_path,
+            }
+            for row in rows
+        ]
 
 
 # Frames per statement: three bound values each stays far below SQLite's variable limit.

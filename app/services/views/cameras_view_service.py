@@ -33,6 +33,7 @@ from app.services.views._camera_options import (
     with_query,
 )
 from app.services.views._settings_validation import validation_message
+from app.utils.error_text import shown_error
 from app.workers.fetch_service import FetchService
 
 logger = logging.getLogger(__name__)
@@ -628,7 +629,10 @@ class CamerasViewService:
                 "Protect connection test failed",
                 extra={"error_type": type(e).__name__, "type": type(e).__name__},
             )
-            return {"ok": False, "error": f"Error ({type(e).__name__}): {str(e)[:200]}"}
+            return {
+                "ok": False,
+                "error": f"Error ({type(e).__name__}): {shown_error(e)[:200]}",
+            }
 
     async def update_fetch_settings(
         self, update_data: dict[str, Any]
@@ -671,7 +675,7 @@ class CamerasViewService:
             logger.exception(
                 "Error updating fetch settings", extra={"error_type": type(e).__name__}
             )
-            return False, str(e), None
+            return False, shown_error(e), None
 
     async def update_camera_settings(
         self, camera_id: str, update_data: dict[str, Any]
@@ -689,7 +693,7 @@ class CamerasViewService:
                 "Error updating camera settings",
                 extra={"camera_id": camera_id, "error_type": type(e).__name__},
             )
-            return False, str(e)
+            return False, shown_error(e)
 
     async def run_capability_detection(self, camera_id: str) -> dict[str, Any] | None:
         """Load CameraManager settings and run capability detection for a camera.
@@ -775,7 +779,7 @@ class CamerasViewService:
                 "Error deleting camera",
                 extra={"camera_id": camera_id, "error_type": type(e).__name__},
             )
-            return False, str(e)
+            return False, shown_error(e)
 
     async def get_camera_cards_context(self) -> dict[str, Any]:
         """Get data for the cameras page's card grid.

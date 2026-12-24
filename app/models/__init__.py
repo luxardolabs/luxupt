@@ -10,6 +10,7 @@ from app.models.api_key_model import ApiKey
 from app.models.backup_settings_model import BackupSettings
 from app.models.camera_model import Camera
 from app.models.capture_model import Capture
+from app.models.capture_total_model import CaptureTotal
 from app.models.clip_model import Clip, ClipEvent
 from app.models.fetch_settings_model import FetchSettings
 from app.models.job_model import Job
@@ -24,6 +25,7 @@ __all__ = [
     "BackupSettings",
     "Camera",
     "Capture",
+    "CaptureTotal",
     "Clip",
     "ClipEvent",
     "FetchSettings",

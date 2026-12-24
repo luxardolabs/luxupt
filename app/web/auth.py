@@ -177,7 +177,7 @@ def get_current_user(request: Request) -> str:
 async def login_form(request: Request) -> Response:
     """Display login form, or redirect to setup if no users exist."""
     # While there are no users there is nobody to sign in as: the login page is /setup.
-    async with get_db_context() as db:
+    async with get_db_context(read_only=True) as db:
         setup_path = await AdminBootstrapViewService().login_page_redirect(request, db)
     if setup_path:
         return RedirectResponse(url=setup_path, status_code=302)

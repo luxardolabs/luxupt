@@ -22,12 +22,12 @@ class Activity(Base):
     # Event metadata
     timestamp: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, index=True)
     activity_type: Mapped[ActivityType] = mapped_column(
-        str_enum(ActivityType, length=64), nullable=False, index=True
+        str_enum(ActivityType, length=64), nullable=False
     )
     message: Mapped[str] = mapped_column(Text, nullable=False)
 
     # Optional context
-    camera_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    camera_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     camera_safe_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     interval: Mapped[int | None] = mapped_column(Integer, nullable=True)
 

@@ -34,10 +34,35 @@ async def main() -> None:
 asyncio.run(main())
 """
 
+_RECLAIM_TWENTY_PAGES = """
+import asyncio
+from sqlalchemy import text
+from app.db.database import get_db_context, init_db
+from app.db.maintenance import incremental_vacuum
 
-def test_init_db_starts_a_fresh_database_with_incremental_vacuum(
-    tmp_path: Path,
-) -> None:
+async def free() -> int:
+    async with get_db_context(read_only=True) as db:
+        return await db.scalar(text("PRAGMA freelist_count"))
+
+async def main() -> None:
+    await init_db()
+    async with get_db_context() as db:
+        await db.execute(text("CREATE TABLE filler (v BLOB)"))
+        for _ in range(60):
+            await db.execute(text("INSERT INTO filler VALUES (zeroblob(4000))"))
+    async with get_db_context() as db:
+        await db.execute(text("DELETE FROM filler"))
+    before = await free()
+    async with get_db_context() as db:
+        await incremental_vacuum(db, 20)
+    print(before - await free())
+
+asyncio.run(main())
+"""
+
+
+def _run_on_a_fresh_database(tmp_path: Path, script: str) -> str:
+    """The last line a script prints on a database of its own, migrated to head."""
     # A process of its own: the app's engine is bound to DATABASE_DIR when the module is imported.
     env = {**os.environ, "DATABASE_DIR": str(tmp_path)}
     migrated = subprocess.run(
@@ -50,7 +75,7 @@ def test_init_db_starts_a_fresh_database_with_incremental_vacuum(
     )
     assert migrated.returncode == 0, migrated.stderr[-2000:]
     run = subprocess.run(
-        [sys.executable, "-c", _INIT_DB_ON_A_FRESH_DIRECTORY],
+        [sys.executable, "-c", script],
         env=env,
         capture_output=True,
         text=True,
@@ -58,7 +83,18 @@ def test_init_db_starts_a_fresh_database_with_incremental_vacuum(
         check=False,
     )
     assert run.returncode == 0, run.stderr[-2000:]
-    assert run.stdout.strip().splitlines()[-1] == "2"  # INCREMENTAL
+    return run.stdout.strip().splitlines()[-1]
+
+
+def test_init_db_starts_a_fresh_database_with_incremental_vacuum(
+    tmp_path: Path,
+) -> None:
+    mode = _run_on_a_fresh_database(tmp_path, _INIT_DB_ON_A_FRESH_DIRECTORY)
+    assert mode == "2"  # INCREMENTAL
+
+
+def test_reclaiming_space_frees_every_page_asked_for(tmp_path: Path) -> None:
+    assert _run_on_a_fresh_database(tmp_path, _RECLAIM_TWENTY_PAGES) == "20"
 
 
 async def test_read_then_write_survives_a_writer_committing_in_between(

@@ -23,6 +23,7 @@ from app.models import (  # noqa: F401
     BackupSettings,
     Camera,
     Capture,
+    CaptureTotal,
     Clip,
     ClipEvent,
     FetchSettings,

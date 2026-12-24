@@ -121,12 +121,12 @@ def _frame_path(safe_name: str, interval: int, ts: datetime) -> Path:
 
 async def _resolve_protect_creds() -> tuple[str, str, str, bool]:
     """(base_url, username, password, verify_ssl) with env-var precedence over DB."""
-    async with get_db_context() as session:
+    async with get_db_context(read_only=True) as session:
         return await SettingsCoreService(session).get_protect_credentials()
 
 
 async def _is_canceled(job_id: str) -> bool:
-    async with get_db_context() as session:
+    async with get_db_context(read_only=True) as session:
         job = await job_crud.get_by_job_id(session, job_id)
     return job is not None and job.status == JobStatus.CANCELLED
 
@@ -157,7 +157,7 @@ class HistoricalFetchCoreService:
         Does NOT render video — the caller (JobProcessor) invokes
         TimelapseService._create_video() afterwards.
         """
-        async with get_db_context() as session:
+        async with get_db_context(read_only=True) as session:
             job = await job_crud.get_by_job_id(session, job_id)
         if job is None:
             raise ValueError(f"job {job_id!r} not found")
@@ -180,7 +180,7 @@ class HistoricalFetchCoreService:
             )
 
         # Look up the camera (need camera_id for Protect, camera.id for capture row)
-        async with get_db_context() as session:
+        async with get_db_context(read_only=True) as session:
             camera = await camera_crud.get_by_safe_name(session, job.camera_safe_name)
         if camera is None:
             raise ValueError(f"camera {job.camera_safe_name!r} not found")
