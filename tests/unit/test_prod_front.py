@@ -81,7 +81,7 @@ def test_each_name_and_port_reaches_its_own_app() -> None:
 
     assert set(servers) == {*ROUTES, CATCH_ALL}
     assert {
-        key: _values("proxy_pass", block)[0]
+        key: ", ".join(_values("proxy_pass", block))
         for key, block in servers.items()
         if key != CATCH_ALL
     } == ROUTES
@@ -110,13 +110,31 @@ def test_on_443_no_one_but_the_edge_is_served() -> None:
         assert bool(guarded) == (key[0] == "443 ssl")
 
 
-def test_every_app_is_told_the_client() -> None:
+def test_every_app_is_told_the_client_and_nothing_a_caller_chose() -> None:
     for key, block in _servers().items():
         if key == CATCH_ALL:
             continue
-        sent = _values("proxy_set_header", block)
-        assert "X-Forwarded-For $remote_addr" in sent
-        assert "X-Real-IP $remote_addr" in sent
+        port = key[0].split()[0]
+        assert sorted(_values("proxy_set_header", block)) == [
+            "Host $host",
+            "X-Forwarded-For $remote_addr",
+            "X-Forwarded-Host $host",
+            f"X-Forwarded-Port {port}",
+            "X-Forwarded-Proto https",
+            "X-Real-IP $remote_addr",
+        ]
+    # and nothing at the http level, which a server block's own list would hide
+    assert _conf().count("proxy_set_header") == 6 * len(ROUTES)
+
+
+def test_the_front_waits_as_long_as_the_edge_and_keeps_no_copy() -> None:
+    for directive in ("proxy_send_timeout", "proxy_read_timeout", "send_timeout"):
+        assert _values(directive, _conf()) == ["300s"]
+    assert _values("proxy_max_temp_file_size", _conf()) == ["0"]
+
+
+def test_the_security_headers_are_left_to_the_app() -> None:
+    assert "add_header" not in _conf()
 
 
 def test_the_example_settings_name_the_port_each_address_is_reached_on() -> None:

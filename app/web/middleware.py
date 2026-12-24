@@ -68,19 +68,21 @@ def write_security_headers(request: Request, response: Response) -> None:
     # XSS protection (legacy but still useful for older browsers)
     response.headers["X-XSS-Protection"] = "1; mode=block"
 
-    # Control referrer information
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    # Control referrer information. An answer that set its own, stricter policy keeps it (a refused
+    # Host does), and so for the Content-Security-Policy below.
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
 
     # Content Security Policy - restrict resource loading
     # Note: 'unsafe-eval' required for Alpine.js dynamic expressions
-    response.headers["Content-Security-Policy"] = (
+    response.headers.setdefault(
+        "Content-Security-Policy",
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob:; "
         "font-src 'self'; "
         "connect-src 'self'; "
-        "frame-ancestors 'none';"
+        "frame-ancestors 'none';",
     )
 
     # Add HSTS header only when accessed via HTTPS

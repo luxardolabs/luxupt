@@ -28,11 +28,21 @@ async def test_the_redirect_to_sign_in_carries_them(client: AsyncClient) -> None
     _assert_headers(resp.headers)
 
 
-async def test_a_refused_host_carries_them(client: AsyncClient) -> None:
+async def test_a_refused_host_carries_them_and_keeps_its_stricter_policy(
+    client: AsyncClient,
+) -> None:
     resp = await client.get("/login", headers={"Host": "other.example.test"})
 
     assert resp.status_code == 400
-    _assert_headers(resp.headers)
+    # its own policy, stricter than a page's, is kept
+    assert resp.headers["Content-Security-Policy"].startswith("default-src 'none'")
+    assert resp.headers["Referrer-Policy"] == "no-referrer"
+    for name in (
+        "X-Frame-Options",
+        "X-Content-Type-Options",
+        "Strict-Transport-Security",
+    ):
+        assert resp.headers[name] == EXPECTED[name]
 
 
 @pytest.fixture
