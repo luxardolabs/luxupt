@@ -266,6 +266,17 @@ async def test_the_home_assistant_setup_is_this_installs_and_the_documented_one(
     assert _documented()[3].startswith("      cameras:\n        - ")
 
 
+async def test_the_setup_is_laid_out_in_the_cards_the_other_pages_use(
+    auth_client: AsyncClient, clip: Clip
+) -> None:
+    page = (await auth_client.get("/system/api-keys")).text
+
+    setup = page[page.index('id="home-assistant"') :]
+    titles = re.findall(r'<h3 class="card-title">(\d)\. ', setup)
+    assert titles == ["1", "2", "3", "4", "5", "6"]
+    assert "max-w-" not in setup[: setup.index("</ol>")]
+
+
 async def test_the_setup_says_where_camera_ids_come_from_before_there_are_any(
     auth_client: AsyncClient,
 ) -> None:
