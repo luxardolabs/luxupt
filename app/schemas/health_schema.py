@@ -19,6 +19,8 @@ class HealthCheckResult(BaseModel):
     cameras_connected: int | None = None
     # Services check only.
     services: dict[str, bool] | None = None
+    # Nightly timelapse check only.
+    nights_missed: int | None = None
 
 
 class HealthReport(BaseModel):

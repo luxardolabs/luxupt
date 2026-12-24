@@ -360,7 +360,12 @@ Set it to your real zone and restart. Note that this does **not** move what is a
 
 1. **Is the run time in the past today?**
 
-   - If you set it to 01:00 and it's now 14:00, it won't run until tomorrow
+   - If today's run is already done, or you have just turned the scheduler on, the next one is tomorrow
+
+1. **Was a night missed?**
+
+   - The activity log says so, with the reason when LuxUPT knows it, and `/health` counts the nights under `nightly_timelapse`
+   - A missed night is [made up](web-interface.md#missed-nights) on its own
 
 1. **Check container logs at the scheduled time:**
 

@@ -5,7 +5,6 @@ Provides a clean, modern interface for monitoring and managing
 the timelapse system without impacting core functionality.
 """
 
-import asyncio
 import logging
 import os
 from collections.abc import AsyncGenerator
@@ -42,6 +41,7 @@ from app.web.error_pages import web_error_page
 from app.web.rate_limit import limiter
 from app.workers.clip_service import ClipService
 from app.workers.retention_service import RetentionService
+from app.workers.supervisor import ServiceSupervisor
 
 from .middleware import (
     AuthRedirectMiddleware,
@@ -58,32 +58,6 @@ logger = logging.getLogger(__name__)
 # the filesystem (getcwd), and a blocking path call in an async def stalls the event loop
 # (ruff ASYNC240). The value is a static package path, so import time is the right home.
 _APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _create_monitored_task(coro: Any, name: str) -> asyncio.Task[Any]:
-    """Create an asyncio task with exception monitoring.
-
-    Adds a done callback that logs any unhandled exceptions from background tasks,
-    preventing the 'Task exception was never retrieved' warning.
-    """
-
-    def _handle_task_exception(task: asyncio.Task[Any]) -> None:
-        """Log unhandled exceptions from background tasks to prevent silent failures."""
-        if task.cancelled():
-            logger.debug("Background task was cancelled", extra={"task": name})
-            return
-        exc = task.exception()
-        if exc:
-            logger.error(
-                "Background task '%s' failed with exception",
-                name,
-                extra={"task_name": name, "error_type": type(exc).__name__},
-                exc_info=exc,
-            )
-
-    task = asyncio.create_task(coro, name=name)
-    task.add_done_callback(_handle_task_exception)
-    return task
 
 
 async def log_database_settings() -> None:
@@ -271,8 +245,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     from app.workers.fetch_service import (  # noqa: PLC0415
         FetchService,
     )
-    from app.workers.timelapse_service import (  # noqa: PLC0415
-        TimelapseService,
+    from app.workers.nightly_timelapse_service import (  # noqa: PLC0415
+        NightlyTimelapseService,
     )
 
     # Startup
@@ -332,27 +306,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await log_database_settings()
 
     # Start background services (they check database settings for enabled status)
-    tasks = []
-
-    logger.info("Starting fetch service")
-    fetch_service = FetchService()
-    tasks.append(_create_monitored_task(fetch_service.start(), "fetch_service"))
-
-    logger.info("Starting timelapse service")
-    timelapse_service = TimelapseService()
-    tasks.append(_create_monitored_task(timelapse_service.start(), "timelapse_service"))
-
-    logger.info("Starting backup service")
-    backup_service = BackupCoreService()
-    tasks.append(_create_monitored_task(backup_service.start(), "backup_service"))
-
-    logger.info("Starting clip service")
-    clip_service = ClipService()
-    tasks.append(_create_monitored_task(clip_service.start(), "clip_service"))
-
-    logger.info("Starting retention service")
-    retention_service = RetentionService()
-    tasks.append(_create_monitored_task(retention_service.start(), "retention_service"))
+    services = ServiceSupervisor()
+    app.state.services = services
+    services.start("fetch", FetchService())
+    services.start("timelapse", NightlyTimelapseService())
+    services.start("backup", BackupCoreService())
+    services.start("clip", ClipService())
+    services.start("retention", RetentionService())
 
     # Record service start in the activity log
     async with get_db_context() as session:
@@ -385,16 +345,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         )
 
     # Stop background services
-    await fetch_service.stop()
-    await timelapse_service.stop()
-    await backup_service.stop()
-    await clip_service.stop()
-    await retention_service.stop()
-
-    # Cancel any remaining tasks
-    for task in tasks:
-        if not task.done():
-            task.cancel()
+    await services.stop()
 
     # Cleanup camera manager
     await camera_manager.__aexit__(None, None, None)
@@ -407,7 +358,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 async def health_check(request: Request, response: Response) -> HealthReport:
     """Comprehensive health check endpoint (503 when unhealthy)."""
     camera_manager = getattr(request.app.state, "camera_manager", None)
-    health_service = HealthCoreService(camera_manager=camera_manager)
+    services: ServiceSupervisor | None = getattr(request.app.state, "services", None)
+    health_service = HealthCoreService(
+        camera_manager=camera_manager,
+        services_running=services.running if services else None,
+    )
 
     # Not read-only: taking the write lock makes SQLite read the file, where a read-only session
     # would answer from its cache with the file unreadable.

@@ -1,5 +1,6 @@
 """Settings service for unified settings management."""
 
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -182,7 +183,10 @@ class SettingsCoreService:
     async def update_scheduler_settings(
         self, settings: dict[str, Any]
     ) -> SchedulerSettingsRead:
-        """Update scheduler settings."""
+        """Update scheduler settings. Nights that passed while it was off are not made up."""
+        stored = await scheduler_settings_crud.get_settings(self.db)
+        if settings.get("enabled") and not stored.enabled:
+            settings = settings | {"settled_until": datetime.now(UTC)}
         return SchedulerSettingsRead.model_validate(
             await scheduler_settings_crud.update_settings(self.db, obj_in=settings)
         )

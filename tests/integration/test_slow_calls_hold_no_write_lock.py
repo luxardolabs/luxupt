@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import app.services.views.cameras_view_service as cameras_view_module
 import app.services.views.timelapses_view_service as timelapses_view_module
-import app.workers.timelapse_service as timelapse_service_module
+import app.workers.nightly_timelapse_service as nightly_mod
 from app.clients.camera_manager import Camera, CameraManager, CameraManagerSettings
 from app.core import config
 from app.crud import capture_crud, timelapse_crud
@@ -33,7 +33,7 @@ from app.schemas.capture_schema import CaptureCreate
 from app.services.core.health_core_service import HealthCoreService
 from app.utils import async_fs
 from app.web.main import app, sync_cameras_to_db
-from app.workers.timelapse_service import TimelapseService
+from app.workers.nightly_timelapse_service import NightlyTimelapseService
 
 LockProbe = Callable[[], Awaitable[bool]]
 
@@ -162,7 +162,7 @@ async def test_scheduler_waits_for_the_schema_outside_its_failed_transaction(
     write_lock_free: LockProbe,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    service = TimelapseService()
+    service = NightlyTimelapseService()
     lock_free_while_waiting: list[bool] = []
 
     async def settings_table_not_there_yet(db: AsyncSession) -> object:
@@ -177,11 +177,11 @@ async def test_scheduler_waits_for_the_schema_outside_its_failed_transaction(
         service.running = False
 
     monkeypatch.setattr(
-        timelapse_service_module.scheduler_settings_crud,
+        nightly_mod.scheduler_settings_crud,
         "get_settings",
         settings_table_not_there_yet,
     )
-    monkeypatch.setattr(timelapse_service_module.asyncio, "sleep", wait)
+    monkeypatch.setattr(nightly_mod.asyncio, "sleep", wait)
 
     service.running = True
     await service._run_creation_loop()

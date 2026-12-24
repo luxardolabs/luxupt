@@ -633,7 +633,10 @@ The Docker image includes a health check. You can verify the container is health
 docker inspect --format='{{.State.Health.Status}}' luxupt
 ```
 
-For orchestration tools, the health endpoint is available at `/health`.
+For orchestration tools, the health endpoint is available at `/health`. It answers 503 when `status` is `unhealthy`. A `degraded` status still answers 200, so a monitor should read `status` too. Two of its checks cover the background work:
+
+- `services`: which background services are running. One that stops on its own is started again after a minute.
+- `nightly_timelapse`: degraded when a night's timelapse is more than an hour late and not being made, with the number of nights in `nights_missed`.
 
 ______________________________________________________________________
 

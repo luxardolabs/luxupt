@@ -11,10 +11,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.clients.camera_manager import CameraManager, CameraManagerSettings
 from app.core import config
 from app.crud import job_crud, scheduler_settings_crud, timelapse_crud
-from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.db.database import get_db_context
 from app.models.job_model import Job
 from app.schemas.job_schema import JobRead
@@ -310,27 +308,6 @@ class JobProcessor:
                 self._semaphore = asyncio.Semaphore(concurrent_jobs)
             return self._semaphore
 
-    async def _load_camera_manager_settings(self) -> CameraManagerSettings:
-        """Load settings for CameraManager from database."""
-        async with get_db_context(read_only=True) as session:
-            fetch_settings = await fetch_settings_crud.get_settings(session)
-
-            return CameraManagerSettings(
-                base_url=config.UNIFI_PROTECT_BASE_URL or fetch_settings.base_url or "",
-                api_key=config.UNIFI_PROTECT_API_KEY or fetch_settings.api_key or "",
-                verify_ssl=(
-                    config.UNIFI_PROTECT_VERIFY_SSL
-                    if config.UNIFI_PROTECT_BASE_URL
-                    else fetch_settings.verify_ssl
-                ),
-                request_timeout=fetch_settings.request_timeout,
-                rate_limit=fetch_settings.rate_limit,
-                rate_limit_buffer=fetch_settings.rate_limit_buffer,
-                min_offset_seconds=fetch_settings.min_offset_seconds,
-                max_offset_seconds=fetch_settings.max_offset_seconds,
-                camera_refresh_interval=fetch_settings.camera_refresh_interval,
-            )
-
     def start_job(
         self,
         job_id: str,
@@ -451,49 +428,44 @@ class JobProcessor:
                         "Keeping images for this job (job override)",
                     )
 
-                # Initialize camera manager with settings from database
-                cm_settings = await self._load_camera_manager_settings()
-                timelapse_service.camera_manager = CameraManager(cm_settings)
-                await timelapse_service.camera_manager.__aenter__()
-
-                try:
-                    # A calendar day, parsed as one: strptime would build a naive
-                    # midnight instant whose zone is whatever the process happens to
-                    # be in. This day is the archive folder and the title.
-                    day = date.fromisoformat(date_str)
-                    date_obj = datetime.combine(day, time(0, 0), tzinfo=display_zone())
-                    # A historical job deletes only the frames inside the windows it fetched.
-                    delete_windows = (
-                        fetch_windows(
-                            start_at=job_obj.start_at,
-                            end_at=job_obj.end_at,
-                            daily_start=job_obj.daily_window_start,
-                            daily_end=job_obj.daily_window_end,
-                        )
-                        if job_obj.start_at and job_obj.end_at
-                        else None
+                # A calendar day, parsed as one: strptime would build a naive
+                # midnight instant whose zone is whatever the process happens to
+                # be in. This day is the archive folder and the title.
+                day = date.fromisoformat(date_str)
+                date_obj = datetime.combine(day, time(0, 0), tzinfo=display_zone())
+                # A historical job deletes only the frames inside the windows it fetched.
+                delete_windows = (
+                    fetch_windows(
+                        start_at=job_obj.start_at,
+                        end_at=job_obj.end_at,
+                        daily_start=job_obj.daily_window_start,
+                        daily_end=job_obj.daily_window_end,
                     )
+                    if job_obj.start_at and job_obj.end_at
+                    else None
+                )
 
-                    if job_obj.job_type == "historical_combined":
-                        # Multi-day combined assembly — globs across the date range
-                        success = (
-                            await timelapse_service.create_combined_timelapse_for_range(
-                                camera,
-                                interval,
-                                start_date=business_day(job_obj.start_at)
-                                if job_obj.start_at
-                                else date_obj.date(),
-                                end_date=business_day(job_obj.end_at)
-                                if job_obj.end_at
-                                else date_obj.date(),
-                                keep_images=keep_images,
-                                encoding_settings=encoding_settings,
-                                job_id=job_id,
-                                delete_windows=delete_windows,
-                            )
+                if job_obj.job_type == "historical_combined":
+                    # Multi-day combined assembly — globs across the date range
+                    success = (
+                        await timelapse_service.create_combined_timelapse_for_range(
+                            camera,
+                            interval,
+                            start_date=business_day(job_obj.start_at)
+                            if job_obj.start_at
+                            else date_obj.date(),
+                            end_date=business_day(job_obj.end_at)
+                            if job_obj.end_at
+                            else date_obj.date(),
+                            keep_images=keep_images,
+                            encoding_settings=encoding_settings,
+                            job_id=job_id,
+                            delete_windows=delete_windows,
                         )
-                    else:
-                        success = await timelapse_service._create_timelapse_for_camera_interval(
+                    )
+                else:
+                    success = (
+                        await timelapse_service._create_timelapse_for_camera_interval(
                             camera,
                             interval,
                             date_obj,
@@ -502,26 +474,18 @@ class JobProcessor:
                             recreate_existing=scheduler_settings.recreate_existing,
                             delete_windows=delete_windows,
                         )
+                    )
 
-                    if success:
-                        await self._finalize_successful_job(
-                            job_id, camera, date_obj, interval
+                if success:
+                    await self._finalize_successful_job(
+                        job_id, camera, date_obj, interval
+                    )
+                else:
+                    async with get_db_context() as db:
+                        await job_crud.fail_job(
+                            db, job_id, error="Timelapse creation failed"
                         )
-                    else:
-                        async with get_db_context() as db:
-                            await job_crud.fail_job(
-                                db, job_id, error="Timelapse creation failed"
-                            )
-                            await db.commit()
-
-                finally:
-                    if (
-                        hasattr(timelapse_service, "camera_manager")
-                        and timelapse_service.camera_manager is not None
-                    ):
-                        await timelapse_service.camera_manager.__aexit__(
-                            None, None, None
-                        )
+                        await db.commit()
 
             except Exception as e:
                 error_msg = shown_error(e)

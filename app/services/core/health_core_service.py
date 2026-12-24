@@ -7,13 +7,14 @@ Provides comprehensive health checks for the application.
 import asyncio
 import logging
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.camera_manager import CameraManager
 from app.core import config
+from app.crud import job_crud, scheduler_settings_crud
 from app.db import maintenance as db_maintenance
 from app.models.enum_model import HealthStatus
 from app.schemas.health_schema import (
@@ -23,15 +24,24 @@ from app.schemas.health_schema import (
     ReadinessReport,
 )
 from app.utils.error_text import shown_error
+from app.utils.nightly_schedule import day_made_by, due_runs
 
 logger = logging.getLogger(__name__)
+
+# A nightly timelapse still not made this long after it was due is reported.
+NIGHTLY_GRACE = timedelta(hours=1)
 
 
 class HealthCoreService:
     """Service for performing health checks."""
 
-    def __init__(self, camera_manager: CameraManager | None = None):
+    def __init__(
+        self,
+        camera_manager: CameraManager | None = None,
+        services_running: dict[str, bool] | None = None,
+    ):
         self.camera_manager = camera_manager
+        self.services_running = services_running
         self.start_time = datetime.now(UTC)
 
     async def check_database(self, db: AsyncSession) -> dict[str, Any]:
@@ -129,19 +139,60 @@ class HealthCoreService:
             "message": "Storage accessible",
         }
 
-    def check_services_enabled(self) -> dict[str, Any]:
-        """Check which services are enabled."""
-        # All services always run (database controls runtime behavior)
-        services = {
-            "fetch": True,
-            "timelapse": True,
-            "web": True,
+    def check_services(self) -> dict[str, Any]:
+        """Check that the background services are running."""
+        if self.services_running is None:
+            return {
+                "status": HealthStatus.DEGRADED,
+                "message": "Background services not started",
+            }
+        ended = [name for name, up in self.services_running.items() if not up]
+        return {
+            "status": HealthStatus.DEGRADED if ended else HealthStatus.HEALTHY,
+            "message": f"Stopped, starting again: {', '.join(ended)}"
+            if ended
+            else "All services running",
+            "services": self.services_running | {"web": True},
         }
 
+    async def check_nightly_timelapse(self, db: AsyncSession) -> dict[str, Any]:
+        """Check that every night's timelapse has been made.
+
+        One late night is fine while its jobs run. With a second one due, the first has been
+        waiting for a day, whatever its jobs say.
+        """
+        try:
+            settings = await scheduler_settings_crud.get_settings(db)
+            now = datetime.now(UTC)
+            waiting = (
+                due_runs(settings.run_time, settings.settled_until or now, now)
+                if settings.enabled
+                else []
+            )
+            late = [run for run in waiting if now - run > NIGHTLY_GRACE]
+            working = len(late) == 1 and await job_crud.get_active(db)
+        except Exception as e:
+            logger.exception(
+                "Nightly timelapse health check failed",
+                extra={"error_type": type(e).__name__},
+            )
+            return {
+                "status": HealthStatus.UNHEALTHY,
+                "message": f"Database error: {shown_error(e)}",
+            }
+        if late and not working:
+            return {
+                "status": HealthStatus.DEGRADED,
+                "message": "Nightly timelapses not made, starting with the one for "
+                f"{day_made_by(late[0], settings.days_ago)}",
+                "nights_missed": len(late),
+            }
         return {
             "status": HealthStatus.HEALTHY,
-            "message": "Services enabled: fetch, timelapse, web",
-            "services": services,
+            "message": "Nightly timelapses up to date"
+            if settings.enabled
+            else "The nightly timelapse is turned off",
+            "nights_missed": 0,
         }
 
     async def get_health_status(self, db: AsyncSession) -> HealthReport:
@@ -188,9 +239,19 @@ class HealthCoreService:
             overall_status = HealthStatus.DEGRADED
 
         # Services check
-        checks["services"] = self.check_services_enabled()
+        checks["services"] = self.check_services()
         if (
             checks["services"]["status"] == HealthStatus.DEGRADED
+            and overall_status == HealthStatus.HEALTHY
+        ):
+            overall_status = HealthStatus.DEGRADED
+
+        # Nightly timelapse check
+        checks["nightly_timelapse"] = await self.check_nightly_timelapse(db)
+        if checks["nightly_timelapse"]["status"] == HealthStatus.UNHEALTHY:
+            overall_status = HealthStatus.UNHEALTHY
+        elif (
+            checks["nightly_timelapse"]["status"] == HealthStatus.DEGRADED
             and overall_status == HealthStatus.HEALTHY
         ):
             overall_status = HealthStatus.DEGRADED

@@ -13,13 +13,13 @@ from app.services.core.settings_core_service import SettingsCoreService
 from app.utils.timezones import business_day
 from app.web.main import start_web_server
 from app.workers.fetch_service import FetchService
+from app.workers.nightly_timelapse_service import NightlyTimelapseService
 from app.workers.retention_service import (
     PruneRefusedError,
     count_older,
     prune_activities,
     prune_captures,
 )
-from app.workers.timelapse_service import TimelapseService
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ async def run_fetch_only() -> None:
 
 async def run_timelapse_only() -> None:
     """Run only the time-lapse service."""
-    timelapse_service = TimelapseService()
+    timelapse_service = NightlyTimelapseService()
 
     try:
         await timelapse_service.start()
@@ -69,7 +69,7 @@ async def run_web_only() -> None:
 
 async def create_timelapse_now() -> None:
     """Create time-lapse videos immediately and exit."""
-    timelapse_service = TimelapseService()
+    timelapse_service = NightlyTimelapseService()
 
     try:
         await timelapse_service.create_timelapse_now()

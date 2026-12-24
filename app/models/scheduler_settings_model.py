@@ -57,6 +57,10 @@ class SchedulerSettings(Base, TimestampMixin):
     # When scheduler last ran
     last_run_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
+    # Every run due up to this instant is dealt with; one due after it is made up
+    # (null = not started yet)
+    settled_until: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+
     # ===========================================
     # FFmpeg/Encoding Settings
     # ===========================================

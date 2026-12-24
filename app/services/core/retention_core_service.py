@@ -3,7 +3,7 @@
 Timelapses, clips and jobs are never touched.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +16,8 @@ from app.crud import (
 )
 from app.db import maintenance as db_maintenance
 from app.schemas.retention_schema import PruneCounts
-from app.utils.timezones import start_of_business_day
+from app.utils.nightly_schedule import due_runs
+from app.utils.timezones import business_day, start_of_business_day
 
 # Free pages handed back per batch (4 KiB each), about what one batch of captures frees.
 VACUUM_PAGES = 250
@@ -62,7 +63,12 @@ class RetentionCoreService:
     async def days_still_needed(self) -> int:
         """How many days back the nightly timelapse still needs images from; 0 when it is off."""
         settings = await scheduler_settings_crud.get_settings(self.db)
-        return settings.days_ago + 1 if settings.enabled else 0
+        if not settings.enabled:
+            return 0
+        now = datetime.now(UTC)
+        waiting = due_runs(settings.run_time, settings.settled_until or now, now)
+        nights = (business_day(now) - business_day(waiting[0])).days if waiting else 0
+        return settings.days_ago + nights + 1
 
     async def delete_activities(self, before: date, limit: int) -> int:
         """Delete up to `limit` activity log entries older than `before`."""

@@ -59,14 +59,21 @@ class CRUDSchedulerSettings:
         await db.refresh(settings)
         return settings
 
-    async def update_last_run(self, db: AsyncSession) -> SchedulerSettings:
-        """Update the last_run_at timestamp to now."""
+    async def settle(self, db: AsyncSession, until: datetime, *, ran: bool) -> None:
+        """Record that every nightly run due up to `until` is dealt with, `ran` when one just ran.
+
+        It only moves forward, except back from a time that has not come yet, which a clock that
+        was ahead left behind.
+        """
+        now = datetime.now(UTC)
         settings = await self.get_settings(db)
-        settings.last_run_at = datetime.now(UTC)
+        current = settings.settled_until
+        if current is None or current < until or current > now:
+            settings.settled_until = until
+        if ran:
+            settings.last_run_at = now
         db.add(settings)
         await db.flush()
-        await db.refresh(settings)
-        return settings
 
     async def get_enabled_cameras(self, db: AsyncSession) -> list[str] | None:
         """Get list of enabled cameras, or None for all."""

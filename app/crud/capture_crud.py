@@ -140,6 +140,26 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
 
+    async def get_captured_on(
+        self, db: AsyncSession, day: date
+    ) -> list[tuple[str, str, int]]:
+        """The (camera_id, camera_safe_name, interval) sets a day has images for."""
+        # unbounded-reads: one row per camera and interval of one day (added 2026-12-24)
+        result = await db.execute(
+            select(
+                CaptureTotal.camera_id,
+                CaptureTotal.camera_safe_name,
+                CaptureTotal.interval,
+            )
+            .where(
+                CaptureTotal.capture_date == day,
+                CaptureTotal.status == CaptureStatus.SUCCESS,
+                CaptureTotal.captures > 0,
+            )
+            .order_by(CaptureTotal.camera_safe_name, CaptureTotal.interval)
+        )
+        return [(row.camera_id, row.camera_safe_name, row.interval) for row in result]
+
     async def get_available_cameras(self, db: AsyncSession) -> list[str]:
         """Get list of camera_ids with captures."""
         # DISTINCT camera_id is one row per camera (8 on the larger site).

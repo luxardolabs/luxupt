@@ -61,14 +61,6 @@ class _Protect:
         return b"img"
 
 
-class _Camera:
-    async def __aenter__(self) -> _Camera:
-        return self
-
-    async def __aexit__(self, *_exc: object) -> None:
-        return None
-
-
 @pytest.fixture
 def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(config, "IMAGE_OUTPUT_PATH", tmp_path / "images")
@@ -87,13 +79,8 @@ def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async def finalize(*_args: object) -> None:
         return None
 
-    async def camera_settings(*_args: object) -> object:
-        return object()
-
     monkeypatch.setattr(TimelapseService, "_create_video", encoded)
-    monkeypatch.setattr(job_mod, "CameraManager", lambda _settings: _Camera())
     monkeypatch.setattr(JobProcessor, "_finalize_successful_job", finalize)
-    monkeypatch.setattr(JobProcessor, "_load_camera_manager_settings", camera_settings)
 
 
 async def _job(db: AsyncSession, day: date, start: time, end: time) -> str:

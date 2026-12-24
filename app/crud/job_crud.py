@@ -313,6 +313,19 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         )
         return result.scalar_one_or_none()
 
+    async def completed_since(
+        self, db: AsyncSession, *, target_date: date, since: datetime
+    ) -> set[tuple[str, int]]:
+        """The (camera, interval) pairs of a day whose job has completed since `since`."""
+        result = await db.execute(
+            select(Job.camera_safe_name, Job.interval).where(
+                Job.target_date == target_date,
+                Job.status == JobStatus.COMPLETED,
+                Job.completed_at >= since,
+            )
+        )
+        return {(row.camera_safe_name, row.interval) for row in result}
+
     async def get_active_combined_job(
         self,
         db: AsyncSession,

@@ -383,6 +383,17 @@ Access via **Scheduler** button on the Timelapses page. Configures automatic dai
 
 *Example: With Run Time at 01:00, Days Back at 1, and Concurrent at 2, LuxUPT creates yesterday's timelapses at 1 AM, encoding 2 videos at a time. A system with 8 cameras at one interval would create 8 videos, 2 at a time.*
 
+#### Missed Nights
+
+If LuxUPT is not running at the run time, is restarted before the videos are finished, or cannot reach Protect when it needs to, that night is made up:
+
+- It is made as soon as LuxUPT can, the oldest missed night first. A failed attempt is repeated every 15 minutes.
+- With **Captured** as the source, a missed night is made from the images that are still there, so it does not need Protect. A day without images gets no video.
+- A video already finished for that night is left as it is.
+- Only the last 31 nights are made up, and never the nights the scheduler was turned off.
+
+Each miss is written to the activity log.
+
 ### Cameras & Intervals Section
 
 Control which timelapses are created:

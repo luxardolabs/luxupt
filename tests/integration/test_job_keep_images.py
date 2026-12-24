@@ -13,8 +13,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import app.services.core.job_core_service as job_mod
 import app.services.views.timelapses_view_service as tvs_mod
+import app.workers.nightly_timelapse_service as nightly_mod
 from app.crud import scheduler_settings_crud
 from app.models.camera_model import Camera
 from app.models.job_model import Job
@@ -32,14 +32,6 @@ async def _scheduler_keeps(db: AsyncSession, *, keep_images: bool) -> None:
     await db.flush()
 
 
-class _Camera:
-    async def __aenter__(self) -> _Camera:
-        return self
-
-    async def __aexit__(self, *_exc: object) -> None:
-        return None
-
-
 @pytest.fixture
 def built(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """Run _process_job without Protect or ffmpeg; record the keep_images each build got."""
@@ -52,15 +44,10 @@ def built(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     async def finalize(*_args: object) -> None:
         return None
 
-    async def camera_settings(*_args: object) -> object:
-        return object()
-
-    monkeypatch.setattr(job_mod, "CameraManager", lambda _settings: _Camera())
     monkeypatch.setattr(
         TimelapseService, "_create_timelapse_for_camera_interval", build
     )
     monkeypatch.setattr(JobProcessor, "_finalize_successful_job", finalize)
-    monkeypatch.setattr(JobProcessor, "_load_camera_manager_settings", camera_settings)
     return calls
 
 
@@ -95,17 +82,16 @@ async def test_the_scheduler_records_its_keep_choice_on_the_job(
         return None
 
     monkeypatch.setattr(
-        job_mod,
+        nightly_mod,
         "get_job_processor",
         lambda: types.SimpleNamespace(_process_job=run),
     )
 
-    await TimelapseService()._create_timelapse_with_job(
+    await nightly_mod.NightlyTimelapseService()._create_timelapse_with_job(
         "cam_a",
         60,
         datetime(2026, 1, 1, tzinfo=UTC),
         keep_images=False,
-        encoding_settings=MagicMock(),
     )
 
     assert await db.scalar(select(Job.keep_images)) is False

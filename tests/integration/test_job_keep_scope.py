@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.services.core.job_core_service as job_mod
+import app.workers.nightly_timelapse_service as nightly_mod
 from app.core import config
 from app.crud import fetch_settings_crud, scheduler_settings_crud
 from app.models.capture_model import Capture
@@ -81,14 +82,6 @@ async def _left(db: AsyncSession) -> list[int]:
     return sorted(await db.scalars(select(Capture.timestamp)))
 
 
-class _Camera:
-    async def __aenter__(self) -> _Camera:
-        return self
-
-    async def __aexit__(self, *_exc: object) -> None:
-        return None
-
-
 class _Fetch:
     """Stands in for the Protect fetch: the frames are already in the day folders."""
 
@@ -109,14 +102,9 @@ def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async def finalize(*_args: object) -> None:
         return None
 
-    async def camera_settings(*_args: object) -> object:
-        return object()
-
     monkeypatch.setattr(TimelapseService, "_create_video", encoded)
-    monkeypatch.setattr(job_mod, "CameraManager", lambda _settings: _Camera())
     monkeypatch.setattr(job_mod, "HistoricalFetchCoreService", _Fetch)
     monkeypatch.setattr(JobProcessor, "_finalize_successful_job", finalize)
-    monkeypatch.setattr(JobProcessor, "_load_camera_manager_settings", camera_settings)
 
 
 async def _run(
@@ -247,9 +235,8 @@ async def test_a_combined_job_walks_business_days(
     assert await _left(db) == []
 
 
-class _Cameras:
-    async def get_cameras(self) -> list[object]:
-        return [types.SimpleNamespace(safe_name="cam_a", id="cam-1")]
+async def _cameras() -> list[object]:
+    return [types.SimpleNamespace(safe_name="cam_a", id="cam-1")]
 
 
 @pytest.mark.parametrize("scheduler_keeps", [False, True])
@@ -260,15 +247,17 @@ async def test_cli_create_records_the_schedulers_keep_choice(
         return None
 
     monkeypatch.setattr(
-        job_mod, "get_job_processor", lambda: types.SimpleNamespace(_process_job=run)
+        nightly_mod,
+        "get_job_processor",
+        lambda: types.SimpleNamespace(_process_job=run),
     )
     await _scheduler_keeps(db, keep_images=scheduler_keeps)
     # One interval: the test harness binds one connection, which concurrent jobs cannot share.
     fetch_settings = await fetch_settings_crud.get_settings(db)
     fetch_settings.intervals = [INTERVAL]
     await db.flush()
-    service = TimelapseService()
-    monkeypatch.setattr(service, "camera_manager", _Cameras(), raising=False)
+    service = nightly_mod.NightlyTimelapseService()
+    monkeypatch.setattr(service, "_list_cameras", _cameras)
 
     await service.create_timelapse_now()
 
