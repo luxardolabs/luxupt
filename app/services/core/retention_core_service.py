@@ -51,9 +51,13 @@ class RetentionCoreService:
         """Up to `limit` captures older than `before`: what `delete_capture_files` needs."""
         return await capture_crud.get_oldest_before(self.db, before=before, limit=limit)
 
-    async def delete_captures(self, captures: list[dict[str, Any]]) -> int:
-        """Delete these captures' rows, once their files are gone."""
-        return await capture_crud.delete_by_ids(self.db, [c["id"] for c in captures])
+    async def delete_captures(
+        self, before: date, captures: list[dict[str, Any]]
+    ) -> int:
+        """Delete the rows of these captures of days before `before`, once their files are gone."""
+        return await capture_crud.delete_by_ids_before(
+            self.db, [c["id"] for c in captures], before=before
+        )
 
     async def days_still_needed(self) -> int:
         """How many days back the nightly timelapse still needs images from; 0 when it is off."""

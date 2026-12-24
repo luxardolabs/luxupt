@@ -151,7 +151,9 @@ async def prune(before: date, only: str | None, *, apply: bool) -> None:
         return
     if only in (None, "captures"):
         captures = await prune_captures(before)
-        sys.stdout.write(f"Removed {captures.captures} captures with their images\n")
+        sys.stdout.write(
+            f"Removed {captures.captures} captures and {captures.images} image files\n"
+        )
     if only in (None, "activities"):
         activities = await prune_activities(before)
         sys.stdout.write(f"Removed {activities.activities} activity log entries\n")

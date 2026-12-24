@@ -11,4 +11,5 @@ class PruneCounts(BaseModel):
     before: date
     captures: int = 0
     captures_size: int = 0
+    images: int = 0
     activities: int = 0

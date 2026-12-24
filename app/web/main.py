@@ -409,7 +409,9 @@ async def health_check(request: Request, response: Response) -> HealthReport:
     camera_manager = getattr(request.app.state, "camera_manager", None)
     health_service = HealthCoreService(camera_manager=camera_manager)
 
-    async with get_db_context(read_only=True) as db:
+    # Not read-only: taking the write lock makes SQLite read the file, where a read-only session
+    # would answer from its cache with the file unreadable.
+    async with get_db_context() as db:
         health_status = await health_service.get_health_status(db)
 
     if health_status.status == HealthStatus.UNHEALTHY:

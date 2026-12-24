@@ -194,7 +194,11 @@ class CRUDActivity(CRUDBase[Activity, ActivityCreate, ActivityUpdate]):
         since = datetime.now(UTC) - timedelta(hours=hours)
         result = await db.execute(
             select(Activity.activity_type, func.count())
-            .where(Activity.timestamp >= since)
+            # Naming every type lets the (type, timestamp) index seek each one's window.
+            .where(
+                Activity.activity_type.in_(list(ActivityType)),
+                Activity.timestamp >= since,
+            )
             .group_by(Activity.activity_type)
         )
         counts: dict[ActivityType, int] = {row[0]: row[1] for row in result}

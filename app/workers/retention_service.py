@@ -7,14 +7,13 @@ during a removal of any size. It can stop at any point: what is left is removed 
 import asyncio
 import logging
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from app.core import config
 from app.db.database import get_db_context
 from app.schemas.retention_schema import PruneCounts
 from app.services.core.retention_core_service import RetentionCoreService
-from app.utils.capture_files import delete_capture_files
+from app.utils.capture_files import delete_images, delete_thumbnails
 from app.utils.timezones import business_day
 
 logger = logging.getLogger(__name__)
@@ -27,7 +26,11 @@ LOG_EVERY_BATCHES = 100
 
 
 class PruneRefusedError(RuntimeError):
-    """The removal did not start; the message says why."""
+    """The removal stopped; the message says why."""
+
+
+class StuckImageError(PruneRefusedError):
+    """An image could not be deleted, so its capture is kept."""
 
 
 async def count_older(before: date) -> PruneCounts:
@@ -36,11 +39,14 @@ async def count_older(before: date) -> PruneCounts:
         return await RetentionCoreService(db).older_than(before)
 
 
-def _delete_files(captures: list[dict[str, Any]]) -> str | None:
-    """Delete these captures' images and thumbnails. Returns one image that is still there."""
-    delete_capture_files(captures)
-    paths = (c["file_path"] for c in captures if c["file_path"])
-    return next((path for path in paths if Path(path).exists()), None)
+def _delete_files(captures: list[dict[str, Any]]) -> tuple[int, set[str]]:
+    """Delete these captures' images and thumbnails.
+
+    Returns how many images were deleted, and the paths of those that may still be there.
+    """
+    deleted, stuck = delete_images(captures)
+    delete_thumbnails([c for c in captures if c["file_path"] not in stuck])
+    return deleted, stuck
 
 
 async def prune_captures(before: date) -> PruneCounts:
@@ -61,14 +67,19 @@ async def prune_captures(before: date) -> PruneCounts:
             files = await retention.oldest_captures(before, BATCH_ROWS)
         if not files:
             return removed
-        kept = await asyncio.to_thread(_delete_files, files)
-        if kept is not None:
-            raise PruneRefusedError(f"{kept} could not be deleted")
+        deleted, stuck = await asyncio.to_thread(_delete_files, files)
+        gone = [capture for capture in files if capture["file_path"] not in stuck]
         async with get_db_context() as db:
-            await RetentionCoreService(db).delete_captures(files)
+            removed.captures += await RetentionCoreService(db).delete_captures(
+                before, gone
+            )
         async with get_db_context() as db:
             await RetentionCoreService(db).reclaim_space()
-        removed.captures += len(files)
+        removed.images += deleted
+        if stuck:
+            raise StuckImageError(
+                f"{len(stuck)} images could not be deleted, {min(stuck)} among them"
+            )
         batches += 1
         if batches % LOG_EVERY_BATCHES == 0:
             logger.info(
@@ -117,6 +128,12 @@ class RetentionService:
         while self.running:
             try:
                 await self.run_once()
+            except StuckImageError as e:
+                logger.warning(
+                    "Retention stopped at an image it cannot delete; trying again in an hour",
+                    extra={"error_type": type(e).__name__},
+                    exc_info=True,
+                )
             except PruneRefusedError:
                 logger.info(
                     "Retention waits for a timelapse of the days it would remove"

@@ -846,9 +846,17 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
             for row in result
         ]
 
-    async def delete_by_ids(self, db: AsyncSession, ids: list[int]) -> int:
-        """Delete these captures. Returns count deleted."""
-        return await execute_rowcount(db, delete(Capture).where(Capture.id.in_(ids)))
+    async def delete_by_ids_before(
+        self, db: AsyncSession, ids: list[int], *, before: date
+    ) -> int:
+        """Delete these captures of days earlier than `before`. Returns count deleted.
+
+        The day is asked again because SQLite may give a deleted row's id to a new capture.
+        """
+        return await execute_rowcount(
+            db,
+            delete(Capture).where(Capture.id.in_(ids), Capture.capture_date < before),
+        )
 
 
 # Frames per statement: three bound values each stays far below SQLite's variable limit.

@@ -27,11 +27,25 @@ def delete_capture_files(file_info: list[dict[str, Any]]) -> tuple[int, int]:
     Each item carries camera (safe_name), date, interval, timestamp, file_path. Returns
     (files_deleted, thumbnails_deleted). Best-effort: a failed delete is logged, not raised.
     """
-    files_deleted = 0
+    return delete_images(file_info)[0], delete_thumbnails(file_info)
+
+
+def delete_images(file_info: list[dict[str, Any]]) -> tuple[int, set[str]]:
+    """Delete these captures' image files.
+
+    Returns how many were deleted, and the paths that may still be there: any failure but "no such
+    file" is one, a folder that cannot be entered included.
+    """
+    paths = {item["file_path"] for item in file_info if item["file_path"]}
+    outcomes = {path: _unlink(Path(path)) for path in paths}
+    deleted = [path for path, removed in outcomes.items() if removed]
+    return len(deleted), {path for path, removed in outcomes.items() if removed is None}
+
+
+def delete_thumbnails(file_info: list[dict[str, Any]]) -> int:
+    """Delete these captures' own thumbnails. Returns how many went."""
     timestamps_by_dir: dict[Path, set[str]] = defaultdict(set)
     for item in file_info:
-        if item["file_path"] and _unlink(Path(item["file_path"])):
-            files_deleted += 1
         timestamps_by_dir[_thumbnail_dir(item)].add(str(item["timestamp"]))
 
     # One listing per folder.
@@ -42,6 +56,13 @@ def delete_capture_files(file_info: list[dict[str, Any]]) -> tuple[int, int]:
         # swallowed-exceptions: a folder no thumbnail was ever cached in holds none to delete
         except FileNotFoundError:
             continue
+        except OSError as e:
+            logger.warning(
+                "Failed to read thumbnail folder",
+                extra={"path": str(thumb_dir), "error_type": type(e).__name__},
+                exc_info=True,
+            )
+            continue
         for entry in entries:
             timestamp, _, rest = entry.name.partition("_")
             if (
@@ -50,11 +71,11 @@ def delete_capture_files(file_info: list[dict[str, Any]]) -> tuple[int, int]:
                 and _unlink(Path(entry.path))
             ):
                 thumbnails_deleted += 1
-    return files_deleted, thumbnails_deleted
+    return thumbnails_deleted
 
 
-def _unlink(path: Path) -> bool:
-    """Remove one file; False when it was already gone or could not be removed (logged)."""
+def _unlink(path: Path) -> bool | None:
+    """Remove one file. False when it was already gone, None when it could not be removed (logged)."""
     try:
         path.unlink()
     except FileNotFoundError:
@@ -65,7 +86,7 @@ def _unlink(path: Path) -> bool:
             extra={"path": str(path), "error_type": type(e).__name__},
             exc_info=True,
         )
-        return False
+        return None
     return True
 
 

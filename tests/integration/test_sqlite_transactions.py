@@ -153,3 +153,32 @@ async def test_a_failed_write_keeps_its_bound_values_out_of_the_error(
     finally:
         async with engine.begin() as conn:
             await conn.execute(text("DROP TABLE hidden_probe"))
+
+
+_HEALTH_OF_A_FILE_THAT_BECAME_UNREADABLE = """
+import asyncio
+from fastapi import Request, Response
+from app.db.database import DATABASE_PATH, init_db
+from app.web.main import app, health_check
+
+async def database_status() -> str:
+    report = await health_check(Request({"type": "http", "app": app}), Response())
+    return str(report.checks["database"].status)
+
+async def main() -> None:
+    await init_db()
+    first = await database_status()
+    # The database and its WAL files, spoiled in place, as failing storage would.
+    for suffix in ("", "-wal", "-shm"):
+        path = DATABASE_PATH.with_name(DATABASE_PATH.name + suffix)
+        with path.open("r+b") as spoiled:
+            spoiled.write(bytes([255]) * path.stat().st_size)
+    print(first, await database_status())
+
+asyncio.run(main())
+"""
+
+
+def test_health_notices_an_unreadable_database(tmp_path: Path) -> None:
+    said = _run_on_a_fresh_database(tmp_path, _HEALTH_OF_A_FILE_THAT_BECAME_UNREADABLE)
+    assert said == "healthy unhealthy"
