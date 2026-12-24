@@ -143,16 +143,28 @@ services:
     security_opt:
       - no-new-privileges:true
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - type: bind
+        source: ./deploy/nginx-prod.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
       - ${CERT_ROOT:?set CERT_ROOT in .env.<env>}:/etc/nginx/ssl:ro
     ports:
       - "${NGINX_PORT_PRIMARY:?set NGINX_PORT_PRIMARY}:${NGINX_PORT_PRIMARY:?set NGINX_PORT_PRIMARY}"
       - "${NGINX_PORT_SECONDARY:?set NGINX_PORT_SECONDARY}:${NGINX_PORT_SECONDARY:?set NGINX_PORT_SECONDARY}"
-    # The app's own network, at the address the app believes for the client (FORWARDED_ALLOW_IPS).
+    # The app's own network, at the address the app believes for the client (FORWARDED_ALLOW_IPS),
+    # and the production host's edge network, where the edge sends each site's name.
     networks:
       app:
         ipv4_address: 172.28.48.10
+      prod-edge:
+        ipv4_address: 172.30.1.28
+    healthcheck:
+      test: ["CMD", "nginx", "-t", "-q"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
   # =============================================================================
@@ -195,6 +207,10 @@ networks:
   # APP_NETWORK in the dev env files). Both are 172.28.48.0/24 with the front at .10, on two hosts.
   app:
     name: ${APP_NETWORK:-luxupt-network}
+    external: true
+  prod-edge:
+    # The production host's edge network; its edge routes each site's name to a pinned address on it.
+    name: prod-edge
     external: true
   dev-edge:
     # The dev host's edge network; its edge routes each dev name to a pinned address on it.

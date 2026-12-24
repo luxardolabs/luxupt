@@ -5125,6 +5125,8 @@ gh-release: ## Publish the GitHub Release for v$(VERSION) from its release notes
 # the env file and the public URL name the internal domain, so they live in Makefile.local.
 PROD_IMAGE        := $(PUBLIC_REGISTRY)/$(IMAGE_NAME)
 PROD_PROFILES     := nginx
+# The front's config, sent beside compose.yml; a deploy that changes it recreates nginx.
+PROD_FILES        := deploy/nginx-prod.conf
 # /health/live answers 200 with the running `version` whatever the Protect controller is doing;
 # /health is rightly 503 while it is down, and that is not "the release is not live".
 PROD_VERSION_PATH := /health/live
