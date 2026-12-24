@@ -1,6 +1,6 @@
 """Settings service for unified settings management."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -90,18 +90,26 @@ def _nights_after_a_change(
     """
     now = datetime.now(UTC)
     enabled = changes.get("enabled", stored.enabled)
-    if stored.enabled and not enabled:
-        return {"turned_off_at": now}
-    if not enabled:
-        return {}
-    if not stored.enabled and (
-        stored.turned_off_at is None
-        or due_runs(stored.run_time, stored.turned_off_at, now)
+    if (
+        enabled
+        and not stored.enabled
+        and (
+            stored.turned_off_at is None
+            or due_runs(stored.run_time, stored.turned_off_at, now)
+        )
     ):
         return {"settled_until": now}
+    moved = _nights_after_a_new_run_time(
+        stored, changes.get("run_time", stored.run_time), now
+    )
+    return moved | ({"turned_off_at": now} if stored.enabled and not enabled else {})
 
+
+def _nights_after_a_new_run_time(
+    stored: SchedulerSettings, run_time: time, now: datetime
+) -> dict[str, datetime]:
+    """What a new run time means for the nights already due."""
     settled = stored.settled_until
-    run_time = changes.get("run_time", stored.run_time)
     if run_time == stored.run_time or settled is None:
         return {}
     last_day = business_day(settled)

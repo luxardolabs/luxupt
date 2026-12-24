@@ -20,6 +20,7 @@ from app.schemas.job_schema import JobRead
 from app.services.core.historical_fetch_core_service import (
     HistoricalFetchCoreService,
     HistoricalJobCanceled,
+    ProtectNotConfiguredError,
     fetch_windows,
 )
 from app.utils import async_fs, ffmpeg
@@ -517,13 +518,20 @@ class JobProcessor:
 
             except Exception as e:
                 error_msg = shown_error(e)
+                details = (
+                    {"reason": HistoricalFailure.PROTECT_FAILED}
+                    if isinstance(e, ProtectNotConfiguredError)
+                    else None
+                )
                 logger.exception(
                     "Job failed",
                     extra={"job_id": job_id, "error_type": type(e).__name__},
                 )
                 try:
                     async with get_db_context() as db:
-                        await job_crud.fail_job(db, job_id, error=error_msg)
+                        await job_crud.fail_job(
+                            db, job_id, error=error_msg, result_details=details
+                        )
                         await db.commit()
                 except Exception as db_err:
                     _unrecorded_failures[job_id] = error_msg
@@ -581,6 +589,7 @@ class JobProcessor:
         )
 
         checked_path = timelapse_service.video_to_check(output_path)
+        encoded = checked_path != output_path
         # Single async check for existence + size (one thread dispatch instead of 5+ blocking calls)
         output_exists, file_size_raw = await async_fs.file_exists_and_size(
             str(checked_path)
@@ -664,6 +673,14 @@ class JobProcessor:
             )
 
             if job is None or job.job_type != JobType.HISTORICAL_COMBINED:
+                if not encoded and await timelapse_crud.has_day_video(
+                    db,
+                    camera_safe_name=camera_safe_name,
+                    day=date_obj.date(),
+                    interval=interval,
+                ):
+                    # The video there was is kept, and so is its record
+                    return True
                 await timelapse_crud.delete_day_video(
                     db,
                     camera_safe_name=camera_safe_name,

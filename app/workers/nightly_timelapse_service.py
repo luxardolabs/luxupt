@@ -42,6 +42,8 @@ logger = logging.getLogger(__name__)
 MISSED_AFTER = timedelta(minutes=10)
 # How long a failed nightly run waits before it is tried again.
 RETRY_AFTER = timedelta(minutes=15)
+# The longest wait, reached by doubling, while Protect does not give the recordings.
+LONGEST_RETRY = timedelta(hours=4)
 # How often one camera's video of a night is tried before it is given up.
 MAX_TRIES = 4
 
@@ -53,6 +55,10 @@ type Outcome = tuple[JobStatus, object]
 
 class NightNotDoneError(RuntimeError):
     """Some of a night's videos are still to be made; the message says why, in plain words."""
+
+
+class ProtectUnansweredError(NightNotDoneError):
+    """Protect gave none of what is still to be made."""
 
 
 def _reason(error: Exception) -> str:
@@ -79,11 +85,13 @@ class NightlyTimelapseService:
         # When a failed run is tried again, and why it failed
         self._retry_at: datetime | None = None
         self._run_error: str | None = None
-        # The run being made, how often each (camera, interval) of it failed, and those done with:
+        # The run being made, how often each (day, camera, interval) failed, and those done with:
         # given up, or cancelled by a person
         self._run: datetime | None = None
-        self._failures: Counter[tuple[str, int]] = Counter()
-        self._done_with: set[tuple[str, int]] = set()
+        self._failures: Counter[tuple[date, str, int]] = Counter()
+        self._done_with: set[tuple[date, str, int]] = set()
+        # How many tries in a row Protect did not answer
+        self._unanswered = 0
         # Whether a video of the run is made, and whether another run waits behind it
         self._made_some = False
         self._run_behind = False
@@ -242,9 +250,8 @@ class NightlyTimelapseService:
         if run != self._run:
             self._run = run
             self._run_error = None
-            self._failures.clear()
-            self._done_with.clear()
             self._made_some = False
+            self._unanswered = 0
         self._run_behind = len(due) > 1
         await self._report_missed(missed, settings)
 
@@ -252,16 +259,15 @@ class NightlyTimelapseService:
         logger.info("Starting scheduled timelapse creation", extra={"date": str(day)})
         try:
             await record_failures()
-            await self._create_timelapses_for_date(
-                datetime.combine(day, dt_time(0, 0), tzinfo=display_zone()),
-                enabled_cameras=settings.enabled_cameras,
-                enabled_intervals=settings.enabled_intervals,
-                keep_images=settings.keep_images,
-                due_at=run,
-                missed=run in missed,
-            )
+            await self._make_night(run, settings, missed=run in missed)
         except Exception as e:
-            self._retry_at = datetime.now(UTC) + RETRY_AFTER
+            wait = RETRY_AFTER
+            if isinstance(e, ProtectUnansweredError):
+                if self._run_behind and not self._made_some:
+                    await self._try_latest(due[-1], settings)
+                wait = min(RETRY_AFTER * 2**self._unanswered, LONGEST_RETRY)
+                self._unanswered += 1
+            self._retry_at = datetime.now(UTC) + wait
             self._run_error = _reason(e)
             logger.exception(
                 "Scheduled timelapse creation failed; trying again later",
@@ -272,12 +278,43 @@ class NightlyTimelapseService:
         self._retry_at = None
         self._run_error = None
         await self._settle(run, ran=True)
+        self._failures.clear()
+        self._done_with = {key for key in self._done_with if key[0] > day}
         duration = (datetime.now(UTC) - now).total_seconds()
         logger.info(
             "Scheduled timelapse creation completed",
             extra={"date": str(day), "duration": ffmpeg.format_duration(duration)},
         )
         return True
+
+    async def _make_night(
+        self, run: datetime, settings: SchedulerSettings, *, missed: bool
+    ) -> None:
+        """Make the videos of one run; raises while some are still to be made."""
+        day = day_made_by(run, settings.days_ago)
+        await self._create_timelapses_for_date(
+            datetime.combine(day, dt_time(0, 0), tzinfo=display_zone()),
+            enabled_cameras=settings.enabled_cameras,
+            enabled_intervals=settings.enabled_intervals,
+            keep_images=settings.keep_images,
+            due_at=run,
+            missed=missed,
+        )
+
+    async def _try_latest(self, run: datetime, settings: SchedulerSettings) -> None:
+        """Make the latest waiting night while Protect does not give the oldest one.
+
+        When that works Protect is there, and the oldest night's failures count from then on, so
+        one day it cannot read does not hold up the others for good.
+        """
+        try:
+            await self._make_night(run, settings, missed=True)
+        except Exception as e:
+            logger.info(
+                "The latest night cannot be made either",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
+            )
 
     async def _settle(self, until: datetime, *, ran: bool) -> None:
         """Record that the nightly runs due up to `until` are dealt with."""
@@ -399,8 +436,11 @@ class NightlyTimelapseService:
             for camera_id, safe_name, interval in available
             if interval in intervals
             and (not enabled_cameras or safe_name in enabled_cameras)
-            and (safe_name, interval) not in made | self._done_with
+            and (safe_name, interval) not in made
+            and (day, safe_name, interval) not in self._done_with
         ]
+        # One video per name: a camera replaced that day has images under two IDs
+        targets = list({target[1:]: target for target in targets}.values())
         possible = targets if historical else captured
         return targets, {(safe_name, interval) for _, safe_name, interval in possible}
 
@@ -511,7 +551,7 @@ class NightlyTimelapseService:
             if isinstance(result, tuple) and result[0] == JobStatus.COMPLETED:
                 self._made_some = True
         for (_, name, interval), result in zip(targets, results, strict=True):
-            key = (name, interval)
+            key = (target_date.date(), name, interval)
             if isinstance(result, BaseException):
                 if not isinstance(result, Exception):
                     raise result
@@ -527,7 +567,7 @@ class NightlyTimelapseService:
             if status in (JobStatus.PENDING, JobStatus.RUNNING):
                 busy.append(name)
             elif status == JobStatus.FAILED and (
-                key in required and reason != HistoricalFailure.NO_RECORDING
+                key[1:] in required and reason != HistoricalFailure.NO_RECORDING
             ):
                 if reason == HistoricalFailure.PROTECT_FAILED:
                     unanswered = True
@@ -556,11 +596,11 @@ class NightlyTimelapseService:
             raise errors[0]
         if failed:
             names = ", ".join(sorted(set(failed)))
-            raise NightNotDoneError(
-                f"Protect did not give the recordings of {names}"
-                if unanswered
-                else f"failed for {names}"
-            )
+            if unanswered:
+                raise ProtectUnansweredError(
+                    f"Protect did not give the recordings of {names}"
+                )
+            raise NightNotDoneError(f"failed for {names}")
         if busy:
             raise NightNotDoneError(
                 f"another job is still making {', '.join(sorted(set(busy)))}"

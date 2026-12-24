@@ -15,7 +15,7 @@ from app.crud.base_crud import CRUDBase
 from app.db.dml import execute_rowcount
 from app.models.capture_model import Capture
 from app.models.capture_total_model import CaptureTotal
-from app.models.enum_model import CaptureStatus
+from app.models.enum_model import CaptureMethod, CaptureStatus
 from app.schemas.capture_schema import CaptureCreate, CaptureStats
 
 
@@ -139,6 +139,26 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         query = query.order_by(CaptureTotal.capture_date.desc())
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
+
+    async def delete_fetched_frame(
+        self,
+        db: AsyncSession,
+        *,
+        camera_safe_name: str,
+        interval: int,
+        timestamp: int,
+        failed_only: bool,
+    ) -> None:
+        """Delete what an earlier recordings fetch stored for a frame; its file stays."""
+        query = delete(Capture).where(
+            Capture.camera_safe_name == camera_safe_name,
+            Capture.timestamp == timestamp,
+            Capture.interval == interval,
+            Capture.capture_method == CaptureMethod.PROTECT_HISTORICAL,
+        )
+        if failed_only:
+            query = query.where(Capture.status == CaptureStatus.FAILED)
+        await db.execute(query)
 
     async def get_captured_on(
         self, db: AsyncSession, day: date

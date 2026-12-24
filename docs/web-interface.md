@@ -387,7 +387,7 @@ Access via **Scheduler** button on the Timelapses page. Configures automatic dai
 
 If LuxUPT is not running at the run time, is restarted before the videos are finished, or cannot reach Protect when it needs to, that night is made up:
 
-- It is made as soon as LuxUPT can, the oldest missed night first. While Protect does not answer, it is tried again every 15 minutes.
+- It is made as soon as LuxUPT can, the oldest missed night first. While Protect does not answer, it is tried again after 15 minutes, and with **Recordings** as the source less and less often, up to every 4 hours.
 - A camera whose video fails is tried 4 times, 15 minutes apart, and then given up. The activity log says so.
 - With **Recordings** as the source, a fetch in which Protect failed on more than 1 frame in 10 makes no video and is tried again. The images it got stay on disk. A camera Protect has no recordings of is not tried again.
 - Cancelling one of the night's jobs is final: that video is not made up.

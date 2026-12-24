@@ -20,7 +20,11 @@ import time as time_module
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
-from app.clients.protect_client import ProtectClient, ProtectRequestError
+from app.clients.protect_client import (
+    ProtectAuthError,
+    ProtectClient,
+    ProtectRequestError,
+)
 from app.core import config
 from app.crud.camera_crud import camera_crud
 from app.crud.capture_crud import capture_crud
@@ -28,7 +32,7 @@ from app.crud.job_crud import job_crud
 from app.db.database import get_db_context
 from app.models.enum_model import CaptureMethod, CaptureStatus, JobStatus
 from app.schemas.capture_schema import CaptureCreate
-from app.schemas.historical_fetch_schema import HistoricalFetchResult
+from app.schemas.historical_fetch_schema import ERROR_SHARE, HistoricalFetchResult
 from app.services.core.settings_core_service import SettingsCoreService
 from app.utils.async_fs import path_mkdir
 from app.utils.timezones import business_day, display_zone
@@ -128,11 +132,16 @@ async def _resolve_protect_creds() -> tuple[str, str, str, bool]:
 async def _is_canceled(job_id: str) -> bool:
     async with get_db_context(read_only=True) as session:
         job = await job_crud.get_by_job_id(session, job_id)
-    return job is not None and job.status == JobStatus.CANCELLED
+    # A cancelled job may be deleted at once, by a second click or by its replacement
+    return job is None or job.status == JobStatus.CANCELLED
 
 
 class HistoricalJobCanceled(RuntimeError):
     pass
+
+
+class ProtectNotConfiguredError(RuntimeError):
+    """The Protect address, username or password needed for recordings is not set."""
 
 
 class HistoricalFetchCoreService:
@@ -207,7 +216,7 @@ class HistoricalFetchCoreService:
 
         base_url, username, password, verify_ssl = await _resolve_protect_creds()
         if not (base_url and username and password):
-            raise RuntimeError(
+            raise ProtectNotConfiguredError(
                 "Protect credentials (base_url + username + password) are not configured"
             )
 
@@ -216,6 +225,10 @@ class HistoricalFetchCoreService:
         succeeded = 0
         no_recording = 0  # HTTP 404 "Recording not found" — gap in Protect's storage
         errors = 0  # everything else (auth, network, malformed response)
+        # Set once Protect refuses the login or too many frames failed for a video: the rest
+        # would only fail too, each after its own login or timeout
+        stopped = False
+        canceled = False
         completed_lock = asyncio.Lock()
         started = time_module.time()
 
@@ -228,9 +241,13 @@ class HistoricalFetchCoreService:
 
             async def fetch_one(ts: datetime) -> None:
                 nonlocal completed, succeeded, no_recording, errors
+                nonlocal stopped, canceled
                 async with semaphore:
+                    if stopped or canceled:
+                        return
                     if await _is_canceled(job.job_id):
-                        raise HistoricalJobCanceled()
+                        canceled = True
+                        return
 
                     path = _frame_path(job.camera_safe_name, job.interval, ts)
                     await path_mkdir(path.parent, parents=True, exist_ok=True)
@@ -264,10 +281,19 @@ class HistoricalFetchCoreService:
                         status = CaptureStatus.FAILED
                         failure_kind = "error"
                         error_msg = f"{type(e).__name__}: {str(e)[:500]}"
+                        stopped = stopped or isinstance(e, ProtectAuthError)
 
                     # Record capture row
                     try:
                         async with get_db_context() as session:
+                            # A repeated fetch replaces what the last one recorded
+                            await capture_crud.delete_fetched_frame(
+                                session,
+                                camera_safe_name=job.camera_safe_name,
+                                interval=job.interval,
+                                timestamp=int(ts.timestamp()),
+                                failed_only=status != CaptureStatus.SUCCESS,
+                            )
                             await capture_crud.create(
                                 session,
                                 obj_in=CaptureCreate(
@@ -316,6 +342,7 @@ class HistoricalFetchCoreService:
                             no_recording += 1
                         else:
                             errors += 1
+                            stopped = stopped or errors > len(timestamps) * ERROR_SHARE
 
                         # Throttled progress writes: every ~5 frames or every 10%
                         if completed % max(
@@ -348,14 +375,15 @@ class HistoricalFetchCoreService:
                                     exc_info=True,
                                 )
 
-            try:
-                await asyncio.gather(*(fetch_one(ts) for ts in timestamps))
-            except HistoricalJobCanceled:
-                logger.info(
-                    "Historical job canceled mid-flight", extra={"job_id": job.job_id}
-                )
-                raise
+            await asyncio.gather(*(fetch_one(ts) for ts in timestamps))
+        if canceled:
+            logger.info(
+                "Historical job canceled mid-flight", extra={"job_id": job.job_id}
+            )
+            raise HistoricalJobCanceled()
 
+        if stopped:
+            errors = len(timestamps) - succeeded - no_recording
         elapsed = time_module.time() - started
         logger.info(
             "Historical fetch complete",
