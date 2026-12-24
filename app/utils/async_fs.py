@@ -23,6 +23,11 @@ async def path_unlink(p: Path, missing_ok: bool = False) -> None:
     await asyncio.to_thread(p.unlink, missing_ok)
 
 
+async def path_replace(source: Path, target: Path) -> None:
+    """Move a file onto another in one step, off the event loop."""
+    await asyncio.to_thread(source.replace, target)
+
+
 async def path_mkdir(p: Path, parents: bool = False, exist_ok: bool = False) -> None:
     """Create a directory without blocking the event loop."""
     await asyncio.to_thread(p.mkdir, parents=parents, exist_ok=exist_ok)

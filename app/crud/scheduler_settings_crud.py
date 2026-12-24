@@ -75,6 +75,13 @@ class CRUDSchedulerSettings:
         db.add(settings)
         await db.flush()
 
+    async def set_reported(self, db: AsyncSession, until: datetime) -> None:
+        """Record that missed runs up to `until` are in the activity log."""
+        settings = await self.get_settings(db)
+        settings.reported_until = until
+        db.add(settings)
+        await db.flush()
+
     async def get_enabled_cameras(self, db: AsyncSession) -> list[str] | None:
         """Get list of enabled cameras, or None for all."""
         settings = await self.get_settings(db)

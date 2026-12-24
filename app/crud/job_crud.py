@@ -1,17 +1,18 @@
 """CRUD operations for Job model."""
 
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
 from app.crud.base_crud import CRUDBase
 from app.db.dml import execute_rowcount
-from app.models.enum_model import JobStatus
+from app.models.enum_model import JobStatus, JobType
 from app.models.job_model import Job
 from app.schemas.job_schema import JobCreate, JobUpdate
+from app.utils.timezones import end_of_business_day, start_of_business_day
 
 
 class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
@@ -316,12 +317,24 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
     async def completed_since(
         self, db: AsyncSession, *, target_date: date, since: datetime
     ) -> set[tuple[str, int]]:
-        """The (camera, interval) pairs of a day whose job has completed since `since`."""
+        """The (camera, interval) pairs of a day whose whole-day video has completed since `since`.
+
+        A combined video, or one of a few hours of the day, does not stand for the day's.
+        """
+        day_end = end_of_business_day(target_date) - timedelta(minutes=1)
+        whole_day = and_(
+            Job.job_type == JobType.HISTORICAL,
+            Job.start_at <= start_of_business_day(target_date),
+            Job.end_at >= day_end,
+            func.coalesce(Job.daily_window_start, time(0, 0)) == time(0, 0),
+            func.coalesce(Job.daily_window_end, time(23, 59)) >= time(23, 59),
+        )
         result = await db.execute(
             select(Job.camera_safe_name, Job.interval).where(
                 Job.target_date == target_date,
                 Job.status == JobStatus.COMPLETED,
                 Job.completed_at >= since,
+                or_(Job.job_type == JobType.LIVE_DAILY, whole_day),
             )
         )
         return {(row.camera_safe_name, row.interval) for row in result}

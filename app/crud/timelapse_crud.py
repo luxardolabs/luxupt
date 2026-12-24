@@ -80,12 +80,13 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
         timelapse_date: date,
         interval: int,
     ) -> Timelapse | None:
-        """Get a specific timelapse by camera, date, and interval."""
+        """Get one day's timelapse by camera, date, and interval; never a combined range's."""
         result = await db.execute(
             select(Timelapse).where(
                 Timelapse.camera_id == camera_id,
                 Timelapse.timelapse_date == timelapse_date,
                 Timelapse.interval == interval,
+                Timelapse.end_date.is_(None),
             )
         )
         return result.scalar_one_or_none()

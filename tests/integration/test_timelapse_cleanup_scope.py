@@ -95,7 +95,10 @@ def worker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TimelapseService:
     monkeypatch.setattr(config, "THUMBNAIL_CACHE_PATH", tmp_path / "thumbs")
     service = TimelapseService()
 
-    async def encoded(*_args: object, **_kwargs: object) -> bool:
+    async def encoded(*args: object, **kwargs: object) -> bool:
+        for arg in (*args, *kwargs.values()):
+            if isinstance(arg, Path) and arg.suffix == ".mp4":
+                await asyncio.to_thread(arg.touch)
         return True
 
     monkeypatch.setattr(service, "_create_video", encoded)
@@ -103,13 +106,15 @@ def worker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TimelapseService:
 
 
 async def _build(worker: TimelapseService, safe_name: str) -> bool | str | None:
-    return await worker._create_timelapse_for_camera_interval(
+    built = await worker._create_timelapse_for_camera_interval(
         safe_name,
         INTERVAL,
         datetime(2026, 1, 1, tzinfo=UTC),
         keep_images=False,
         encoding_settings=ENCODING,
     )
+    await worker.delete_spent_images()
+    return built
 
 
 async def test_only_the_built_cameras_frames_go(
@@ -134,7 +139,10 @@ async def test_a_frame_that_arrives_during_the_encode_is_kept(
         await _frame(db, "cam-a", "cam_a", ts)
     await db.flush()
 
-    async def encode_while_frames_land(*_args: object, **_kwargs: object) -> bool:
+    async def encode_while_frames_land(
+        _images: Path, output: Path, *_args: object, **_kwargs: object
+    ) -> bool:
+        await asyncio.to_thread(output.touch)
         # A live frame after the newest one, and a backfilled one between them.
         for ts in (400, 200):
             await _frame(db, "cam-a", "cam_a", ts)

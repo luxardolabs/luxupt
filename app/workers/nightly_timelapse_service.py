@@ -5,6 +5,7 @@ import contextlib
 import logging
 import os
 import signal
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
 from typing import TYPE_CHECKING
@@ -14,19 +15,19 @@ if TYPE_CHECKING:
 
     from app.models.scheduler_settings_model import SchedulerSettings
 
+import httpx
 from sqlalchemy.exc import OperationalError
 
 from app.clients.camera_manager import Camera as ProtectCamera
 from app.clients.camera_manager import CameraManager, CameraManagerSettings
 from app.core import config
-from app.crud import activity_crud, capture_crud, job_crud
+from app.crud import activity_crud, camera_crud, capture_crud, job_crud
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.scheduler_settings_crud import scheduler_settings_crud
 from app.db.database import get_db_context
-from app.models.enum_model import ActivityType, ScheduleSource
+from app.models.enum_model import ActivityType, JobStatus, ScheduleSource
 from app.services.core.job_core_service import get_job_processor
 from app.utils import ffmpeg
-from app.utils.error_text import shown_error
 from app.utils.nightly_schedule import day_made_by, due_runs
 from app.utils.timezones import display_zone, to_display
 
@@ -36,6 +37,29 @@ logger = logging.getLogger(__name__)
 MISSED_AFTER = timedelta(minutes=10)
 # How long a failed nightly run waits before it is tried again.
 RETRY_AFTER = timedelta(minutes=15)
+# How often one camera's video of a night is tried before it is given up.
+MAX_TRIES = 4
+
+# What one job makes: (camera_id, camera_safe_name, interval)
+type Target = tuple[str, str, int]
+
+
+class NightNotDoneError(RuntimeError):
+    """Some of a night's videos are still to be made; the message says why, in plain words."""
+
+
+def _reason(error: Exception) -> str:
+    """Why a run failed, for the activity log, which every signed-in user can read.
+
+    Never the exception's own text: Protect's names its address.
+    """
+    if isinstance(error, NightNotDoneError):
+        return str(error)
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"Protect refused with status {error.response.status_code}"
+    if isinstance(error, (httpx.RequestError, ConnectionError)):
+        return "Protect did not answer"
+    return "the log has the details"
 
 
 class NightlyTimelapseService:
@@ -48,8 +72,11 @@ class NightlyTimelapseService:
         # When a failed run is tried again, and why it failed
         self._retry_at: datetime | None = None
         self._run_error: str | None = None
-        # The latest missed run already written to the activity log
-        self._reported_missed: datetime | None = None
+        # The run being made, how often each (camera, interval) of it failed, and those done with:
+        # given up, or cancelled by a person
+        self._run: datetime | None = None
+        self._failures: Counter[tuple[str, int]] = Counter()
+        self._done_with: set[tuple[str, int]] = set()
 
     async def _load_camera_manager_settings(self) -> CameraManagerSettings:
         """Load settings for CameraManager from database."""
@@ -201,9 +228,13 @@ class NightlyTimelapseService:
             return False
 
         missed = [run for run in due if now - run > MISSED_AFTER]
-        await self._report_missed(missed, settings.days_ago)
+        await self._report_missed(missed, settings)
 
         run = due[0]
+        if run != self._run:
+            self._run = run
+            self._failures.clear()
+            self._done_with.clear()
         day = day_made_by(run, settings.days_ago)
         logger.info("Starting scheduled timelapse creation", extra={"date": str(day)})
         try:
@@ -217,7 +248,7 @@ class NightlyTimelapseService:
             )
         except Exception as e:
             self._retry_at = datetime.now(UTC) + RETRY_AFTER
-            self._run_error = shown_error(e)
+            self._run_error = _reason(e)
             logger.exception(
                 "Scheduled timelapse creation failed; trying again later",
                 extra={"error_type": type(e).__name__, "date": str(day)},
@@ -239,11 +270,16 @@ class NightlyTimelapseService:
         async with get_db_context() as db:
             await scheduler_settings_crud.settle(db, until, ran=ran)
 
-    async def _report_missed(self, missed: list[datetime], days_ago: int) -> None:
+    async def _report_missed(
+        self, missed: list[datetime], settings: SchedulerSettings
+    ) -> None:
         """Write missed runs to the activity log, once until another one is missed."""
-        if not missed or missed[-1] == self._reported_missed:
+        reported = settings.reported_until
+        if not missed or (reported and missed[-1] <= reported):
             return
-        first, last = (day_made_by(run, days_ago) for run in (missed[0], missed[-1]))
+        first, last = (
+            day_made_by(run, settings.days_ago) for run in (missed[0], missed[-1])
+        )
         which = f"for {first}" if first == last else f"for {first} to {last}"
         why = f" ({self._run_error})" if self._run_error else ""
         message = (
@@ -265,7 +301,7 @@ class NightlyTimelapseService:
                     "last": str(last),
                 },
             )
-        self._reported_missed = missed[-1]
+            await scheduler_settings_crud.set_reported(db, missed[-1])
 
     async def _list_cameras(self) -> list[ProtectCamera]:
         """The cameras Protect has now, asked with the address and key saved now."""
@@ -277,40 +313,47 @@ class NightlyTimelapseService:
 
     async def _available_targets(
         self,
-        day: date,
         intervals: list[int],
-        captured: list[tuple[str, str, int]],
+        captured: list[Target],
         *,
         historical: bool,
         missed: bool,
-    ) -> list[tuple[str, str, int]]:
-        """What a day can be made from, as (camera_id, camera_safe_name, interval).
+    ) -> list[Target]:
+        """What a day can be made from.
 
         Live capture needs only the images on disk (`captured`). A missed day is made from the
-        cameras that have some, and so is any day while Protect does not answer.
+        cameras that have some, and so is any day while Protect does not answer. A camera Protect
+        no longer lists still gets a video of the images it has.
 
         Raises:
-            Exception: Protect did not answer, and nothing can be made without it.
+            Exception: Protect did not answer, or has no cameras, and nothing can be made
+                without it.
         """
         if missed and not historical:
             return captured
         try:
-            cameras = await self._list_cameras()
+            listed = [(c.id, c.safe_name) for c in await self._list_cameras()]
         except Exception as e:
             if historical or not captured:
                 raise
             logger.warning(
                 "Protect did not answer; using the cameras that have images",
-                extra={"error_type": type(e).__name__, "date": str(day)},
+                extra={"error_type": type(e).__name__},
             )
             return captured
-        if not cameras and not historical:
-            return captured
-        return [
-            (camera.id, camera.safe_name, interval)
-            for camera in cameras
-            for interval in intervals
-        ]
+        if historical and not listed:
+            # The recordings need only the Protect login; the list needs the API key too
+            async with get_db_context(read_only=True) as db:
+                listed = [
+                    (c.camera_id, c.safe_name) for c in await camera_crud.get_active(db)
+                ]
+            if not listed:
+                raise NightNotDoneError("no cameras are known yet")
+        targets = [(*camera, interval) for camera in listed for interval in intervals]
+        if historical:
+            return targets
+        named = {target[1:] for target in targets}
+        return targets + [target for target in captured if target[1:] not in named]
 
     async def _targets(
         self,
@@ -321,8 +364,11 @@ class NightlyTimelapseService:
         historical: bool,
         due_at: datetime | None,
         missed: bool,
-    ) -> list[tuple[str, str, int]]:
-        """What to make for a day: what it can be made from, as chosen, and not made yet."""
+    ) -> tuple[list[Target], set[tuple[str, int]]]:
+        """What to make for a day, as chosen and not made yet; and which of it must succeed.
+
+        A camera with no images that day is tried once, so its job says so, and never again.
+        """
         async with get_db_context(read_only=True) as db:
             captured = await capture_crud.get_captured_on(db, day)
             made = (
@@ -331,15 +377,17 @@ class NightlyTimelapseService:
                 else set()
             )
         available = await self._available_targets(
-            day, intervals, captured, historical=historical, missed=missed
+            intervals, captured, historical=historical, missed=missed
         )
-        return [
+        targets = [
             (camera_id, safe_name, interval)
             for camera_id, safe_name, interval in available
             if interval in intervals
             and (not enabled_cameras or safe_name in enabled_cameras)
-            and (safe_name, interval) not in made
+            and (safe_name, interval) not in made | self._done_with
         ]
+        possible = targets if historical else captured
+        return targets, {(safe_name, interval) for _, safe_name, interval in possible}
 
     async def _create_timelapses_for_date(
         self,
@@ -374,7 +422,7 @@ class NightlyTimelapseService:
         # or an on-the-fly fetch from Protect's recordings for that day.
         historical = settings.source == ScheduleSource.HISTORICAL
         intervals = enabled_intervals or fetch_settings.get_intervals()
-        targets = await self._targets(
+        targets, required = await self._targets(
             target_date.date(),
             intervals,
             enabled_cameras,
@@ -393,6 +441,7 @@ class NightlyTimelapseService:
 
         await self._run_jobs(
             targets,
+            required,
             target_date,
             historical=historical,
             keep_images=keep_images,
@@ -400,52 +449,86 @@ class NightlyTimelapseService:
 
     async def _run_jobs(
         self,
-        targets: list[tuple[str, str, int]],
+        targets: list[Target],
+        required: set[tuple[str, int]],
         target_date: datetime,
         *,
         historical: bool,
         keep_images: bool,
     ) -> None:
-        """Run one job per (camera_id, camera_safe_name, interval), each with its own sessions.
+        """Run one job per target, each with its own sessions.
 
         Raises:
-            Exception: a job could not be run at all. One that ran and failed has its own row.
+            Exception: one of `required` could not be run, failed with tries left, or is still
+                being made by someone else's job.
         """
-
-        async def run(camera_id: str, safe_name: str, interval: int) -> bool | None:
-            """One job; True when its video was made, None when it is already being made."""
-            if historical:
-                return await self._create_historical_job_with_job(
-                    safe_name, interval, target_date, keep_images, camera_id=camera_id
-                )
-            return await self._create_timelapse_with_job(
-                safe_name,
-                interval,
-                target_date,
-                keep_images,
-                camera_id=camera_id,
-            )
-
-        results = await asyncio.gather(
-            *(run(*target) for target in targets), return_exceptions=True
+        create = (
+            self._create_historical_job_with_job
+            if historical
+            else self._create_timelapse_with_job
         )
-        errors = [result for result in results if isinstance(result, Exception)]
-        for error in errors:
-            logger.error(
-                "Timelapse task failed",
-                extra={"error_type": type(error).__name__},
-                exc_info=error,
-            )
+        results = await asyncio.gather(
+            *(
+                create(name, interval, target_date, keep_images, camera_id=camera_id)
+                for camera_id, name, interval in targets
+            ),
+            return_exceptions=True,
+        )
+        errors: list[Exception] = []
+        failed: list[str] = []
+        given_up: list[str] = []
+        busy: list[str] = []
+        for (_, name, interval), result in zip(targets, results, strict=True):
+            key = (name, interval)
+            if isinstance(result, Exception):
+                logger.error(
+                    "Timelapse task failed",
+                    extra={"error_type": type(result).__name__, "camera": name},
+                    exc_info=result,
+                )
+                errors.append(result)
+            elif result == JobStatus.CANCELLED:
+                self._done_with.add(key)
+            elif result == JobStatus.FAILED:
+                self._failures[key] += 1
+                if key in required and self._failures[key] < MAX_TRIES:
+                    failed.append(name)
+                    continue
+                self._done_with.add(key)
+                if key in required:
+                    given_up.append(name)
+            elif result != JobStatus.COMPLETED:
+                busy.append(name)
         logger.info(
             "Timelapse creation summary",
             extra={
-                "successful": results.count(True),
-                "failed": results.count(False) + len(errors),
-                "skipped": results.count(None),
+                "successful": results.count(JobStatus.COMPLETED),
+                "failed": results.count(JobStatus.FAILED) + len(errors),
+                "busy": len(busy),
             },
         )
+        if given_up:
+            await self._report_given_up(given_up, target_date.date())
         if errors:
             raise errors[0]
+        if failed:
+            raise NightNotDoneError(f"failed for {', '.join(sorted(set(failed)))}")
+        if busy:
+            raise NightNotDoneError(
+                f"another job is still making {', '.join(sorted(set(busy)))}"
+            )
+
+    async def _report_given_up(self, names: list[str], day: date) -> None:
+        """Write to the activity log that a day's video will not be tried again."""
+        cameras = ", ".join(sorted(set(names)))
+        async with get_db_context() as db:
+            await activity_crud.log(
+                db,
+                activity_type=ActivityType.ERROR,
+                message=f"The nightly timelapse for {day} was given up for {cameras} "
+                f"after {MAX_TRIES} tries. The Jobs tab has the reason.",
+                details={"date": str(day), "cameras": sorted(set(names))},
+            )
 
     async def _create_timelapse_with_job(
         self,
@@ -455,11 +538,12 @@ class NightlyTimelapseService:
         keep_images: bool,
         *,
         camera_id: str = "",
-    ) -> bool | None:
+    ) -> JobStatus | None:
         """Create a timelapse with job tracking for the scheduler.
 
         Uses the shared JobProcessor to ensure consistent behavior between
-        scheduled and manual timelapse creation.
+        scheduled and manual timelapse creation. Returns how the job ended, or the state of the
+        job that is already making this video.
         """
         date_str = target_date.strftime("%Y-%m-%d")
         title = f"{camera_safe_name}_{date_str}_{interval}s"
@@ -474,7 +558,7 @@ class NightlyTimelapseService:
             )
             if existing:
                 logger.debug("Job already exists, skipping", extra={"title": title})
-                return None
+                return existing.status
 
             # Create job record
             job = await job_crud.create_job(
@@ -498,11 +582,7 @@ class NightlyTimelapseService:
         # Check the result
         async with get_db_context(read_only=True) as db:
             result_job = await job_crud.get_by_job_id(db, job_id)
-            if result_job and result_job.status == "completed":
-                return True
-            elif result_job and result_job.status == "failed":
-                return False
-            return None
+            return result_job.status if result_job else None
 
     async def _create_historical_job_with_job(
         self,
@@ -512,7 +592,7 @@ class NightlyTimelapseService:
         keep_images: bool,
         *,
         camera_id: str = "",
-    ) -> bool | None:
+    ) -> JobStatus | None:
         """Create and run a historical job for one camera/day (scheduler source=historical).
 
         Fetches that day's frames from Protect's recordings and renders through the same
@@ -540,7 +620,7 @@ class NightlyTimelapseService:
             )
             if existing:
                 logger.debug("Job already exists, skipping", extra={"title": title})
-                return None
+                return existing.status
 
             job = await job_crud.create_job(
                 db,
@@ -564,11 +644,7 @@ class NightlyTimelapseService:
 
         async with get_db_context(read_only=True) as db:
             result_job = await job_crud.get_by_job_id(db, job_id)
-            if result_job and result_job.status == "completed":
-                return True
-            elif result_job and result_job.status == "failed":
-                return False
-            return None
+            return result_job.status if result_job else None
 
     async def create_timelapse_now(self, days_ago: int = 1) -> None:
         """

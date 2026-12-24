@@ -13,6 +13,7 @@ from app.crud.camera_crud import camera_crud
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.scheduler_settings_crud import scheduler_settings_crud
 from app.models.fetch_settings_model import FetchSettings
+from app.models.scheduler_settings_model import SchedulerSettings
 from app.schemas.backup_settings_schema import BackupSettingsRead
 from app.schemas.fetch_settings_schema import FetchSettingsRead
 from app.schemas.scheduler_settings_schema import SchedulerSettingsRead
@@ -26,6 +27,8 @@ from app.services.core._protect_calls_durable import (
     read_protect_credentials,
     read_scheduler_settings,
 )
+from app.utils.nightly_schedule import due_runs
+from app.utils.timezones import business_day, start_of_business_day
 
 
 class ProtectHostChangeError(ValueError):
@@ -74,6 +77,39 @@ def _refuse_stored_secrets_on_a_new_host(
             "retyped or removed in the same save: a stored secret is never sent to a host it "
             "was not saved for."
         )
+
+
+def _nights_after_a_change(
+    stored: SchedulerSettings, changes: dict[str, Any]
+) -> dict[str, datetime]:
+    """What a change to the schedule means for the nights already due.
+
+    Turned off for a night or longer, the nights up to turning it on are given up; off and on again
+    between two runs changes nothing. A new run time never makes a night again that today's run
+    has made, unless it is still to come today, and does not report one as missed.
+    """
+    now = datetime.now(UTC)
+    enabled = changes.get("enabled", stored.enabled)
+    if stored.enabled and not enabled:
+        return {"turned_off_at": now}
+    if not enabled:
+        return {}
+    if not stored.enabled and (
+        stored.turned_off_at is None
+        or due_runs(stored.run_time, stored.turned_off_at, now)
+    ):
+        return {"settled_until": now}
+
+    settled = stored.settled_until
+    run_time = changes.get("run_time", stored.run_time)
+    if (
+        run_time == stored.run_time
+        or settled is None
+        or due_runs(stored.run_time, settled, now)
+    ):
+        return {}
+    ran_today = due_runs(stored.run_time, start_of_business_day(business_day(now)), now)
+    return {"settled_until": now} if ran_today else {"reported_until": now}
 
 
 class SettingsCoreService:
@@ -183,12 +219,13 @@ class SettingsCoreService:
     async def update_scheduler_settings(
         self, settings: dict[str, Any]
     ) -> SchedulerSettingsRead:
-        """Update scheduler settings. Nights that passed while it was off are not made up."""
+        """Update scheduler settings, and with them which nights are still to be made."""
         stored = await scheduler_settings_crud.get_settings(self.db)
-        if settings.get("enabled") and not stored.enabled:
-            settings = settings | {"settled_until": datetime.now(UTC)}
         return SchedulerSettingsRead.model_validate(
-            await scheduler_settings_crud.update_settings(self.db, obj_in=settings)
+            await scheduler_settings_crud.update_settings(
+                self.db,
+                obj_in=settings | _nights_after_a_change(stored, settings),
+            )
         )
 
     async def get_enabled_cameras(self) -> list[str] | None:

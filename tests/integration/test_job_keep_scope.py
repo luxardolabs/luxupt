@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.services.core.job_core_service as job_mod
 import app.workers.nightly_timelapse_service as nightly_mod
 from app.core import config
-from app.crud import fetch_settings_crud, scheduler_settings_crud
+from app.crud import fetch_settings_crud, job_crud, scheduler_settings_crud
 from app.models.capture_model import Capture
 from app.models.enum_model import CaptureMethod, CaptureStatus
 from app.models.job_model import Job
@@ -96,11 +96,14 @@ def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(config, "THUMBNAIL_CACHE_PATH", tmp_path / "thumbs")
     monkeypatch.setattr(config, "DISPLAY_TIMEZONE", "UTC")
 
-    async def encoded(*_args: object, **_kwargs: object) -> bool:
+    async def encoded(*args: object, **kwargs: object) -> bool:
+        for arg in (*args, *kwargs.values()):
+            if isinstance(arg, Path) and arg.suffix == ".mp4":
+                await asyncio.to_thread(arg.touch)
         return True
 
-    async def finalize(*_args: object) -> None:
-        return None
+    async def finalize(*_args: object) -> bool:
+        return True
 
     monkeypatch.setattr(TimelapseService, "_create_video", encoded)
     monkeypatch.setattr(job_mod, "HistoricalFetchCoreService", _Fetch)
@@ -243,8 +246,8 @@ async def _cameras() -> list[object]:
 async def test_cli_create_records_the_schedulers_keep_choice(
     db: AsyncSession, monkeypatch: pytest.MonkeyPatch, scheduler_keeps: bool
 ) -> None:
-    async def run(*_args: object) -> None:
-        return None
+    async def run(job_id: str, *_args: object) -> None:
+        await job_crud.complete_job(db, job_id)
 
     monkeypatch.setattr(
         nightly_mod,

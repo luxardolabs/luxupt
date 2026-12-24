@@ -60,6 +60,10 @@ class SchedulerSettings(Base, TimestampMixin):
     # Every run due up to this instant is dealt with; one due after it is made up
     # (null = not started yet)
     settled_until: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # The latest missed run already written to the activity log
+    reported_until: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # When the scheduler was last turned off
+    turned_off_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
     # ===========================================
     # FFmpeg/Encoding Settings

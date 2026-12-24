@@ -158,6 +158,11 @@ class ProgressTracker:
             return f"{hours}h {minutes}m"
 
 
+def _partial(output_path: Path) -> Path:
+    """Where a video is encoded before it takes its final name."""
+    return output_path.with_name(f"{output_path.stem}.partial{output_path.suffix}")
+
+
 class TimelapseService:
     """Service for creating time-lapse videos from captured images."""
 
@@ -165,6 +170,10 @@ class TimelapseService:
         # For web interface integration
         self._progress_callback: JobProgressCallback | None = None
         self._current_job_id: str | None = None
+
+        # The source images the finished video no longer needs, one entry per range of a day:
+        # (camera, interval, day, files, first timestamp, last timestamp)
+        self._spent_images: list[tuple[str, int, date, list[Path], int, int]] = []
 
         # Map job_key to job_id for scheduler-initiated jobs
         self._job_key_to_id: dict[str, str] = {}
@@ -201,8 +210,8 @@ class TimelapseService:
 
         Concurrency is controlled by JobProcessor._semaphore — callers must
         acquire that semaphore before invoking this method. With keep_images off, the
-        frames it encoded are deleted, only those inside `delete_windows` when given
-        (a historical job's own fetch windows).
+        frames it encoded, only those inside `delete_windows` when given (a historical
+        job's own fetch windows), are deleted by `delete_spent_images`.
         """
         year = target_date.strftime("%Y")
         month = target_date.strftime("%m")
@@ -279,7 +288,6 @@ class TimelapseService:
             )
             if existing and existing.status == "completed":
                 if recreate_existing:
-                    # Delete existing timelapse record and file
                     logger.debug(
                         "Recreating existing timelapse",
                         extra={
@@ -288,10 +296,6 @@ class TimelapseService:
                             "timelapse_id": existing.id,
                         },
                     )
-                    await timelapse_crud.delete(db, id=existing.id)
-                    await db.commit()
-                    # Also delete the file if it exists
-                    await async_fs.path_unlink(output_path, missing_ok=True)
                 else:
                     logger.debug(
                         "Timelapse already exists in database, skipping",
@@ -300,43 +304,45 @@ class TimelapseService:
                     return "exists"  # Distinct from None (no images) and True (created)
 
         # Also check if file exists but no DB record (legacy/orphaned files)
-        if await async_fs.path_exists(output_path):
-            if recreate_existing:
-                logger.debug(
-                    "Deleting orphaned timelapse file for recreation",
-                    extra={"camera": camera_safe_name, "interval": interval},
-                )
-                await async_fs.path_unlink(output_path)
-            else:
-                logger.debug(
-                    "Timelapse file exists (no DB record), skipping",
-                    extra={"camera": camera_safe_name, "interval": interval},
-                )
-                return "exists"
+        if not recreate_existing and await async_fs.path_exists(output_path):
+            logger.debug(
+                "Timelapse file exists (no DB record), skipping",
+                extra={"camera": camera_safe_name, "interval": interval},
+            )
+            return "exists"
 
-        # Create time-lapse video using database encoding settings
+        # Encoded beside the final name: an encode that is cut off or fails leaves neither a
+        # truncated video under it nor a finished one deleted
+        partial_path = _partial(output_path)
         success = await self._create_video(
             images_path,
-            output_path,
+            partial_path,
             camera_safe_name,
             interval,
             encoding_settings,
             image_format,
             job_id=job_id,
         )
+        if success:
+            await async_fs.path_replace(partial_path, output_path)
+            if existing:
+                async with get_db_context() as db:
+                    await timelapse_crud.delete(db, id=existing.id)
 
         if success and not keep_images:
             capture_date = target_date.date()
             for first_timestamp, last_timestamp in self._delete_ranges(
                 listed_at, delete_windows, capture_date
             ):
-                await self._delete_encoded_frames(
-                    camera_safe_name,
-                    interval,
-                    capture_date,
-                    image_files,
-                    first_timestamp,
-                    last_timestamp,
+                self._spent_images.append(
+                    (
+                        camera_safe_name,
+                        interval,
+                        capture_date,
+                        image_files,
+                        first_timestamp,
+                        last_timestamp,
+                    )
                 )
 
         return success
@@ -379,6 +385,14 @@ class TimelapseService:
             if path.stem.startswith(prefix) and digits.isascii() and digits.isdigit():
                 frames.append((int(digits), str(path)))
         return frames
+
+    async def delete_spent_images(self) -> None:
+        """Delete the images the video was built from, once it is checked and recorded.
+
+        Until then they are the only way to make it again.
+        """
+        while self._spent_images:
+            await self._delete_encoded_frames(*self._spent_images.pop(0))
 
     async def _delete_encoded_frames(
         self,
@@ -696,7 +710,8 @@ class TimelapseService:
         Symlinks all images from each day's directory into a staging directory
         (filenames embed Unix timestamps so an alphabetical sort is chronological),
         then reuses _create_video unchanged. With keep_images off, each day's encoded
-        frames are deleted afterwards, only those inside `delete_windows` when given.
+        frames, only those inside `delete_windows` when given, are deleted by
+        `delete_spent_images`.
 
         Output filename: {camera}_{YYYYMMDD}_to_{YYYYMMDD}_{interval}s.mp4
         Output location: output/videos/{YYYY}/{MM}/{camera}/{interval}s/   (year/month from start_date)
@@ -773,11 +788,12 @@ class TimelapseService:
             },
         )
 
+        partial_path = _partial(output_path)
         # Pass the sorted file list directly — _create_video writes an ffconcat file
         # and feeds it to ffmpeg via the concat demuxer. No staging dir, no symlinks.
         success = await self._create_video(
             images_path=videos_path,  # unused when frame_files is provided, but type expects it
-            output_path=output_path,
+            output_path=partial_path,
             camera_safe_name=camera_safe_name,
             interval=interval,
             encoding_settings=encoding_settings,
@@ -785,6 +801,8 @@ class TimelapseService:
             job_id=job_id,
             frame_files=all_frames,
         )
+        if success:
+            await async_fs.path_replace(partial_path, output_path)
 
         if success and not keep_images:
             # Every day of the range, frames or not: a day whose fetch failed still has
@@ -794,13 +812,15 @@ class TimelapseService:
                 for first_timestamp, last_timestamp in self._delete_ranges(
                     listed_at, delete_windows, day
                 ):
-                    await self._delete_encoded_frames(
-                        camera_safe_name,
-                        interval,
-                        day,
-                        frames_by_day.get(day, []),
-                        first_timestamp,
-                        last_timestamp,
+                    self._spent_images.append(
+                        (
+                            camera_safe_name,
+                            interval,
+                            day,
+                            frames_by_day.get(day, []),
+                            first_timestamp,
+                            last_timestamp,
+                        )
                     )
                 day += timedelta(days=1)
 

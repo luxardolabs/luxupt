@@ -1,6 +1,7 @@
-"""scheduler_settings: settled_until, the last nightly run that is dealt with
+"""scheduler_settings: what the nightly run needs to know to make up missed nights
 
-A run due after it is made up. Existing installs start from their last run; one that has never run
+A run due after `settled_until` is made up. `reported_until` is the latest missed run written to the
+activity log, and `turned_off_at` when the scheduler was last turned off. Existing installs start from their last run; one that has never run
 starts when the scheduler first reads the row.
 
 Revision ID: a4e7c2b91d35
@@ -18,13 +19,18 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+_COLUMNS = ("settled_until", "reported_until", "turned_off_at")
+
+
 def upgrade() -> None:
-    op.add_column(
-        "scheduler_settings",
-        sa.Column("settled_until", sa.DateTime(timezone=True), nullable=True),
-    )
+    for name in _COLUMNS:
+        op.add_column(
+            "scheduler_settings",
+            sa.Column(name, sa.DateTime(timezone=True), nullable=True),
+        )
     op.execute("UPDATE scheduler_settings SET settled_until = last_run_at")
 
 
 def downgrade() -> None:
-    op.drop_column("scheduler_settings", "settled_until")
+    for name in reversed(_COLUMNS):
+        op.drop_column("scheduler_settings", name)

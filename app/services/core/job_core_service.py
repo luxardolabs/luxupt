@@ -477,9 +477,10 @@ class JobProcessor:
                     )
 
                 if success:
-                    await self._finalize_successful_job(
+                    if await self._finalize_successful_job(
                         job_id, camera, date_obj, interval
-                    )
+                    ):
+                        await timelapse_service.delete_spent_images()
                 else:
                     async with get_db_context() as db:
                         await job_crud.fail_job(
@@ -505,8 +506,10 @@ class JobProcessor:
 
     async def _finalize_successful_job(
         self, job_id: str, camera: str, date_obj: datetime, interval: int
-    ) -> None:
+    ) -> bool:
         """Finalize a successful job - probe metadata, generate thumbnail, save to DB.
+
+        False when the video turned out to be corrupt, and the job failed.
 
         Filename layout depends on job_type:
           live_daily / historical:   {camera}_{YYYYMMDD}_{interval}s.mp4
@@ -604,7 +607,7 @@ class JobProcessor:
                         error="Output file is corrupted (decode validation failed). The file has been deleted.",
                     )
                     await db.commit()
-                return
+                return False
 
             # Generate thumbnail
             thumbnail_path = await ffmpeg.generate_thumbnail(
@@ -662,6 +665,7 @@ class JobProcessor:
                 "interval": interval,
             },
         )
+        return True
 
     async def _validate_decodable(self, output_path: Path, timeout: int) -> bool:
         """Decode the file to null and check that ffmpeg doesn't report decoding errors.

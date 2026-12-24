@@ -149,6 +149,14 @@ async def _tick(service: NightlyTimelapseService) -> bool:
     return await service._run_next_due(settings)
 
 
+async def _forget_reports(maker: Maker) -> None:
+    async with maker() as db:
+        await scheduler_settings_crud.update_settings(
+            db, obj_in={"reported_until": None}
+        )
+        await db.commit()
+
+
 async def _missed_entries(maker: Maker) -> list[str]:
     async with maker() as db:
         return list(
@@ -214,11 +222,11 @@ async def test_a_failed_run_is_tried_again_and_says_why(
     assert len(protect.asked) == asked, "it waits before it tries again"
 
     service._retry_at = None
-    service._reported_missed = None
+    await _forget_reports(durable_db)
     protect.address = NEW
     assert await _tick(service)
     assert made == [(str(_day(1)), "cam_a")]
-    assert "no route to the console" in (await _missed_entries(durable_db))[-1]
+    assert "Protect did not answer" in (await _missed_entries(durable_db))[-1]
 
 
 async def test_a_video_finished_since_the_run_was_due_is_not_made_again(
@@ -264,6 +272,9 @@ async def test_a_night_cut_off_by_a_restart_is_made_again(
 
     async def process(job_id: str, day: str, *_rest: object) -> None:
         calls.append(day)
+        async with durable_db() as db:
+            await job_crud.complete_job(db, job_id)
+            await db.commit()
 
     monkeypatch.setattr(
         worker,

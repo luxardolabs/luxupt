@@ -73,11 +73,14 @@ def stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(fetch_mod, "ProtectClient", _Protect)
     _Protect.requested = []
 
-    async def encoded(*_args: object, **_kwargs: object) -> bool:
+    async def encoded(*args: object, **kwargs: object) -> bool:
+        for arg in (*args, *kwargs.values()):
+            if isinstance(arg, Path) and arg.suffix == ".mp4":
+                await asyncio.to_thread(arg.touch)
         return True
 
-    async def finalize(*_args: object) -> None:
-        return None
+    async def finalize(*_args: object) -> bool:
+        return True
 
     monkeypatch.setattr(TimelapseService, "_create_video", encoded)
     monkeypatch.setattr(JobProcessor, "_finalize_successful_job", finalize)
