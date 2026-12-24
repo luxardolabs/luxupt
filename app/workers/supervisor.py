@@ -33,7 +33,7 @@ class ServiceSupervisor:
         self.running: dict[str, bool] = {}
         self._services: dict[str, Service] = {}
         self._tasks: list[asyncio.Task[None]] = []
-        self._stopping = False
+        self._stopping = asyncio.Event()
 
     def start(self, name: str, service: Service) -> None:
         """Run a service in the background until `stop`."""
@@ -44,7 +44,7 @@ class ServiceSupervisor:
 
     async def stop(self) -> None:
         """Stop every service for good."""
-        self._stopping = True
+        self._stopping.set()
         for service in self._services.values():
             await service.stop()
         for task in self._tasks:
@@ -56,7 +56,7 @@ class ServiceSupervisor:
         service = self._services[name]
         clock = asyncio.get_running_loop().time
         reported = False
-        while not self._stopping:
+        while not self._stopping.is_set():
             self.running[name] = True
             started = clock()
             try:
@@ -67,7 +67,7 @@ class ServiceSupervisor:
                     extra={"service": name, "error_type": type(e).__name__},
                 )
             self.running[name] = False
-            if self._stopping:
+            if self._stopping.is_set():
                 return
             logger.error(
                 "Background service ended; starting it again",

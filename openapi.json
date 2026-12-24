@@ -1039,6 +1039,17 @@
             "title": "Message",
             "type": "string"
           },
+          "nights_missed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nights Missed"
+          },
           "services": {
             "anyOf": [
               {
