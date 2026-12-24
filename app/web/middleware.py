@@ -47,11 +47,11 @@ def _logged_route(request: Request) -> str:
     return path[: len(path) - len(tail)] + template
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+def write_security_headers(request: Request, response: Response) -> None:
     """
-    Add security headers to all responses.
+    Put the app's security headers on a response.
 
-    These headers work regardless of HTTP/HTTPS and provide defense-in-depth:
+    They work regardless of HTTP/HTTPS and provide defense-in-depth:
     - X-Frame-Options: Prevent clickjacking
     - X-Content-Type-Options: Prevent MIME sniffing
     - X-XSS-Protection: Legacy XSS protection
@@ -59,44 +59,47 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     - Content-Security-Policy: Restrict resource loading
     - Strict-Transport-Security: HTTPS enforcement (only when accessed via HTTPS)
     """
+    # Prevent clickjacking
+    response.headers["X-Frame-Options"] = "DENY"
+
+    # Prevent MIME type sniffing
+    response.headers["X-Content-Type-Options"] = "nosniff"
+
+    # XSS protection (legacy but still useful for older browsers)
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+
+    # Control referrer information
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+
+    # Content Security Policy - restrict resource loading
+    # Note: 'unsafe-eval' required for Alpine.js dynamic expressions
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "font-src 'self'; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none';"
+    )
+
+    # Add HSTS header only when accessed via HTTPS
+    # This tells browsers to always use HTTPS in the future
+    if is_https_request(request):
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains"
+        )
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Add the security headers to every response the app and its other middleware give."""
 
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
         """Add security headers to every response."""
         response = await call_next(request)
-
-        # Prevent clickjacking
-        response.headers["X-Frame-Options"] = "DENY"
-
-        # Prevent MIME type sniffing
-        response.headers["X-Content-Type-Options"] = "nosniff"
-
-        # XSS protection (legacy but still useful for older browsers)
-        response.headers["X-XSS-Protection"] = "1; mode=block"
-
-        # Control referrer information
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-
-        # Content Security Policy - restrict resource loading
-        # Note: 'unsafe-eval' required for Alpine.js dynamic expressions
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; "
-            "font-src 'self'; "
-            "connect-src 'self'; "
-            "frame-ancestors 'none';"
-        )
-
-        # Add HSTS header only when accessed via HTTPS
-        # This tells browsers to always use HTTPS in the future
-        if is_https_request(request):
-            response.headers["Strict-Transport-Security"] = (
-                "max-age=31536000; includeSubDomains"
-            )
-
+        write_security_headers(request, response)
         return response
 
 

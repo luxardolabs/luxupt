@@ -9,7 +9,14 @@ from pathlib import Path
 
 REPO = Path(__file__).parents[2]
 CONF = REPO / "deploy" / "nginx-prod.conf"
-EDGE = "172.30.1.2"
+# What each server block listens on, the names it takes, and the app it sends them to.
+ROUTES = {
+    ("443 ssl", r"~^luxupt-bb\."): "http://172.28.48.11:11001",
+    ("443 ssl", r"~^luxupt-(?!bb\.)[a-z0-9]+\."): "http://172.28.48.12:11000",
+    ("11000 ssl", "_"): "http://172.28.48.12:11000",
+    ("11001 ssl", "_"): "http://172.28.48.11:11001",
+}
+CATCH_ALL = ("443 ssl default_server", "_")
 
 
 def _service(name: str) -> str:
@@ -20,20 +27,25 @@ def _service(name: str) -> str:
     return re.sub(r"^\s*#.*\n", "", found.group(1), flags=re.M)
 
 
-def _servers() -> list[str]:
-    """Each `server` block of the production config, comments left out."""
-    text = re.sub(r"#.*", "", CONF.read_text())
-    return re.findall(r"^    server \{\n(.*?)^    \}", text, re.M | re.S)
+def _conf() -> str:
+    return re.sub(r"#.*", "", CONF.read_text())
 
 
-def _edge_servers() -> list[str]:
-    return [s for s in _servers() if "listen 443" in s and "proxy_pass" in s]
+def _values(directive: str, block: str) -> list[str]:
+    """Every value a directive is given, in order, its spaces collapsed."""
+    found = re.findall(rf"(?:^|[;{{}}\s]){directive}\s+([^;]+);", block)
+    return [" ".join(value.split()) for value in found]
+
+
+def _servers() -> dict[tuple[str, str], str]:
+    blocks = re.findall(r"^    server \{\n(.*?)^    \}", _conf(), re.M | re.S)
+    named = {(_values("listen", b)[0], _values("server_name", b)[0]): b for b in blocks}
+    assert len(named) == len(blocks)
+    return named
 
 
 def test_the_prod_front_has_the_dev_fronts_number_on_the_edge() -> None:
-    prod = re.search(
-        r"prod-edge:\s+ipv4_address: 172\.30\.1\.(\d+)", _service("nginx")
-    )
+    prod = re.search(r"prod-edge:\s+ipv4_address: 172\.30\.1\.(\d+)", _service("nginx"))
     dev = re.search(
         r"dev-edge:\s+ipv4_address: 172\.30\.0\.(\d+)", _service("nginx-dev")
     )
@@ -43,8 +55,20 @@ def test_the_prod_front_has_the_dev_fronts_number_on_the_edge() -> None:
     assert prod.group(1) == dev.group(1)
 
 
+def test_the_app_believes_the_address_the_front_has() -> None:
+    front = re.search(r"\bapp:\s+ipv4_address: (\S+)", _service("nginx"))
+    believed = re.search(r'FORWARDED_ALLOW_IPS: "([^"]+)"', _service("luxupt"))
+
+    assert front
+    assert believed
+    assert front.group(1) == believed.group(1)
+
+
 def test_the_prod_front_runs_the_committed_config() -> None:
-    assert "./deploy/nginx-prod.conf" in _service("nginx")
+    assert re.search(
+        r"source: \./deploy/nginx-prod\.conf\n\s+target: /etc/nginx/nginx\.conf\n",
+        _service("nginx"),
+    )
     assert re.search(
         r"^PROD_FILES\s*:=.*\bdeploy/nginx-prod\.conf\b",
         (REPO / "Makefile").read_text(),
@@ -52,24 +76,54 @@ def test_the_prod_front_runs_the_committed_config() -> None:
     )
 
 
+def test_each_name_and_port_reaches_its_own_app() -> None:
+    servers = _servers()
+
+    assert set(servers) == {*ROUTES, CATCH_ALL}
+    assert {
+        key: _values("proxy_pass", block)[0]
+        for key, block in servers.items()
+        if key != CATCH_ALL
+    } == ROUTES
+    assert _values("return", servers[CATCH_ALL]) == ["444"]
+
+
 def test_only_the_edge_names_the_client() -> None:
-    assert _edge_servers()
-    for server in _servers():
-        trusted = re.findall(r"set_real_ip_from ([^;]+);", server)
-        assert trusted == ([EDGE] if server in _edge_servers() else [])
-        assert "real_ip_recursive" not in server
+    edge = [b for key, b in _servers().items() if key[0] == "443 ssl"]
+
+    for block in edge:
+        assert _values("set_real_ip_from", block) == ["172.30.1.2"]
+        assert _values("real_ip_header", block) == ["X-Forwarded-For"]
+    # nowhere else, the http level included
+    assert _conf().count("set_real_ip_from") == len(edge)
+    assert _conf().count("real_ip_header") == len(edge)
+    assert "real_ip_recursive" not in _conf()
 
 
-def test_an_edge_server_answers_no_one_but_the_edge() -> None:
-    for server in _edge_servers():
-        assert re.search(r"if \(\$from_edge = 0\) \{\s+return 444;", server)
+def test_on_443_no_one_but_the_edge_is_served() -> None:
+    assert re.search(
+        r"map \$realip_remote_addr \$from_edge \{\s+172\.30\.1\.2 1;\s+default\s+0;\s+\}",
+        _conf(),
+    )
+    for key, block in _servers().items():
+        guarded = re.search(r"if \(\$from_edge = 0\) \{\s+return 444;\s+\}", block)
+        assert bool(guarded) == (key[0] == "443 ssl")
 
 
-def test_every_app_is_reached_by_address_and_told_the_client() -> None:
-    proxying = [s for s in _servers() if "proxy_pass" in s]
+def test_every_app_is_told_the_client() -> None:
+    for key, block in _servers().items():
+        if key == CATCH_ALL:
+            continue
+        sent = _values("proxy_set_header", block)
+        assert "X-Forwarded-For $remote_addr" in sent
+        assert "X-Real-IP $remote_addr" in sent
 
-    assert len(proxying) == 4
-    for server in proxying:
-        assert re.search(r"proxy_pass http://172\.28\.48\.1[12]:1100[01];", server)
-        assert "proxy_set_header X-Forwarded-For $remote_addr;" in server
-        assert "proxy_set_header X-Real-IP $remote_addr;" in server
+
+def test_the_example_settings_name_the_port_each_address_is_reached_on() -> None:
+    example = (REPO / ".env.example").read_text()
+
+    for upstream in set(ROUTES.values()):
+        address, port = upstream.removeprefix("http://").split(":")
+        assert re.search(
+            rf"APP_FRONT_ADDRESS={re.escape(address)}\b.*WEB_PORT={port}\b", example
+        )

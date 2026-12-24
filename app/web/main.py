@@ -46,6 +46,7 @@ from .middleware import (
     AuthRedirectMiddleware,
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
+    write_security_headers,
 )
 from .templates import templates
 
@@ -518,7 +519,6 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
     )
-    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(AuthRedirectMiddleware)
     # Refuse a forged Host before any app middleware or route sees the request (make smoke probes
     # it). Request logging wraps it, so a refusal is logged like every other 4xx. The container's own
@@ -532,6 +532,8 @@ def create_app() -> FastAPI:
             app.url_path_for("health.liveness_check"),
         ),
     )
+    # Around the two above, so a redirect to sign in and a refused Host carry the headers too.
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestLoggingMiddleware)
 
     # Static files
@@ -589,8 +591,8 @@ def create_app() -> FastAPI:
     # error (luxarch --emit exception-handler), on this app and every mounted sub-app. Routes do not
     # wrap their bodies in `except Exception` to render an error partial: that reports a bug to the
     # user as a 200 and to monitoring as success (fw.route_no_broad_except). Registered after the
-    # mounts, which it walks.
-    install_error_handlers(app)
+    # mounts, which it walks. A 500 is built outside every middleware, so it is given the headers here.
+    install_error_handlers(app, headers=write_security_headers)
 
     return app
 
