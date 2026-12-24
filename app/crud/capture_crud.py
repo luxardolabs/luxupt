@@ -814,12 +814,12 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         await db.flush()
         return count
 
-    async def delete_oldest_before(
+    async def get_oldest_before(
         self, db: AsyncSession, *, before: date, limit: int
     ) -> list[dict[str, Any]]:
-        """Delete up to `limit` captures of the days earlier than `before`, oldest day first.
+        """Up to `limit` captures of the days earlier than `before`, oldest day first.
 
-        Returns the deleted captures' cleanup metadata, as get_file_paths_by_filters does.
+        Returns each one's id with its cleanup metadata, as get_file_paths_by_filters does.
         """
         result = await db.execute(
             select(
@@ -834,20 +834,21 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
             .order_by(Capture.capture_date)
             .limit(limit)
         )
-        rows = result.all()
-        for start in range(0, len(rows), FRAME_CHUNK):
-            chunk = [row.id for row in rows[start : start + FRAME_CHUNK]]
-            await db.execute(delete(Capture).where(Capture.id.in_(chunk)))
         return [
             {
+                "id": row.id,
                 "camera": row.camera_safe_name,
                 "date": row.capture_date,
                 "interval": row.interval,
                 "timestamp": row.timestamp,
                 "file_path": row.file_path,
             }
-            for row in rows
+            for row in result
         ]
+
+    async def delete_by_ids(self, db: AsyncSession, ids: list[int]) -> int:
+        """Delete these captures. Returns count deleted."""
+        return await execute_rowcount(db, delete(Capture).where(Capture.id.in_(ids)))
 
 
 # Frames per statement: three bound values each stays far below SQLite's variable limit.

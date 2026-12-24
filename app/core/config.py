@@ -42,15 +42,15 @@ IMAGE_OUTPUT_PATH = Path(os.getenv("IMAGE_OUTPUT_PATH", "output/images"))
 VIDEO_OUTPUT_PATH = Path(os.getenv("VIDEO_OUTPUT_PATH", "output/videos"))
 
 # Days of history kept; 0 keeps everything. A capture goes with its image and thumbnails.
-# Timelapses and clips are never removed by these. A week at least, so no image is removed before
-# the nightly timelapse has been made from it.
+# Timelapses and clips are never removed by these. A week at least; a century is for ever.
 _MIN_RETENTION_DAYS = 7
+_MAX_RETENTION_DAYS = 36500
 
 
 def retention_days(name: str) -> int:
     """The setting's number of days, or 0 when it is off."""
     days = int(os.getenv(name, "0") or 0)
-    return max(_MIN_RETENTION_DAYS, days) if days > 0 else 0
+    return min(_MAX_RETENTION_DAYS, max(_MIN_RETENTION_DAYS, days)) if days > 0 else 0
 
 
 CAPTURE_RETENTION_DAYS = retention_days("CAPTURE_RETENTION_DAYS")

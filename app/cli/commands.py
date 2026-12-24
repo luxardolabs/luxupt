@@ -136,40 +136,46 @@ async def set_protect_creds(username: str, password: str) -> None:
 
 
 async def prune(before: date, only: str | None, *, apply: bool) -> None:
-    """Report what is older than `before`, and with `apply` remove it."""
+    """Report what is older than `before`, and with `apply` remove it.
+
+    The report goes to standard output: it is the command's answer, whatever LOG_LEVEL is.
+    """
     found = await count_older(before)
-    logger.info(
-        "Older than the cut-off",
-        extra={
-            "before": str(before),
-            "captures": found.captures,
-            "captures_mb": round(found.captures_size / 1024 / 1024),
-            "activities": found.activities,
-        },
+    size_mb = round(found.captures_size / 1024 / 1024)
+    sys.stdout.write(
+        f"Before {before}: {found.captures} captures ({size_mb} MB of images) and "
+        f"{found.activities} activity log entries\n"
     )
     if not apply:
-        logger.info("Nothing was removed. Add --apply yes to remove it")
+        sys.stdout.write("Nothing was removed. Add --apply yes to remove it\n")
         return
     if only in (None, "captures"):
         captures = await prune_captures(before)
-        logger.info(
-            "Removed captures with their images",
-            extra={"captures": captures.captures},
-        )
+        sys.stdout.write(f"Removed {captures.captures} captures with their images\n")
     if only in (None, "activities"):
         activities = await prune_activities(before)
-        logger.info(
-            "Removed activity log entries", extra={"activities": activities.activities}
-        )
+        sys.stdout.write(f"Removed {activities.activities} activity log entries\n")
+
+
+def _prune_flags(argv: list[str]) -> dict[str, str]:
+    """The flags as `--name value` or `--name=value`. Any other word is refused, never skipped: a
+    mistyped `--only` that was ignored would remove more than was asked."""
+    flags: dict[str, str] = {}
+    words = iter(argv)
+    for word in words:
+        name, equals, value = word.partition("=")
+        if name not in ("--before", "--only", "--apply"):
+            raise ValueError(f"does not know {word!r}")
+        if name[2:] in flags:
+            raise ValueError(f"{name} is given twice")
+        flags[name[2:]] = value if equals else next(words, "")
+    return flags
 
 
 async def _run_prune(argv: list[str]) -> None:
     """Read the prune command's flags and run it. A wrong flag or a refusal exits non-zero."""
     try:
-        flags = _parse_kv_args(argv)
-        unknown = set(flags) - {"before", "only", "apply"}
-        if unknown:
-            raise ValueError(f"unknown flag --{min(unknown)}")
+        flags = _prune_flags(argv)
         before = date.fromisoformat(flags.get("before", ""))
         if before > business_day():
             raise ValueError("--before is in the future")
@@ -187,7 +193,7 @@ async def _run_prune(argv: list[str]) -> None:
     try:
         await prune(before, only, apply=flags.get("apply") == "yes")
     except PruneRefusedError as e:
-        sys.stderr.write(f"prune stopped: {e}. Run it again when that is done\n")
+        sys.stderr.write(f"prune stopped: {e}. Run it again to finish\n")
         sys.exit(1)
 
 

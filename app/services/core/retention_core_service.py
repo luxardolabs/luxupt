@@ -8,7 +8,12 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.crud import activity_crud, capture_crud, job_crud
+from app.crud import (
+    activity_crud,
+    capture_crud,
+    job_crud,
+    scheduler_settings_crud,
+)
 from app.db import maintenance as db_maintenance
 from app.schemas.retention_schema import PruneCounts
 from app.utils.timezones import start_of_business_day
@@ -42,15 +47,18 @@ class RetentionCoreService:
         """Whether a timelapse is waiting or being made from a day earlier than `before`."""
         return await job_crud.count_active_before(self.db, before=before) > 0
 
-    async def delete_captures(self, before: date, limit: int) -> list[dict[str, Any]]:
-        """Delete up to `limit` capture rows older than `before`.
+    async def oldest_captures(self, before: date, limit: int) -> list[dict[str, Any]]:
+        """Up to `limit` captures older than `before`: what `delete_capture_files` needs."""
+        return await capture_crud.get_oldest_before(self.db, before=before, limit=limit)
 
-        Returns what `delete_capture_files` needs. The caller removes those files once this
-        transaction has committed, so a row never points at a file that is gone.
-        """
-        return await capture_crud.delete_oldest_before(
-            self.db, before=before, limit=limit
-        )
+    async def delete_captures(self, captures: list[dict[str, Any]]) -> int:
+        """Delete these captures' rows, once their files are gone."""
+        return await capture_crud.delete_by_ids(self.db, [c["id"] for c in captures])
+
+    async def days_still_needed(self) -> int:
+        """How many days back the nightly timelapse still needs images from; 0 when it is off."""
+        settings = await scheduler_settings_crud.get_settings(self.db)
+        return settings.days_ago + 1 if settings.enabled else 0
 
     async def delete_activities(self, before: date, limit: int) -> int:
         """Delete up to `limit` activity log entries older than `before`."""

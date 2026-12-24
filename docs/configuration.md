@@ -129,7 +129,7 @@ LuxUPT keeps every capture and activity log entry unless you set an age. Removal
 | `CAPTURE_RETENTION_DAYS`  | Days a capture is kept, with its image and thumbnails; `0` keeps all, `7` is the least | `0`     |
 | `ACTIVITY_RETENTION_DAYS` | Days an activity log entry is kept; `0` keeps all, `7` is the least                    | `0`     |
 
-Timelapse videos and clips are never removed by these settings. A timelapse can only be made from images that are still there, so keep captures for as long as you may want to remake one. To clear a large history now, see [Removing Old History](#removing-old-history).
+Timelapse videos and clips are never removed by these settings. An image the nightly timelapse still needs is kept past its age. A timelapse can only be made from images that are still there, so keep captures for as long as you may want to remake one. To clear a large history now, see [Removing Old History](#removing-old-history).
 
 ### Web Server
 
@@ -562,13 +562,14 @@ For a one-off manual backup without the automatic system:
 ```bash
 # No need to stop the container — SQLite hot backup is safe
 docker exec luxupt python3 -c "
-import sqlite3
-src = sqlite3.connect('/app/luxupt/output/timelapse.db')
-dst = sqlite3.connect('/app/luxupt/output/timelapse.db.backup')
+import os, sqlite3
+path = os.path.join(os.getenv('DATABASE_DIR') or os.getenv('OUTPUT_DIR') or 'output', 'timelapse.db')
+src = sqlite3.connect(f'file:{path}?mode=rw', uri=True)
+dst = sqlite3.connect(path + '.backup')
 src.backup(dst)
 dst.close()
 src.close()
-print('Backup complete')
+print('Backup complete:', path + '.backup', os.path.getsize(path + '.backup'), 'bytes')
 "
 ```
 
@@ -581,16 +582,16 @@ A large history makes the database bigger and slower to back up. This removes ev
 1. **See what would go.** This removes nothing:
 
    ```bash
-   docker exec luxupt python -m app.main prune --before 2026-06-01
+   docker exec -it luxupt python -m app.main prune --before 2026-06-01
    ```
 
 1. **Remove it:**
 
    ```bash
-   docker exec luxupt python -m app.main prune --before 2026-06-01 --apply yes
+   docker exec -it luxupt python -m app.main prune --before 2026-06-01 --apply yes
    ```
 
-Add `--only captures` or `--only activities` to remove just one of them. LuxUPT can keep running. You can stop the command at any time and run it again to finish. It refuses while a timelapse from before that date is waiting or being made.
+Add `--only captures` or `--only activities` to remove just one of them. LuxUPT can keep running. Ctrl-C stops the command, but only with the `-it` shown here: without it, or when the terminal is closed, the removal carries on in the container. However it was stopped, run it again to finish. It refuses while a timelapse from before that date is waiting or being made.
 
 The date's own day is kept. To keep the history short from then on, set `CAPTURE_RETENTION_DAYS` and `ACTIVITY_RETENTION_DAYS` ([History](#history)).
 

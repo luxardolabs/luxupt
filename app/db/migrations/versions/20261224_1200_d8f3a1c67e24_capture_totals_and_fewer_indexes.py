@@ -71,7 +71,16 @@ def _remove(row: str) -> str:
     """
 
 
+def _drop_totals() -> None:
+    for event in ("update", "delete", "insert"):
+        op.execute(f"DROP TRIGGER IF EXISTS tr_captures_total_{event}")
+    op.drop_table("capture_totals", if_exists=True)
+
+
 def upgrade() -> None:
+    # SQLite keeps each step as it finishes, so an upgrade that was stopped, or that met a locked
+    # database, leaves some of this behind. Starting again from nothing lets it be run again.
+    _drop_totals()
     op.create_table(
         "capture_totals",
         sa.Column("camera_id", sa.String(length=64), nullable=False),
@@ -112,6 +121,7 @@ def upgrade() -> None:
         "ix_captures_camera_id_status_timestamp",
         "captures",
         ["camera_id", "status", "timestamp"],
+        if_not_exists=True,
     )
     for name, table, _columns in _DROPPED:
         op.drop_index(name, table_name=table, if_exists=True)
@@ -119,8 +129,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for name, table, columns in _DROPPED:
-        op.create_index(name, table, list(columns))
-    op.drop_index("ix_captures_camera_id_status_timestamp", table_name="captures")
-    for event in ("update", "delete", "insert"):
-        op.execute(f"DROP TRIGGER tr_captures_total_{event}")
-    op.drop_table("capture_totals")
+        op.create_index(name, table, list(columns), if_not_exists=True)
+    op.drop_index(
+        "ix_captures_camera_id_status_timestamp", table_name="captures", if_exists=True
+    )
+    _drop_totals()

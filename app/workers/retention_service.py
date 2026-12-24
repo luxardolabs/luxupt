@@ -7,6 +7,8 @@ during a removal of any size. It can stop at any point: what is left is removed 
 import asyncio
 import logging
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 from app.core import config
 from app.db.database import get_db_context
@@ -34,22 +36,36 @@ async def count_older(before: date) -> PruneCounts:
         return await RetentionCoreService(db).older_than(before)
 
 
+def _delete_files(captures: list[dict[str, Any]]) -> str | None:
+    """Delete these captures' images and thumbnails. Returns one image that is still there."""
+    delete_capture_files(captures)
+    paths = (c["file_path"] for c in captures if c["file_path"])
+    return next((path for path in paths if Path(path).exists()), None)
+
+
 async def prune_captures(before: date) -> PruneCounts:
-    """Remove the captures of every day earlier than `before`: rows, images and thumbnails."""
+    """Remove the captures of every day earlier than `before`: rows, images and thumbnails.
+
+    A batch's files go before its rows. Stopped between the two, it leaves rows without an image,
+    which the next run removes; the other way round, nothing would name the files that are left.
+    """
     removed = PruneCounts(before=before)
     batches = 0
     while True:
-        async with get_db_context() as db:
+        async with get_db_context(read_only=True) as db:
             retention = RetentionCoreService(db)
-            # Asked in the transaction that deletes, so a job started meanwhile keeps its images.
             if await retention.has_active_job(before):
                 raise PruneRefusedError(
                     f"a timelapse of a day before {before} is waiting or being made"
                 )
-            files = await retention.delete_captures(before, BATCH_ROWS)
+            files = await retention.oldest_captures(before, BATCH_ROWS)
         if not files:
             return removed
-        await asyncio.to_thread(delete_capture_files, files)
+        kept = await asyncio.to_thread(_delete_files, files)
+        if kept is not None:
+            raise PruneRefusedError(f"{kept} could not be deleted")
+        async with get_db_context() as db:
+            await RetentionCoreService(db).delete_captures(files)
         async with get_db_context() as db:
             await RetentionCoreService(db).reclaim_space()
         removed.captures += len(files)
@@ -78,7 +94,10 @@ async def prune_activities(before: date) -> PruneCounts:
 
 
 class RetentionService:
-    """Applies CAPTURE_RETENTION_DAYS and ACTIVITY_RETENTION_DAYS once a day."""
+    """Applies CAPTURE_RETENTION_DAYS and ACTIVITY_RETENTION_DAYS once a day.
+
+    A capture the nightly timelapse has still to be made from is kept, however old it is.
+    """
 
     def __init__(self) -> None:
         """Start with nothing done today."""
@@ -128,8 +147,10 @@ class RetentionService:
                 extra={"removed": activities.activities},
             )
         if config.CAPTURE_RETENTION_DAYS:
+            async with get_db_context(read_only=True) as db:
+                needed = await RetentionCoreService(db).days_still_needed()
             captures = await prune_captures(
-                today - timedelta(days=config.CAPTURE_RETENTION_DAYS)
+                today - timedelta(days=max(config.CAPTURE_RETENTION_DAYS, needed))
             )
             logger.info("Old captures removed", extra={"removed": captures.captures})
         self._done_for = today

@@ -173,7 +173,7 @@ async def get_db_context(*, read_only: bool = False) -> AsyncIterator[AsyncSessi
     """The NON-request transaction owner: commits on clean exit, rolls back on exception.
 
     Pass `read_only=True` wherever the block only reads: it then takes no write lock, so it never
-    waits for a writer and never makes one wait. A write in such a block raises.
+    waits for a writer and never makes one wait. A flush or an INSERT, UPDATE or DELETE in such a block raises.
 
     The twin of get_db for code that has no request to hang off -- background jobs, the
     scheduler, the CLI. These are the ONLY two session owners; everything else (crud,
