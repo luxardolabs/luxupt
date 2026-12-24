@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 
+# Up to this share of a fetch's frames may fail before Protect counts as not answering.
+ERROR_SHARE = 0.1
+
 
 @dataclass
 class HistoricalFetchResult:
@@ -18,6 +21,13 @@ class HistoricalFetchResult:
     no_recording: int  # HTTP 404 — gap in Protect's recordings, not our fault
     errors: int  # auth, network, malformed responses
     elapsed_seconds: float
+
+    @property
+    def protect_failed(self) -> bool:
+        """Whether Protect stopped answering, rather than having no recording to give."""
+        return self.errors > self.frames_attempted * ERROR_SHARE or (
+            self.frames_succeeded == 0 and self.errors > 0
+        )
 
     @property
     def frames_failed(self) -> int:

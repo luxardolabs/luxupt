@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import config
 from app.crud import job_crud, scheduler_settings_crud, timelapse_crud
 from app.db.database import get_db_context
+from app.models.enum_model import HistoricalFailure, JobType
 from app.models.job_model import Job
 from app.schemas.job_schema import JobRead
 from app.services.core.historical_fetch_core_service import (
@@ -261,6 +262,19 @@ async def get_job_service(db: AsyncSession) -> JobCoreService:
 # =============================================================================
 
 
+# Jobs that ended while the database could not be written (a full disk): job_id -> error. Their
+# rows still say they are running.
+_unrecorded_failures: dict[str, str] = {}
+
+
+async def record_failures() -> None:
+    """Record the failed jobs that could not be recorded when they ended."""
+    for job_id, error in list(_unrecorded_failures.items()):
+        async with get_db_context() as db:
+            await job_crud.fail_job(db, job_id, error=error)
+        del _unrecorded_failures[job_id]
+
+
 class JobProcessor:
     """Handles background job processing for timelapse creation."""
 
@@ -387,8 +401,13 @@ class JobProcessor:
             try:
                 # Now mark job as running
                 async with get_db_context() as db:
-                    await job_crud.start_job(db, job_id)
+                    started = await job_crud.start_job(db, job_id)
                     await db.commit()
+                if started is None:
+                    logger.info(
+                        "Job was cancelled before its turn", extra={"job_id": job_id}
+                    )
+                    return
 
                 # HISTORICAL (single-day or combined-range): pull frames from Protect
                 # first, then fall through to assembly. The assembly branch picks the
@@ -401,12 +420,20 @@ class JobProcessor:
                     except HistoricalJobCanceled:
                         logger.info("Historical job canceled", extra={"job_id": job_id})
                         return
-                    if result.frames_succeeded == 0:
+                    if result.protect_failed or result.frames_succeeded == 0:
+                        # The images fetched so far stay for the next try
+                        why = (
+                            HistoricalFailure.PROTECT_FAILED
+                            if result.protect_failed
+                            else HistoricalFailure.NO_RECORDING
+                        )
                         async with get_db_context() as db:
                             await job_crud.fail_job(
                                 db,
                                 job_id,
-                                error=f"Fetched 0/{result.frames_attempted} frames from Protect",
+                                error=f"Fetched {result.frames_succeeded}/{result.frames_attempted} "
+                                f"frames from Protect ({result.errors} errors)",
+                                result_details={"reason": why},
                             )
                             await db.commit()
                         return
@@ -478,7 +505,7 @@ class JobProcessor:
 
                 if success:
                     if await self._finalize_successful_job(
-                        job_id, camera, date_obj, interval
+                        job_id, camera, date_obj, interval, timelapse_service
                     ):
                         await timelapse_service.delete_spent_images()
                 else:
@@ -499,21 +526,27 @@ class JobProcessor:
                         await job_crud.fail_job(db, job_id, error=error_msg)
                         await db.commit()
                 except Exception as db_err:
+                    _unrecorded_failures[job_id] = error_msg
                     logger.exception(
-                        "Failed to mark job as failed in database (ghost job may remain as 'running')",
+                        "Could not record the job as failed; recording it before the next nightly run",
                         extra={"job_id": job_id, "error_type": type(db_err).__name__},
                     )
 
     async def _finalize_successful_job(
-        self, job_id: str, camera: str, date_obj: datetime, interval: int
+        self,
+        job_id: str,
+        camera_safe_name: str,
+        date_obj: datetime,
+        interval: int,
+        timelapse_service: TimelapseService,
     ) -> bool:
         """Finalize a successful job - probe metadata, generate thumbnail, save to DB.
 
         False when the video turned out to be corrupt, and the job failed.
 
         Filename layout depends on job_type:
-          live_daily / historical:   {camera}_{YYYYMMDD}_{interval}s.mp4
-          historical_combined:       {camera}_{YYYYMMDD}_to_{YYYYMMDD}_{interval}s.mp4
+          live_daily / historical:   {camera_safe_name}_{YYYYMMDD}_{interval}s.mp4
+          historical_combined:       {camera_safe_name}_{YYYYMMDD}_to_{YYYYMMDD}_{interval}s.mp4
         """
         # Pull the job upfront so we can branch on job_type
         async with get_db_context(read_only=True) as db:
@@ -531,25 +564,26 @@ class JobProcessor:
             month = f"{start_d.month:02d}"
             # Include job_id prefix so concurrent jobs with the same range produce different files
             job_short = job.job_id[:8] if job.job_id else "x"
-            output_filename = f"{camera}_{start_d.strftime('%Y%m%d')}_to_{end_d.strftime('%Y%m%d')}_{interval}s_{job_short}.mp4"
+            output_filename = f"{camera_safe_name}_{start_d.strftime('%Y%m%d')}_to_{end_d.strftime('%Y%m%d')}_{interval}s_{job_short}.mp4"
         else:
             year = f"{date_obj.year:04d}"
             month = f"{date_obj.month:02d}"
             output_filename = (
-                f"{camera}_{year}{month}{date_obj.day:02d}_{interval}s.mp4"
+                f"{camera_safe_name}_{year}{month}{date_obj.day:02d}_{interval}s.mp4"
             )
         output_path = (
             config.VIDEO_OUTPUT_PATH
             / year
             / month
-            / camera
+            / camera_safe_name
             / f"{interval}s"
             / output_filename
         )
 
+        checked_path = timelapse_service.video_to_check(output_path)
         # Single async check for existence + size (one thread dispatch instead of 5+ blocking calls)
         output_exists, file_size_raw = await async_fs.file_exists_and_size(
-            str(output_path)
+            str(checked_path)
         )
         file_size = file_size_raw if output_exists else None
 
@@ -574,28 +608,28 @@ class JobProcessor:
                 resolution,
                 frame_count,
             ) = await ffmpeg.probe_video_metadata(
-                output_path, frame_rate, probe_timeout
+                checked_path, frame_rate, probe_timeout
             )
 
             # Decode-validation: ffprobe only reads container headers. To catch corrupted
             # encoded streams (e.g. from a concurrent write collision), actually decode
             # the file to null and look for errors on stderr.
-            decode_ok = await self._validate_decodable(output_path, probe_timeout)
+            decode_ok = await self._validate_decodable(checked_path, probe_timeout)
             if not decode_ok:
                 logger.error(
                     "Output file failed decode validation; failing job",
-                    extra={"job_id": job_id, "output": str(output_path)},
+                    extra={"job_id": job_id, "output": str(checked_path)},
                 )
                 # Delete the corrupt file and any partial thumbnail. Best-effort: a failure
                 # here must not mask the decode failure being reported, but it is logged --
                 # a leftover corrupt file is worth knowing about.
                 try:
-                    await async_fs.path_unlink(output_path, missing_ok=True)
+                    await async_fs.path_unlink(checked_path, missing_ok=True)
                 except OSError as unlink_error:
                     logger.warning(
                         "Could not delete corrupt output file",
                         extra={
-                            "output": str(output_path),
+                            "output": str(checked_path),
                             "error_type": type(unlink_error).__name__,
                         },
                         exc_info=True,
@@ -608,6 +642,8 @@ class JobProcessor:
                     )
                     await db.commit()
                 return False
+
+            await timelapse_service.publish()
 
             # Generate thumbnail
             thumbnail_path = await ffmpeg.generate_thumbnail(
@@ -627,11 +663,18 @@ class JobProcessor:
                 total_frames=frame_count if frame_count > 0 else None,
             )
 
+            if job is None or job.job_type != JobType.HISTORICAL_COMBINED:
+                await timelapse_crud.delete_day_video(
+                    db,
+                    camera_safe_name=camera_safe_name,
+                    day=date_obj.date(),
+                    interval=interval,
+                )
             await timelapse_crud.create_from_dict(
                 db,
                 data={
                     "camera_id": camera_id or "",
-                    "camera_safe_name": camera,
+                    "camera_safe_name": camera_safe_name,
                     "timelapse_date": date_obj.date(),
                     # For combined-range jobs, record the last day too so the browser
                     # can render the date span instead of pinning it to start_date.
@@ -660,7 +703,7 @@ class JobProcessor:
         logger.info(
             "Created timelapse record",
             extra={
-                "camera": camera,
+                "camera": camera_safe_name,
                 "date": date_obj.isoformat(),
                 "interval": interval,
             },

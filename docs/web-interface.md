@@ -389,6 +389,8 @@ If LuxUPT is not running at the run time, is restarted before the videos are fin
 
 - It is made as soon as LuxUPT can, the oldest missed night first. While Protect does not answer, it is tried again every 15 minutes.
 - A camera whose video fails is tried 4 times, 15 minutes apart, and then given up. The activity log says so.
+- With **Recordings** as the source, a fetch in which Protect failed on more than 1 frame in 10 makes no video and is tried again. The images it got stay on disk. A camera Protect has no recordings of is not tried again.
+- Cancelling one of the night's jobs is final: that video is not made up.
 - With **Captured** as the source, a missed night is made from the images that are still there, so it does not need Protect. A day without images gets no video.
 - A video already finished for that night is left as it is.
 - Only the last 31 nights are made up. Leaving the scheduler off over a run time gives up the nights not made by the time you turn it on again.

@@ -1,6 +1,6 @@
 """Settings service for unified settings management."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -27,8 +27,8 @@ from app.services.core._protect_calls_durable import (
     read_protect_credentials,
     read_scheduler_settings,
 )
-from app.utils.nightly_schedule import due_runs
-from app.utils.timezones import business_day, start_of_business_day
+from app.utils.nightly_schedule import due_runs, run_on
+from app.utils.timezones import business_day
 
 
 class ProtectHostChangeError(ValueError):
@@ -85,8 +85,8 @@ def _nights_after_a_change(
     """What a change to the schedule means for the nights already due.
 
     Turned off for a night or longer, the nights up to turning it on are given up; off and on again
-    between two runs changes nothing. A new run time never makes a night again that today's run
-    has made, unless it is still to come today, and does not report one as missed.
+    between two runs changes nothing. A new run time never makes a night again, unless it is still
+    to come today, and a night it makes due at once is not reported as missed.
     """
     now = datetime.now(UTC)
     enabled = changes.get("enabled", stored.enabled)
@@ -102,14 +102,18 @@ def _nights_after_a_change(
 
     settled = stored.settled_until
     run_time = changes.get("run_time", stored.run_time)
-    if (
-        run_time == stored.run_time
-        or settled is None
-        or due_runs(stored.run_time, settled, now)
-    ):
+    if run_time == stored.run_time or settled is None:
         return {}
-    ran_today = due_runs(stored.run_time, start_of_business_day(business_day(now)), now)
-    return {"settled_until": now} if ran_today else {"reported_until": now}
+    last_day = business_day(settled)
+    if run_on(last_day, stored.run_time) > settled:
+        last_day -= timedelta(days=1)
+    if last_day == business_day(now):
+        return {"settled_until": now}
+    # The new time on the day of the last run dealt with is dealt with too
+    kept = {"settled_until": max(settled, run_on(last_day, run_time))}
+    if due_runs(stored.run_time, settled, now):
+        return kept
+    return kept | {"reported_until": now}
 
 
 class SettingsCoreService:

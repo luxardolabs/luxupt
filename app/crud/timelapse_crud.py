@@ -2,17 +2,31 @@
 
 from datetime import date
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core import config
 from app.crud.base_crud import CRUDBase
+from app.models.enum_model import TimelapseStatus
 from app.models.timelapse_model import Timelapse
 from app.schemas.timelapse_schema import (
     TimelapseCreate,
     TimelapseStats,
     TimelapseUpdate,
 )
+
+
+def _day_video(
+    camera_safe_name: str, day: date, interval: int
+) -> tuple[ColumnElement[bool], ...]:
+    """One camera's own video of one day, never a combined range's."""
+    return (
+        Timelapse.camera_safe_name == camera_safe_name,
+        Timelapse.timelapse_date == day,
+        Timelapse.interval == interval,
+        Timelapse.end_date.is_(None),
+    )
 
 
 class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
@@ -90,6 +104,28 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
             )
         )
         return result.scalar_one_or_none()
+
+    async def has_day_video(
+        self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
+    ) -> bool:
+        """Whether a day's video of this camera is recorded as completed."""
+        result = await db.execute(
+            select(Timelapse.id)
+            .where(
+                *_day_video(camera_safe_name, day, interval),
+                Timelapse.status == TimelapseStatus.COMPLETED,
+            )
+            .limit(1)
+        )
+        return result.first() is not None
+
+    async def delete_day_video(
+        self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
+    ) -> None:
+        """Delete the record of a day's video, which its file name allows only one of."""
+        await db.execute(
+            delete(Timelapse).where(*_day_video(camera_safe_name, day, interval))
+        )
 
     async def get_latest_by_camera(
         self,

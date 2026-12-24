@@ -2,7 +2,7 @@
 deletes every frame and failed fetch it made.
 
 The real HistoricalFetchCoreService runs against a fake Protect client (the HTTP boundary);
-every 4th snapshot fails.
+it has no recording of every 4th.
 """
 
 import asyncio
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.services.core.historical_fetch_core_service as fetch_mod
 import app.services.core.job_core_service as job_mod
+from app.clients.protect_client import ProtectRequestError
 from app.core import config
 from app.crud import scheduler_settings_crud
 from app.models.camera_model import Camera
@@ -36,7 +37,7 @@ PLAIN = date(2026, 3, 1)
 
 
 class _Protect:
-    """Fake Protect: records each requested instant; every 4th snapshot fails."""
+    """Fake Protect: records each requested instant; it has no recording of every 4th."""
 
     requested: list[datetime] = []
 
@@ -57,7 +58,7 @@ class _Protect:
     async def historical_snapshot(self, _camera_id: str, ts: datetime) -> bytes:
         _Protect.requested.append(ts)
         if len(_Protect.requested) % 4 == 1:
-            raise RuntimeError("snapshot failed")
+            raise ProtectRequestError("HTTP 404: Recording not found")
         return b"img"
 
 

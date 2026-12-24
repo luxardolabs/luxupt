@@ -319,12 +319,9 @@ async def test_a_restart_while_images_are_deleted_does_not_replace_the_video(
     )
     encoder.hang_in_check = True
     await _cut_off(encoder.waiting)
-    (video,) = config.VIDEO_OUTPUT_PATH.rglob("*.mp4")
-    assert video.read_text() == f"{FRAMES} frames"
-
     encoder.hang_in_check = False
     await _all_ticks(await _start_again())
-    assert video.read_text() == f"{FRAMES} frames"
+    assert await _videos(durable_db) == [(_day(1), f"{FRAMES} frames")]
 
 
 @pytest.mark.parametrize("recreate", [True, False], ids=["control", "no-recreate"])

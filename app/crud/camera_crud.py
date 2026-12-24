@@ -34,8 +34,16 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         return result.scalar_one_or_none()
 
     async def get_by_safe_name(self, db: AsyncSession, safe_name: str) -> Camera | None:
-        """Get a camera by its safe name."""
-        result = await db.execute(select(Camera).where(Camera.safe_name == safe_name))
+        """Get a camera by its safe name; the connected or newest of two that share it.
+
+        A camera replaced by another of the same name leaves its own row behind.
+        """
+        result = await db.execute(
+            select(Camera)
+            .where(Camera.safe_name == safe_name)
+            .order_by(Camera.is_connected.desc(), Camera.id.desc())
+            .limit(1)
+        )
         return result.scalar_one_or_none()
 
     async def get_by_camera_ids(

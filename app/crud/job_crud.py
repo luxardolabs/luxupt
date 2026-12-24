@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
@@ -140,19 +140,18 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         return job
 
     async def start_job(self, db: AsyncSession, job_id: str) -> Job | None:
-        """Mark a job as started."""
-        job = await self.get_by_job_id(db, job_id)
-        if not job:
-            return None
-
-        job.status = JobStatus.RUNNING
-        job.started_at = datetime.now(UTC)
-        job.message = "Processing..."
-
-        db.add(job)
-        await db.flush()
-        await db.refresh(job)
-        return job
+        """Mark a waiting job as started; None when it was cancelled or deleted meanwhile."""
+        result = await db.execute(
+            update(Job)
+            .where(Job.job_id == job_id, Job.status == JobStatus.PENDING)
+            .values(
+                status=JobStatus.RUNNING,
+                started_at=datetime.now(UTC),
+                message="Processing...",
+            )
+            .returning(Job)
+        )
+        return result.scalar_one_or_none()
 
     async def update_progress(
         self,
@@ -220,28 +219,37 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         job_id: str,
         *,
         error: str,
+        result_details: dict[str, Any] | None = None,
     ) -> Job | None:
-        """Mark a job as failed."""
-        job = await self.get_by_job_id(db, job_id)
-        if not job:
-            return None
-
-        job.status = JobStatus.FAILED
-        job.completed_at = datetime.now(UTC)
-        job.pid = None  # Clear PID on failure
-        # Only set message to "Failed" if no error message was already set
-        if (
-            not job.message
-            or job.message.startswith("Encoding:")
-            or job.message == "Processing..."
-        ):
-            job.message = error  # Use the error as the message
-        job.error = error
-
-        db.add(job)
-        await db.flush()
-        await db.refresh(job)
-        return job
+        """Mark a waiting or running job as failed; one that has ended stays as it ended."""
+        result = await db.execute(
+            update(Job)
+            .where(
+                Job.job_id == job_id,
+                Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+            )
+            .values(
+                status=JobStatus.FAILED,
+                completed_at=datetime.now(UTC),
+                pid=None,
+                error=error,
+                result_details=result_details,
+                # A message that already explains the failure is kept
+                message=case(
+                    (
+                        or_(
+                            func.coalesce(Job.message, "") == "",
+                            Job.message.startswith("Encoding:"),
+                            Job.message == "Processing...",
+                        ),
+                        error,
+                    ),
+                    else_=Job.message,
+                ),
+            )
+            .returning(Job)
+        )
+        return result.scalar_one_or_none()
 
     async def cancel_job(self, db: AsyncSession, job_id: str) -> Job | None:
         """Cancel a pending or running job.

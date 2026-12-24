@@ -5,7 +5,7 @@ app = "app"
 [enums]
 declared = [
   "ActivityType", "CaptureMethod", "CaptureStatus",
-  "ClipEventStatus", "ClipStatus", "HealthStatus", "JobStatus", "JobType", "ScheduleSource", "TimelapseStatus",
+  "ClipEventStatus", "ClipStatus", "HealthStatus", "HistoricalFailure", "JobStatus", "JobType", "ScheduleSource", "TimelapseStatus",
 ]
 
 [allowlist]

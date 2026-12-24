@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 from app.core import config
-from app.crud import camera_crud, job_crud, timelapse_crud
+from app.crud import job_crud, timelapse_crud
 from app.db import maintenance as db_maintenance
 from app.db.database import get_db_context
 from app.services.core.capture_cleanup_core_service import CaptureCleanupCoreService
@@ -175,6 +175,9 @@ class TimelapseService:
         # (camera, interval, day, files, first timestamp, last timestamp)
         self._spent_images: list[tuple[str, int, date, list[Path], int, int]] = []
 
+        # The encoded video and the name it gets once it is checked
+        self._unpublished: tuple[Path, Path] | None = None
+
         # Map job_key to job_id for scheduler-initiated jobs
         self._job_key_to_id: dict[str, str] = {}
 
@@ -274,45 +277,24 @@ class TimelapseService:
         output_filename = f"{camera_safe_name}_{year}{month}{day}_{interval}s.mp4"
         output_path = videos_path / output_filename
 
-        # Check if a completed timelapse record exists in the database
-        async with get_db_context() as db:
-            # Resolve safe_name -> camera_id (UUID) first: the column holds the UUID, so
-            # querying it with a safe name silently matched nothing and the "already exists"
-            # check never fired. Same resolution the cleanup path above already does.
-            camera_obj = await camera_crud.get_by_safe_name(db, camera_safe_name)
-            existing = await timelapse_crud.get_by_camera_date_interval(
-                db,
-                camera_id=camera_obj.camera_id if camera_obj else "",
-                timelapse_date=target_date.date(),
-                interval=interval,
-            )
-            if existing and existing.status == "completed":
-                if recreate_existing:
-                    logger.debug(
-                        "Recreating existing timelapse",
-                        extra={
-                            "camera": camera_safe_name,
-                            "interval": interval,
-                            "timelapse_id": existing.id,
-                        },
-                    )
-                else:
-                    logger.debug(
-                        "Timelapse already exists in database, skipping",
-                        extra={"camera": camera_safe_name, "interval": interval},
-                    )
-                    return "exists"  # Distinct from None (no images) and True (created)
+        if not recreate_existing:
+            async with get_db_context(read_only=True) as db:
+                recorded = await timelapse_crud.has_day_video(
+                    db,
+                    camera_safe_name=camera_safe_name,
+                    day=target_date.date(),
+                    interval=interval,
+                )
+            # A file without a record is one from before the records
+            if recorded or await async_fs.path_exists(output_path):
+                logger.debug(
+                    "Timelapse already exists, skipping",
+                    extra={"camera": camera_safe_name, "interval": interval},
+                )
+                return "exists"  # Distinct from None (no images) and True (created)
 
-        # Also check if file exists but no DB record (legacy/orphaned files)
-        if not recreate_existing and await async_fs.path_exists(output_path):
-            logger.debug(
-                "Timelapse file exists (no DB record), skipping",
-                extra={"camera": camera_safe_name, "interval": interval},
-            )
-            return "exists"
-
-        # Encoded beside the final name: an encode that is cut off or fails leaves neither a
-        # truncated video under it nor a finished one deleted
+        # Encoded beside the final name: an encode that is cut off, fails or turns out corrupt
+        # leaves neither a bad video under it nor a finished one deleted
         partial_path = _partial(output_path)
         success = await self._create_video(
             images_path,
@@ -324,10 +306,7 @@ class TimelapseService:
             job_id=job_id,
         )
         if success:
-            await async_fs.path_replace(partial_path, output_path)
-            if existing:
-                async with get_db_context() as db:
-                    await timelapse_crud.delete(db, id=existing.id)
+            self._unpublished = (partial_path, output_path)
 
         if success and not keep_images:
             capture_date = target_date.date()
@@ -385,6 +364,16 @@ class TimelapseService:
             if path.stem.startswith(prefix) and digits.isascii() and digits.isdigit():
                 frames.append((int(digits), str(path)))
         return frames
+
+    def video_to_check(self, output_path: Path) -> Path:
+        """The file to check before it is published: the new encode, or the video there was."""
+        return self._unpublished[0] if self._unpublished else output_path
+
+    async def publish(self) -> None:
+        """Give the checked video its final name, over the one it replaces."""
+        if self._unpublished:
+            await async_fs.path_replace(*self._unpublished)
+            self._unpublished = None
 
     async def delete_spent_images(self) -> None:
         """Delete the images the video was built from, once it is checked and recorded.
@@ -802,7 +791,7 @@ class TimelapseService:
             frame_files=all_frames,
         )
         if success:
-            await async_fs.path_replace(partial_path, output_path)
+            self._unpublished = (partial_path, output_path)
 
         if success and not keep_images:
             # Every day of the range, frames or not: a day whose fetch failed still has

@@ -87,6 +87,13 @@ class JobStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class HistoricalFailure(StrEnum):
+    """Why a recordings job could not get its images: a job row's `result_details["reason"]`."""
+
+    PROTECT_FAILED = "protect_failed"  # Protect did not answer, or refused the login
+    NO_RECORDING = "no_recording"  # Protect answered that it has none
+
+
 class ClipEventStatus(StrEnum):
     """Lifecycle of a trigger's window: open for repeat triggers, then handed to export."""
 

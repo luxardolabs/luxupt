@@ -22,6 +22,7 @@ from app.crud import fetch_settings_crud, job_crud, scheduler_settings_crud
 from app.models.capture_model import Capture
 from app.models.enum_model import CaptureMethod, CaptureStatus
 from app.models.job_model import Job
+from app.schemas.historical_fetch_schema import HistoricalFetchResult
 from app.services.core.job_core_service import JobCoreService, JobProcessor
 from app.workers.timelapse_service import TimelapseService
 
@@ -86,7 +87,7 @@ class _Fetch:
     """Stands in for the Protect fetch: the frames are already in the day folders."""
 
     async def run_historical_job(self, _job_id: str) -> object:
-        return types.SimpleNamespace(frames_succeeded=1, frames_attempted=1)
+        return HistoricalFetchResult(1, 1, 0, 0, 0.0)
 
 
 @pytest.fixture
