@@ -40,6 +40,22 @@ _DROPPED: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("ix_activities_camera_id", "activities", ("camera_id",)),
 )
 
+_NEW = "ix_captures_camera_id_status_timestamp"
+
+# Every index the queries use. A database made before the migrations may lack some of them.
+_USED: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (_NEW, "captures", ("camera_id", "status", "timestamp")),
+    ("ix_captures_camera_db_id", "captures", ("camera_db_id",)),
+    ("ix_captures_camera_id_date", "captures", ("camera_id", "capture_date")),
+    ("ix_captures_camera_timestamp", "captures", ("camera_safe_name", "timestamp")),
+    ("ix_captures_date_interval", "captures", ("capture_date", "interval")),
+    ("ix_captures_status_timestamp_id", "captures", ("status", "timestamp", "id")),
+    ("ix_captures_timestamp", "captures", ("timestamp",)),
+    ("ix_activities_camera_timestamp", "activities", ("camera_id", "timestamp")),
+    ("ix_activities_timestamp", "activities", ("timestamp",)),
+    ("ix_activities_type_timestamp", "activities", ("activity_type", "timestamp")),
+)
+
 
 def _add(row: str) -> str:
     """Count one capture (`NEW`) in its total."""
@@ -117,12 +133,8 @@ def upgrade() -> None:
         f"CREATE TRIGGER tr_captures_total_update AFTER UPDATE OF {_KEY}, file_size, timestamp "
         f"ON captures BEGIN {_remove('OLD')} {_add('NEW')} END"
     )
-    op.create_index(
-        "ix_captures_camera_id_status_timestamp",
-        "captures",
-        ["camera_id", "status", "timestamp"],
-        if_not_exists=True,
-    )
+    for name, table, columns in _USED:
+        op.create_index(name, table, list(columns), if_not_exists=True)
     for name, table, _columns in _DROPPED:
         op.drop_index(name, table_name=table, if_exists=True)
 
@@ -130,7 +142,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     for name, table, columns in _DROPPED:
         op.create_index(name, table, list(columns), if_not_exists=True)
-    op.drop_index(
-        "ix_captures_camera_id_status_timestamp", table_name="captures", if_exists=True
-    )
+    op.drop_index(_NEW, table_name="captures", if_exists=True)
     _drop_totals()

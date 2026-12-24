@@ -7,6 +7,8 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 
+from app.models import Activity, Capture
+
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
 BEFORE = "c5a1e7d93b48"
 REVISION = "d8f3a1c67e24"
@@ -27,6 +29,23 @@ def _config(db_file: Path) -> Config:
     cfg.set_main_option("script_location", str(APP_DIR / "db" / "migrations"))
     cfg.set_main_option("sqlalchemy.url", f"sqlite+aiosqlite:///{db_file}")
     return cfg
+
+
+def test_a_database_that_lacks_indexes_gets_every_one_the_models_name(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "timelapse.db"
+    cfg = _config(db_file)
+    command.upgrade(cfg, BEFORE)
+    with closing(sqlite3.connect(db_file)) as conn, conn:
+        for name in _objects(conn):
+            conn.execute(f"DROP INDEX {name}")
+
+    command.upgrade(cfg, REVISION)
+
+    named = {i.name for model in (Capture, Activity) for i in model.__table__.indexes}
+    with closing(sqlite3.connect(db_file)) as conn:
+        assert {n for n in _objects(conn) if n.startswith("ix_")} == named
 
 
 def test_an_upgrade_that_was_stopped_can_be_run_again(tmp_path: Path) -> None:
