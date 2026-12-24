@@ -87,7 +87,7 @@ def upgrade() -> None:
         sa.Column("camera_safe_name", sa.String(length=255), nullable=False),
         sa.Column("capture_date", sa.Date(), nullable=False),
         sa.Column("interval", sa.Integer(), autoincrement=False, nullable=False),
-        sa.Column("status", sa.String(length=20), nullable=False),
+        sa.Column("status", sa.String(length=32), nullable=False),
         sa.Column("captures", sa.Integer(), nullable=False),
         sa.Column("file_size", sa.BigInteger(), nullable=False),
         sa.Column("timestamp_sum", sa.BigInteger(), nullable=False),
