@@ -4,6 +4,7 @@ SQLite commits each ALTER on its own. A container killed, or a lock taken, betwe
 revision's record leaves the column changed and the revision as it was.
 """
 
+import shutil
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -16,11 +17,12 @@ from sqlalchemy.engine import Engine
 
 from tests.migrations.test_capture_totals_migration import _config
 
-STEPS = [
-    ("c9e2f7a4b6d1", "f4b8d2a6c913"),
-    ("f4b8d2a6c913", "b6e3a9d05f72"),
-    ("b6e3a9d05f72", "a7c1e5d92b48"),
-]
+START = "e1b6d4f7a902"
+BEFORE_DROP = "b6e3a9d05f72"
+END = "a7c1e5d92b48"
+RECORD = "UPDATE alembic_version"
+# Between START and END: 11 columns change, and 4 revisions are recorded
+STOPS = [("ALTER TABLE", n) for n in range(11)] + [(RECORD, n) for n in range(4)]
 
 
 class _StoppedError(Exception):
@@ -47,55 +49,91 @@ def _stopped_at(prefix: str, skip: int = 0) -> Iterator[None]:
         event.remove(Engine, "before_cursor_execute", stop)
 
 
-def _state(db_file: Path) -> tuple[str, dict[str, list[tuple[object, ...]]]]:
-    """The recorded revision, and each column's type, NOT NULL and default."""
+def _state(db_file: Path) -> tuple[object, ...]:
+    """The revision, every object's SQL, the columns in order, and the stored cameras."""
     with closing(sqlite3.connect(db_file)) as conn:
-        revision = conn.execute("SELECT version_num FROM alembic_version").fetchone()
-        return str(revision[0]), {
-            table: sorted(
-                row[1:5] for row in conn.execute(f"PRAGMA table_info({table})")
+        return tuple(
+            conn.execute(statement).fetchall()
+            for statement in (
+                "SELECT version_num FROM alembic_version",
+                "SELECT type, name, sql FROM sqlite_master ORDER BY type, name",
+                "PRAGMA table_info(cameras)",
+                "PRAGMA table_info(fetch_settings)",
+                "SELECT * FROM cameras",
             )
-            for table in ("cameras", "fetch_settings")
+        )
+
+
+def _columns(db_file: Path) -> set[str]:
+    with closing(sqlite3.connect(db_file)) as conn:
+        return {row[1] for row in conn.execute("PRAGMA table_info(cameras)")}
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """Databases holding one camera, never stopped: at START, taken to END, and brought back."""
+    folder = tmp_path_factory.mktemp("built")
+    paths = {name: folder / f"{name}.db" for name in ("start", "end", "back")}
+    command.upgrade(_config(paths["start"]), START)
+    with closing(sqlite3.connect(paths["start"])) as conn, conn:
+        needed = {
+            row[1]: "1"
+            for row in conn.execute("PRAGMA table_info(cameras)")
+            if row[3] and row[4] is None and not row[5]
         }
+        conn.execute(
+            f"INSERT INTO cameras ({', '.join(needed)}) "
+            f"VALUES ({', '.join('?' * len(needed))})",
+            list(needed.values()),
+        )
+    shutil.copy(paths["start"], paths["end"])
+    command.upgrade(_config(paths["end"]), END)
+    shutil.copy(paths["end"], paths["back"])
+    command.downgrade(_config(paths["back"]), START)
+    return paths
 
 
-@pytest.mark.parametrize(("before", "after"), STEPS)
-@pytest.mark.parametrize("statement", ["UPDATE alembic_version", "ALTER TABLE"])
-def test_a_stopped_upgrade_and_downgrade_run_again(
-    tmp_path: Path, before: str, after: str, statement: str
+@pytest.mark.parametrize(("statement", "skip"), STOPS)
+def test_an_upgrade_stopped_anywhere_runs_again(
+    tmp_path: Path, built: dict[str, Path], statement: str, skip: int
 ) -> None:
-    clean = tmp_path / "clean.db"
-    command.upgrade(_config(clean), before)
-    old = _state(clean)
-    command.upgrade(_config(clean), after)
-    new = _state(clean)
-    db_file = tmp_path / "stopped.db"
-    cfg = _config(db_file)
-    command.upgrade(cfg, before)
+    db_file = Path(shutil.copy(built["start"], tmp_path / "stopped.db"))
 
-    with _stopped_at(statement):
-        command.upgrade(cfg, after)
-    assert _state(db_file)[0] == before
-    command.upgrade(cfg, after)
-    assert _state(db_file) == new
+    with _stopped_at(statement, skip):
+        command.upgrade(_config(db_file), END)
+    assert _state(db_file) != _state(built["end"])
+    command.upgrade(_config(db_file), END)
 
-    with _stopped_at(statement):
-        command.downgrade(cfg, before)
-    assert _state(db_file)[0] == after
-    command.downgrade(cfg, before)
-    assert _state(db_file) == old
+    assert _state(db_file) == _state(built["end"])
 
 
-def test_an_upgrade_stopped_halfway_through_its_columns_runs_again(
-    tmp_path: Path,
+@pytest.mark.parametrize(("statement", "skip"), STOPS)
+def test_a_downgrade_stopped_anywhere_runs_again(
+    tmp_path: Path, built: dict[str, Path], statement: str, skip: int
 ) -> None:
-    db_file = tmp_path / "timelapse.db"
+    db_file = Path(shutil.copy(built["end"], tmp_path / "stopped.db"))
+
+    with _stopped_at(statement, skip):
+        command.downgrade(_config(db_file), START)
+    assert _state(db_file) != _state(built["back"])
+    command.downgrade(_config(db_file), START)
+
+    assert _state(db_file) == _state(built["back"])
+
+
+@pytest.mark.parametrize("target", [BEFORE_DROP, START])
+def test_a_rollback_after_a_stopped_upgrade_works_once_that_is_finished(
+    tmp_path: Path, built: dict[str, Path], target: str
+) -> None:
+    """Finish the upgrade, then downgrade: every older version still names the column."""
+    db_file = Path(shutil.copy(built["start"], tmp_path / "timelapse.db"))
     cfg = _config(db_file)
-    command.upgrade(cfg, "f4b8d2a6c913")
+    command.upgrade(cfg, BEFORE_DROP)
+    with _stopped_at(RECORD):
+        command.upgrade(cfg, END)
+    assert "last_capture_at" not in _columns(db_file)
 
-    with _stopped_at("ALTER TABLE", 3):
-        command.upgrade(cfg, "b6e3a9d05f72")
-    command.upgrade(cfg, "b6e3a9d05f72")
+    command.upgrade(cfg, END)
+    command.downgrade(cfg, target)
 
-    names = [column[0] for column in _state(db_file)[1]["cameras"]]
-    assert {"capture_times", "capture_start", "minutes_after_sunset"} <= set(names)
+    assert "last_capture_at" in _columns(db_file)
