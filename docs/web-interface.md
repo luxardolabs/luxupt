@@ -127,7 +127,7 @@ Access via the **Capture Settings** button on the Cameras page. Configures globa
 | **Username**       | A local Protect user, not a Ubiquiti SSO account. Needed for clips and for timelapses made from recordings.                                        | —       |
 | **Password**       | That user's password.                                                                                                                              | —       |
 | **Verify SSL**     | Enable to validate SSL certificates. **Disable** if using self-signed certificates (common with local UniFi installations).                        | Off     |
-| **Camera Refresh** | How often (in seconds) to check UniFi Protect for new or reconnected cameras. Lower values detect changes faster but increase API usage.           | 300s    |
+| **Camera Refresh** | How often (in seconds) to check UniFi Protect for new, renamed or removed cameras. While a camera is disconnected it is checked every 15 seconds.  | 300s    |
 
 A value set by an environment variable always wins, so its field is shown as set by the environment and cannot be edited here. To change it, change the variable and run `docker compose up -d`; to manage it here instead, remove the variable and do the same. The **Using ENV** badge means the Base URL and the API key both come from the environment.
 
@@ -234,9 +234,9 @@ Master toggle for this camera. When disabled:
 
 ### Danger Zone
 
-| Action            | What Happens                                                                                                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Delete Camera** | Removes the camera from LuxUPT's database. Images and videos on disk are NOT deleted. If the camera is still in UniFi Protect, it will be re-discovered on the next camera refresh. |
+| Action            | What Happens                                                                                                                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Delete Camera** | Removes the camera from LuxUPT's database. Images and videos on disk are NOT deleted. If the camera is still in UniFi Protect, it is added again on the next camera refresh, with capture on. To stop capturing from it, turn off **Camera Active** instead. |
 
 ______________________________________________________________________
 

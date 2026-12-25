@@ -113,12 +113,13 @@ class Camera:
     def from_api_response(cls, camera_data: dict[str, Any]) -> Camera:
         """Create Camera instance from API response data."""
         # Extract feature flags
-        feature_flags = camera_data.get("featureFlags", {})
+        feature_flags = camera_data.get("featureFlags") or {}
+        camera_id = camera_data["id"]
 
         return cls(
-            id=camera_data.get("id", ""),
-            name=camera_data.get("name", ""),
-            state=camera_data.get("state", ""),
+            id=camera_id,
+            name=camera_data.get("name") or camera_id,
+            state=camera_data.get("state") or "",
             mac=camera_data.get("mac", ""),
             model_key=camera_data.get("modelKey", "camera"),
             video_mode=camera_data.get("videoMode", "default"),
@@ -308,21 +309,37 @@ class CameraManager:
         try:
             url = f"{self.settings.base_url}/cameras"
 
-            response = await self.client.get(
-                url, headers=self.settings.get_json_headers()
-            )
+            # On the whole answer: the client's own limit is on each part of it.
+            async with asyncio.timeout(self.settings.request_timeout):
+                response = await self.client.get(
+                    url, headers=self.settings.get_json_headers()
+                )
             response.raise_for_status()
             cameras_data = _protect_json(response)
 
             # Convert API response to Camera objects
             all_cameras = [
-                Camera.from_api_response(cam_data) for cam_data in cameras_data
+                Camera.from_api_response(cam_data)
+                for cam_data in cameras_data
+                if cam_data.get("id")
             ]
+            if len(all_cameras) < len(cameras_data):
+                logger.warning(
+                    "Protect listed cameras without an id",
+                    extra={"count": len(cameras_data) - len(all_cameras)},
+                )
+            if not all_cameras and self.cameras:
+                # A console that is starting lists none: the ones it had are still there.
+                logger.warning("Protect listed no camera, keeping the earlier list")
+                return self.cameras
 
             self.cameras = all_cameras
             self.last_camera_refresh = now
 
-            logger.info(
+            logger.log(
+                logging.DEBUG
+                if len(all_cameras) == self._locked_total_cameras
+                else logging.INFO,
                 "Camera discovery complete",
                 extra={"camera_count": len(all_cameras)},
             )
@@ -387,7 +404,7 @@ class CameraManager:
 
                 # Log camera distribution information using LOCKED settings
                 if self._locked_use_distribution:
-                    logger.info(
+                    logger.debug(
                         "Camera distribution enabled",
                         extra={
                             "cameras": self._locked_total_cameras,
@@ -398,7 +415,7 @@ class CameraManager:
                         },
                     )
                 else:
-                    logger.info(
+                    logger.debug(
                         "Camera distribution disabled",
                         extra={"cameras": self._locked_total_cameras},
                     )
@@ -634,12 +651,21 @@ class CameraManager:
                     body += part
                     if len(body) > _MAX_PREVIEW_BYTES:
                         raise SnapshotError("the answer is too large for a picture")
-        except (TimeoutError, httpx.RequestError, httpx.InvalidURL) as e:
+        except (
+            TimeoutError,
+            httpx.RequestError,
+            httpx.InvalidURL,
+            UnicodeEncodeError,
+        ) as e:
             logger.warning(
                 "Preview got no answer",
                 extra={"camera": camera.name, "error_type": type(e).__name__},
                 exc_info=True,
             )
+            if isinstance(e, UnicodeEncodeError):
+                raise SnapshotError(
+                    "the saved API key has a character no key can have"
+                ) from e
             slow = isinstance(e, TimeoutError | httpx.TimeoutException)
             raise SnapshotError(
                 "UniFi Protect did not answer in time"

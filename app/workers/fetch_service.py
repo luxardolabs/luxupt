@@ -62,6 +62,8 @@ class FetchService:
 
         # When the camera list was last asked for (time.monotonic), whatever came back
         self._last_camera_sync = time.monotonic()
+        # Cameras first listed while not connected: what they can do is still to be asked
+        self._unprobed: set[str] = set()
 
         logger.info("FetchService initialized")
 
@@ -175,8 +177,6 @@ class FetchService:
         self._last_camera_sync = time.monotonic()
         try:
             cameras = await self.camera_manager.get_cameras(force_refresh=True)
-            logger.info("Syncing cameras to database...")
-
             async with get_db_context() as db:
                 new_cameras = []
                 for camera in cameras:
@@ -208,6 +208,7 @@ class FetchService:
                         camera_data["rtsp_quality"] = "high"
                         camera_data["enabled_intervals"] = [60]  # Default to 60s only
                         new_cameras.append(camera.name)
+                        self._unprobed.add(camera.id)
 
                     # Log a connectivity transition (only on change) to the activity feed
                     if (
@@ -247,7 +248,7 @@ class FetchService:
                         )
 
                 await db.commit()
-                logger.info(
+                logger.debug(
                     "Synced cameras to database", extra={"camera_count": len(cameras)}
                 )
 
@@ -263,8 +264,9 @@ class FetchService:
 
                 # Run capability detection for new connected cameras (parallel)
                 new_connected = [
-                    c for c in cameras if c.name in new_cameras and c.is_connected
+                    c for c in cameras if c.id in self._unprobed and c.is_connected
                 ]
+                self._unprobed -= {c.id for c in new_connected}
                 if new_connected:
                     logger.info(
                         "Running capability detection",
@@ -556,6 +558,20 @@ class FetchService:
 
         return results
 
+    async def _camera_refresh_is_due(self, interval: int) -> bool:
+        """Whether to look the cameras up now: on the setting, or while one is not connected.
+
+        Only cameras listed as connected are captured, so one that is waited for is asked about on
+        every check and not left out until the interval has passed.
+        """
+        if time.monotonic() - self._last_camera_sync >= interval:
+            return True
+        active = await self._load_camera_settings()
+        return any(
+            camera.id in active and not camera.is_connected
+            for camera in self.camera_manager.cameras
+        )
+
     async def _monitor_interval_changes(self) -> None:
         """Monitor for changes to global intervals and API settings, update tasks accordingly."""
         # `while True` + post-sleep check (not `while self.running`): another task flips
@@ -614,8 +630,9 @@ class FetchService:
                 elif (
                     cm_settings.base_url
                     and cm_settings.api_key
-                    and time.monotonic() - self._last_camera_sync
-                    >= cm_settings.camera_refresh_interval
+                    and await self._camera_refresh_is_due(
+                        cm_settings.camera_refresh_interval
+                    )
                 ):
                     # Here, not in a capture round: a slow console delays no capture.
                     await self._sync_cameras_to_db()

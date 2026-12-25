@@ -288,6 +288,19 @@ async def test_an_answer_that_trickles_in_ends_at_the_time_limit(
     assert time.monotonic() - started < 5
 
 
+async def test_a_key_with_an_impossible_character_says_so(
+    auth_client: AsyncClient, db: AsyncSession, camera: Camera, console: Console
+) -> None:
+    (await fetch_settings_crud.get_settings(db)).api_key = "ke\u200by"
+    await db.flush()
+    console(_answer(PICTURE))
+
+    response = await auth_client.get(_url(), headers=HX)
+
+    assert response.status_code == 200
+    assert "the saved API key has a character no key can have" in response.text
+
+
 async def test_a_link_on_another_site_uses_up_no_preview(
     auth_client: AsyncClient, camera: Camera, console: Console
 ) -> None:
