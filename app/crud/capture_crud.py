@@ -1,11 +1,11 @@
 """CRUD operations for Capture model."""
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import Integer, and_, case, delete, func, or_, select
+from sqlalchemy import Integer, and_, case, delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -13,6 +13,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core import config
 from app.crud.base_crud import CRUDBase
 from app.db.dml import execute_rowcount
+from app.db.types import UtcDateTime
 from app.models.capture_model import Capture
 from app.models.capture_total_model import CaptureTotal
 from app.models.enum_model import CaptureMethod, CaptureStatus
@@ -869,6 +870,7 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
                 Capture.interval,
                 Capture.timestamp,
                 Capture.file_path,
+                Capture.created_at,
             )
             .where(Capture.capture_date < before)
             .order_by(Capture.capture_date)
@@ -882,20 +884,33 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
                 "interval": row.interval,
                 "timestamp": row.timestamp,
                 "file_path": row.file_path,
+                "created_at": row.created_at,
             }
             for row in result
         ]
 
     async def delete_by_ids_before(
-        self, db: AsyncSession, ids: list[int], *, before: date
+        self,
+        db: AsyncSession,
+        ids: list[int],
+        *,
+        before: date,
+        created_until: datetime,
     ) -> int:
         """Delete these captures of days earlier than `before`. Returns count deleted.
 
-        The day is asked again because SQLite may give a deleted row's id to a new capture.
+        The day is asked again, and that the row was there by `created_until`, because SQLite may
+        give a deleted row's id to a new capture, one fetched again for the same old day included.
         """
         return await execute_rowcount(
             db,
-            delete(Capture).where(Capture.id.in_(ids), Capture.capture_date < before),
+            delete(Capture).where(
+                Capture.id.in_(ids),
+                Capture.capture_date < before,
+                # Both through datetime(): stored as text, one stamped "…T…" sorts after every other
+                func.datetime(Capture.created_at)
+                <= func.datetime(literal(created_until, UtcDateTime())),
+            ),
         )
 
 

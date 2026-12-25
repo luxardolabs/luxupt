@@ -56,8 +56,13 @@ class RetentionCoreService:
         self, before: date, captures: list[dict[str, Any]]
     ) -> int:
         """Delete the rows of these captures of days before `before`, once their files are gone."""
+        if not captures:
+            return 0
         return await capture_crud.delete_by_ids_before(
-            self.db, [c["id"] for c in captures], before=before
+            self.db,
+            [c["id"] for c in captures],
+            before=before,
+            created_until=max(c["created_at"] for c in captures),
         )
 
     async def days_still_needed(self) -> int:
