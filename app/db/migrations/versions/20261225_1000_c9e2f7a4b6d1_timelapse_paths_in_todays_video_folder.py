@@ -5,9 +5,12 @@ another path is refused although its file came along. Inside the folder a video 
 year/month/camera/interval/name, so the file is looked for there.
 
 A row is corrected only when that file is on disk and no other row holds it: two rows on one file
-would let deleting either take the other's video. Every other row is left as it is, and counted in
-the log. No file is moved. An empty or unreadable video folder is most likely a disk that is not
-mounted, so that is a warning, with the commands that look again.
+would let deleting either take the other's video. Every other row is left as it is. No file is
+moved. A row left behind may only mean a disk that is not mounted, so that is a warning, with the
+commands that look again.
+
+Every file is looked for before the first UPDATE: that takes SQLite's write lock, and the app may
+still be running on the earlier release.
 
 The downgrade changes nothing: the corrected path is right for the earlier release too.
 
@@ -58,13 +61,6 @@ def _in_todays_folder(stored: str) -> Path | None:
     return moved if _is_inside(moved, folder) and moved.is_file() else None
 
 
-def _has_files(folder: Path) -> bool:
-    try:
-        return any(folder.iterdir())
-    except OSError:
-        return False
-
-
 def upgrade() -> None:
     bind = op.get_bind()
     rows = bind.execute(
@@ -77,7 +73,7 @@ def upgrade() -> None:
         row for row in rows if not _is_inside(Path(row[1]), config.VIDEO_OUTPUT_PATH)
     ]
     held = {_resolved(Path(row[1])) for row in rows}
-    corrected = 0
+    corrections: list[dict[str, str | int | None]] = []
     for timelapse_id, file_path, thumbnail_path in outside:
         video = _in_todays_folder(file_path)
         if video is None or _resolved(video) in held:
@@ -85,30 +81,34 @@ def upgrade() -> None:
         held.add(_resolved(video))
         # Only the video's own: deleting a timelapse deletes the thumbnail it names.
         thumbnail = video.with_name(f"{video.stem}_thumb.jpg")
+        corrections.append(
+            {
+                "video": str(video),
+                "thumbnail": str(thumbnail) if thumbnail.is_file() else thumbnail_path,
+                "id": timelapse_id,
+            }
+        )
+    if corrections:
         bind.execute(
             sa.text(
                 "UPDATE timelapses SET file_path = :video, thumbnail_path = :thumbnail "
                 "WHERE id = :id"
             ),
-            {
-                "video": str(video),
-                "thumbnail": str(thumbnail) if thumbnail.is_file() else thumbnail_path,
-                "id": timelapse_id,
-            },
+            corrections,
         )
-        corrected += 1
-    if not outside:
-        return
-    counts = {"corrected": corrected, "left": len(outside) - corrected}
-    if _has_files(config.VIDEO_OUTPUT_PATH):
-        logger.info("Timelapses stored outside the video folder", extra=counts)
-    else:
+        logger.info(
+            "Timelapses now stored in the video folder",
+            extra={"corrected": len(corrections)},
+        )
+    left = len(outside) - len(corrections)
+    if left:
         logger.warning(
-            "The video folder is empty or cannot be read, so timelapses stored under an earlier "
-            "folder were not corrected. If its disk is not mounted, mount it, then run: "
-            "alembic -c app/alembic.ini downgrade %s && alembic -c app/alembic.ini upgrade head",
+            "Timelapses still stored under an earlier folder: their files are not in the video "
+            "folder, or another timelapse has them. If the folder's disk was not mounted or "
+            "could not be read, put that right, then run: alembic -c app/alembic.ini downgrade "
+            "%s && alembic -c app/alembic.ini upgrade head",
             down_revision,
-            extra=counts,
+            extra={"left": left},
         )
 
 

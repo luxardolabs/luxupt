@@ -1,6 +1,5 @@
 """`c9e2f7a4b6d1` points a video stored under an earlier folder at today's, when it is there."""
 
-import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -124,15 +123,46 @@ def test_only_the_videos_own_thumbnail_is_taken(tmp_path: Path, videos: Path) ->
     assert after[1] == (f"output/videos/{PLACE}/b.mp4", f"{OLD}/{PLACE}/a.mp4")
 
 
-@pytest.mark.parametrize("mounted", [True, False])
-def test_an_empty_video_folder_is_warned_about(
-    tmp_path: Path, videos: Path, capfd: pytest.CaptureFixture[str], mounted: bool
+@pytest.mark.parametrize("found", [True, False])
+def test_a_row_left_behind_is_warned_about(
+    tmp_path: Path, videos: Path, capfd: pytest.CaptureFixture[str], found: bool
 ) -> None:
-    if not mounted:
-        shutil.rmtree(videos)
-        videos.mkdir()
+    (videos / PLACE / "a.mp4").touch()
+    rows: list[tuple[str | None, str | None]] = [(f"{OLD}/{PLACE}/a.mp4", None)]
+    if not found:
+        rows.append((f"{OLD}/{PLACE}/b.mp4", None))
 
-    _upgrade(tmp_path, [(f"{OLD}/{PLACE}/a.mp4", None)])
+    _upgrade(tmp_path, rows)
 
     logged = "".join(capfd.readouterr())
-    assert (f"downgrade {BEFORE} && " in logged) is not mounted
+    assert (f"downgrade {BEFORE} && " in logged) is not found
+
+
+def test_files_are_looked_for_before_the_database_is_locked(
+    tmp_path: Path, videos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked_for = []
+    is_file = Path.is_file
+
+    def writes_while_looking(path: Path) -> bool:
+        with closing(sqlite3.connect(tmp_path / "timelapse.db", timeout=0)) as app:
+            app.execute("BEGIN IMMEDIATE")
+        looked_for.append(path.name)
+        return is_file(path)
+
+    rows: list[tuple[str | None, str | None]] = []
+    for name in ("a.mp4", "b.mp4"):
+        (videos / PLACE / name).touch()
+        rows.append((f"{OLD}/{PLACE}/{name}", None))
+    # Alembic itself looks for its own files before the upgrade starts
+    monkeypatch.setattr(
+        Path,
+        "is_file",
+        lambda path: (
+            writes_while_looking(path) if PLACE in str(path) else is_file(path)
+        ),
+    )
+
+    _upgrade(tmp_path, rows)
+
+    assert looked_for[:4] == ["a.mp4", "a_thumb.jpg", "b.mp4", "b_thumb.jpg"]
