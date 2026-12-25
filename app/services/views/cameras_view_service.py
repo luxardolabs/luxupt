@@ -780,7 +780,7 @@ class CamerasViewService:
     ) -> tuple[dict[str, Any], int]:
         """What the camera sees right now, for the preview window, and the response's status.
 
-        The picture travels inside the page, so it is written nowhere. The camera and the
+        The picture travels inside the page and is kept nowhere. The camera and the
         connection are read in owned transactions: none is open while the console answers.
         """
         camera = await self.camera_service.get_by_id_owned(camera_id)
@@ -788,6 +788,8 @@ class CamerasViewService:
             "camera_name": camera.name if camera else "Camera",
             "picture_url": None,
             "taken_at": None,
+            "resolution": None,
+            "stream_failed": False,
             "error": None,
             "preview_url": str(
                 self.path("cameras.camera_preview", camera_id=camera_id)
@@ -803,13 +805,15 @@ class CamerasViewService:
         cm_settings = await self.settings_service.read_camera_manager_settings_owned()
         try:
             async with CameraManager(cm_settings) as manager:
-                picture = await manager.preview_snapshot(_api_camera(camera))
+                preview = await manager.preview(_api_camera(camera))
         except SnapshotError as e:
             return {**context, "error": f"No picture from this camera: {e}."}, 200
         return {
             **context,
-            "picture_url": f"data:image/jpeg;base64,{base64.b64encode(picture).decode()}",
+            "picture_url": f"data:image/jpeg;base64,{base64.b64encode(preview.picture).decode()}",
             "taken_at": datetime.now(UTC),
+            "resolution": f"{preview.width} × {preview.height}",
+            "stream_failed": preview.stream_failed,
         }, 200
 
     async def delete_camera(self, camera_id: str) -> tuple[bool, str]:

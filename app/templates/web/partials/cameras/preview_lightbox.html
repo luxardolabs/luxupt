@@ -12,7 +12,10 @@
             {% if picture_url %}
             <img src="{{ picture_url }}" alt="{{ camera_name }} right now" class="max-w-full max-h-[75vh] rounded-lg shadow-2xl">
             <p class="mt-4 text-lg font-medium">{{ camera_name }}</p>
-            <p class="text-sm text-white/70">Taken {{ taken_at | time }}. This picture is not saved.</p>
+            <p class="text-sm text-white/70">Taken {{ taken_at | time }}, {{ resolution }}. This picture is not saved.</p>
+            {% if stream_failed %}
+            <p class="text-sm text-warning-400">This is the camera's small snapshot: its video stream gave no picture.</p>
+            {% endif %}
             {% else %}
             <p class="text-lg font-medium">{{ camera_name }}</p>
             <p class="text-sm text-white/70" role="alert">{{ error }}</p>

@@ -18,7 +18,12 @@ from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.clients.camera_manager import CameraManagerSettings
+from app.clients.camera_manager import Camera as ApiCamera
+from app.clients.camera_manager import (
+    CameraManager,
+    CameraManagerSettings,
+    CaptureResult,
+)
 from app.core import config
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.user_crud import user_crud
@@ -34,13 +39,15 @@ CAPTURING = "Connected, capturing"
 OFF = "Connected, capture is off"
 
 
-def _jpeg() -> bytes:
+def _jpeg(width: int, height: int) -> bytes:
     out = io.BytesIO()
-    Image.new("RGB", (64, 36), "green").save(out, "JPEG")
+    Image.new("RGB", (width, height), "green").save(out, "JPEG")
     return out.getvalue()
 
 
-PICTURE = _jpeg()
+PICTURE = _jpeg(1280, 720)
+SMALL = _jpeg(640, 360)
+FRAME = _jpeg(2688, 1512)
 
 
 def _answer(content: bytes) -> httpx.Response:
@@ -154,6 +161,130 @@ async def test_capture_turned_off_is_a_still_amber_dot(
     assert "bg-warning-500" in card
     assert "animate-ping" not in card
     assert "Capture off" in card
+
+
+Stream = Callable[[bytes | None], list[ApiCamera]]
+
+
+@pytest.fixture
+def stream(monkeypatch: pytest.MonkeyPatch) -> Stream:
+    """Set the frame ffmpeg writes, None when it fails; gives the cameras it was started for."""
+
+    def gives(frame: bytes | None) -> list[ApiCamera]:
+        started: list[ApiCamera] = []
+
+        async def capture(
+            _: CameraManager,
+            camera: ApiCamera,
+            path: str,
+            *args: int,
+            **options: object,
+        ) -> CaptureResult:
+            started.append(camera)
+            assert options["quality"] == "high"
+            assert options["output_format"] == "jpg"
+            if frame is not None:
+                await asyncio.to_thread(Path(path).write_bytes, frame)
+            return CaptureResult(
+                success=frame is not None,
+                camera_id=camera.id,
+                camera_safe_name=camera.safe_name,
+                timestamp=0,
+                interval=0,
+            )
+
+        monkeypatch.setattr(CameraManager, "capture_snapshot_rtsp", capture)
+        return started
+
+    return gives
+
+
+def _shown(picture: bytes) -> str:
+    return f"data:image/jpeg;base64,{base64.b64encode(picture).decode()}"
+
+
+async def test_a_small_snapshot_gives_way_to_a_frame_of_the_stream(
+    auth_client: AsyncClient,
+    db: AsyncSession,
+    camera: Camera,
+    console: Console,
+    stream: Stream,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The stored state may be behind: the snapshot has just answered
+    camera.is_connected = False
+    await db.flush()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    console(_answer(SMALL))
+    started = stream(FRAME)
+
+    page = (await auth_client.get(_url(), headers=HX)).text
+
+    assert _shown(FRAME) in page
+    assert "2688 × 1512" in page
+    assert "small snapshot" not in page
+    assert [c.is_connected for c in started] == [True]
+    assert _names_in(tmp_path) == []
+
+
+async def test_a_large_snapshot_is_shown_at_once(
+    auth_client: AsyncClient, camera: Camera, console: Console, stream: Stream
+) -> None:
+    console(_answer(PICTURE))
+    started = stream(FRAME)
+
+    page = (await auth_client.get(_url(), headers=HX)).text
+
+    assert _shown(PICTURE) in page
+    assert "1280 × 720" in page
+    assert started == []
+
+
+@pytest.mark.parametrize("frame", [None, b"not a picture"])
+async def test_without_a_frame_the_small_snapshot_is_shown_and_says_so(
+    auth_client: AsyncClient,
+    camera: Camera,
+    console: Console,
+    stream: Stream,
+    frame: bytes | None,
+) -> None:
+    console(_answer(SMALL))
+    stream(frame)
+
+    page = (await auth_client.get(_url(), headers=HX)).text
+
+    assert _shown(SMALL) in page
+    assert "640 × 360" in page
+    assert "small snapshot" in page
+
+
+async def test_without_a_temporary_folder_the_small_snapshot_is_shown(
+    auth_client: AsyncClient,
+    camera: Camera,
+    console: Console,
+    stream: Stream,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+    console(_answer(SMALL))
+    started = stream(FRAME)
+
+    assert _shown(SMALL) in (await auth_client.get(_url(), headers=HX)).text
+    assert started == []
+
+
+async def test_a_frame_no_larger_than_the_snapshot_is_not_used(
+    auth_client: AsyncClient, camera: Camera, console: Console, stream: Stream
+) -> None:
+    console(_answer(SMALL))
+    stream(_jpeg(320, 180))
+
+    page = (await auth_client.get(_url(), headers=HX)).text
+
+    assert _shown(SMALL) in page
+    assert "small snapshot" not in page
 
 
 async def test_a_disconnected_camera_is_red_whatever_its_capture(

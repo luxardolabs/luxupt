@@ -91,7 +91,7 @@ Capture is off for a camera when **Camera Active** is off or none of its interva
 
 **Card Actions:**
 
-- **Preview** (eye button, administrators only): Shows what the camera sees right now. The picture is not saved and does not count as a capture, and it works while capture is off. Each account gets about 20 previews a minute. It uses the API snapshot, so on a camera set to RTSP the capture can be sharper than the preview.
+- **Preview** (eye button, administrators only): Shows what the camera sees right now. The picture is not saved and does not count as a capture, and it works while capture is off. Each account gets about 20 previews a minute. Where Protect's quick snapshot is small (under 720 lines), the preview takes a frame from the camera's video stream instead, which takes a few seconds.
 - **Click card**: Opens Camera Settings Panel for that camera; a read-only account sees the camera's details instead
 - **Click camera name**: Opens Camera Detail Page
 

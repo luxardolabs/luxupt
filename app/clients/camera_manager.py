@@ -7,8 +7,9 @@ import logging
 import os
 import tempfile
 import time as time_module
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -43,6 +44,9 @@ def _protect_json(response: httpx.Response) -> Any:
     return response.json()
 
 
+# A snapshot with fewer lines is too small to judge a camera's framing by.
+_MIN_PREVIEW_HEIGHT = 720
+_PREVIEW_STREAM_SECONDS = 15
 # A 4K JPEG is a few megabytes.
 _MAX_PREVIEW_BYTES = 20 * 1024 * 1024
 
@@ -61,13 +65,25 @@ def _refusal(body: bytes, status_code: int) -> str:
     )
 
 
-def _is_jpeg(data: bytes) -> bool:
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """A JPEG's width and height, or None when the data is not one."""
     try:
         with Image.open(io.BytesIO(data), formats=["JPEG"]) as picture:
-            picture.verify()
+            picture.load()  # verify() reads the header only, and passes one cut short
+            return picture.size
     except OSError, SyntaxError, ValueError, Image.DecompressionBombError:
-        return False
-    return True
+        return None
+
+
+@dataclass(frozen=True)
+class Preview:
+    """A camera's picture for the preview window, a JPEG."""
+
+    picture: bytes
+    width: int
+    height: int
+    # The snapshot was small and the video stream gave nothing better
+    stream_failed: bool = False
 
 
 class SnapshotError(Exception):
@@ -637,8 +653,51 @@ class CameraManager:
             )
             return make_result(False, error=error_msg)
 
-    async def preview_snapshot(self, camera: Camera) -> bytes:
-        """The camera's picture right now, a JPEG kept nowhere. Raises SnapshotError without one.
+    async def preview(self, camera: Camera) -> Preview:
+        """The camera's picture right now, kept nowhere. Raises SnapshotError without one.
+
+        Protect's snapshot is quick but small on many models. Then a frame of the video stream,
+        which takes seconds, is shown instead, when there is one.
+        """
+        snapshot = await self._preview_snapshot(camera)
+        if snapshot.height >= _MIN_PREVIEW_HEIGHT:
+            return snapshot
+        frame = await self._preview_frame(camera)
+        if frame is None or frame.height <= snapshot.height:
+            return replace(snapshot, stream_failed=frame is None)
+        return frame
+
+    async def _preview_frame(self, camera: Camera) -> Preview | None:
+        """One frame of the camera's video stream, or None (logged) when it gives none."""
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "preview.jpg"
+                result = await self.capture_snapshot_rtsp(
+                    # The snapshot has just answered, whatever state was stored
+                    replace(camera, is_connected=True),
+                    str(path),
+                    0,
+                    int(datetime.now(UTC).timestamp()),
+                    quality="high",
+                    output_format="jpg",
+                    png_compression_level=6,
+                    capture_timeout=_PREVIEW_STREAM_SECONDS,
+                )
+                if not result.success:
+                    return None
+                picture = await asyncio.to_thread(path.read_bytes)
+        except OSError as e:
+            logger.warning(
+                "Preview could not keep a frame for the time it takes to read it",
+                extra={"camera": camera.name, "error_type": type(e).__name__},
+                exc_info=True,
+            )
+            return None
+        size = await asyncio.to_thread(_jpeg_size, picture)
+        return Preview(picture, *size) if size else None
+
+    async def _preview_snapshot(self, camera: Camera) -> Preview:
+        """Protect's own snapshot of the camera. Raises SnapshotError without one.
 
         The console is asked whatever state it last gave the camera. The time limit is on the
         whole answer, not on each part of it.
@@ -681,9 +740,10 @@ class CameraManager:
         picture = bytes(body)
         if response.status_code != 200:
             raise SnapshotError(_refusal(picture, response.status_code))
-        if not await asyncio.to_thread(_is_jpeg, picture):
+        size = await asyncio.to_thread(_jpeg_size, picture)
+        if size is None:
             raise SnapshotError("UniFi Protect did not send a picture")
-        return picture
+        return Preview(picture, *size)
 
     # =========================================================================
     # RTSP CAPTURE METHODS
