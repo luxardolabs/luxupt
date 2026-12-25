@@ -1,5 +1,6 @@
 """`c9e2f7a4b6d1` points a video stored under an earlier folder at today's, when it is there."""
 
+import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -93,6 +94,8 @@ def test_every_other_row_is_left_as_it_is(tmp_path: Path, videos: Path) -> None:
         (f"output/videos/{PLACE}/held.mp4", None),
         # Its place in today's folder is the row above's video
         (f"{OLD}/{PLACE}/held.mp4", None),
+        # Text no path can hold
+        (f"{OLD}/{PLACE}/a\x00.mp4", None),
         # Not on disk
         (f"{OLD}/{PLACE}/gone.mp4", None),
         # Its place would be outside the folder
@@ -104,3 +107,32 @@ def test_every_other_row_is_left_as_it_is(tmp_path: Path, videos: Path) -> None:
     ]
 
     assert _upgrade(tmp_path, rows) == rows
+
+
+def test_only_the_videos_own_thumbnail_is_taken(tmp_path: Path, videos: Path) -> None:
+    for name in ("a.mp4", "b.mp4"):
+        (videos / PLACE / name).touch()
+
+    after = _upgrade(
+        tmp_path,
+        [
+            (f"output/videos/{PLACE}/a.mp4", None),
+            (f"{OLD}/{PLACE}/b.mp4", f"{OLD}/{PLACE}/a.mp4"),
+        ],
+    )
+
+    assert after[1] == (f"output/videos/{PLACE}/b.mp4", f"{OLD}/{PLACE}/a.mp4")
+
+
+@pytest.mark.parametrize("mounted", [True, False])
+def test_an_empty_video_folder_is_warned_about(
+    tmp_path: Path, videos: Path, capfd: pytest.CaptureFixture[str], mounted: bool
+) -> None:
+    if not mounted:
+        shutil.rmtree(videos)
+        videos.mkdir()
+
+    _upgrade(tmp_path, [(f"{OLD}/{PLACE}/a.mp4", None)])
+
+    logged = "".join(capfd.readouterr())
+    assert (f"downgrade {BEFORE} && " in logged) is not mounted
