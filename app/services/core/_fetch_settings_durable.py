@@ -11,9 +11,11 @@ through ``SettingsCoreService.save_fetch_settings_durable``. Declared in
 from collections.abc import Callable
 from typing import Any
 
+from app.crud.camera_crud import camera_crud
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.db.database import get_db_context
 from app.models.fetch_settings_model import FetchSettings
+from app.services.core._protect_calls_durable import protect_credentials
 
 
 async def save_fetch_settings_durable(
@@ -29,5 +31,9 @@ async def save_fetch_settings_durable(
     async with get_db_context() as db:
         check(await fetch_settings_crud.get_settings(db), settings)
         saved = await fetch_settings_crud.update_settings(db, obj_in=settings)
+        base_url, username, password, _ = protect_credentials(saved)
+        if not (base_url and username and password):
+            # Read with the login, and nothing would keep them right without it
+            await camera_crud.clear_details(db)
         await db.commit()
     return saved

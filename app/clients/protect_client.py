@@ -189,7 +189,7 @@ class ProtectClient:
         )
         if resp.status_code >= 400:
             raise ProtectRequestError(
-                f"bootstrap fetch failed: HTTP {resp.status_code} - {resp.text[:200]}"
+                f"bootstrap fetch failed: HTTP {resp.status_code}"
             )
         data = resp.json()
         if not isinstance(data, dict):

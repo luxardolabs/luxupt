@@ -10,6 +10,7 @@ import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.clients.camera_manager import Camera as ApiCamera
@@ -19,6 +20,7 @@ from app.core import config
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.user_crud import user_crud
 from app.models import Camera
+from app.services.core.settings_core_service import SettingsCoreService
 from app.web.main import app
 from app.workers import fetch_service as fetch_module
 from app.workers.fetch_service import FetchService
@@ -64,13 +66,18 @@ def protect(monkeypatch: pytest.MonkeyPatch) -> _Protect:
 
 
 async def _install(
-    durable_db: async_sessionmaker[AsyncSession], *, username: str | None = "u"
+    durable_db: async_sessionmaker[AsyncSession],
+    *,
+    username: str | None = "u",
+    password: str | None = "secret-p",
+    verify_ssl: bool = False,
 ) -> FetchService:
     """A camera whose earlier details are stored, and the Protect login."""
     async with durable_db() as db:
         settings = await fetch_settings_crud.get_settings(db)
         settings.base_url = "https://console.invalid/v1"
-        settings.username, settings.password = username, "secret-p"
+        settings.username, settings.password = username, password
+        settings.verify_ssl = verify_ssl
         db.add(
             Camera(
                 camera_id="gate",
@@ -106,10 +113,16 @@ async def test_the_details_are_stored(
     assert await _stored(durable_db) == [("G5 Bullet", "5.6.27", "192.0.2.7")]
 
 
+@pytest.mark.parametrize(
+    ("username", "password"), [(None, "secret-p"), ("u", None), (None, None)]
+)
 async def test_without_a_login_protect_is_not_asked_and_nothing_is_shown(
-    durable_db: async_sessionmaker[AsyncSession], protect: _Protect
+    durable_db: async_sessionmaker[AsyncSession],
+    protect: _Protect,
+    username: str | None,
+    password: str | None,
 ) -> None:
-    service = await _install(durable_db, username=None)
+    service = await _install(durable_db, username=username, password=password)
 
     await service._update_camera_details()
 
@@ -218,17 +231,24 @@ async def test_odd_details_are_left_out_or_cut_to_size(
 ) -> None:
     protect.bootstrap = httpx.Response(
         200,
-        json={
-            "cameras": [
-                {"id": "gate", "marketName": "m" * 99, "firmwareVersion": 5, "host": ""}
-            ]
-        },
+        content=json.dumps(
+            {
+                "cameras": [
+                    {
+                        "id": "gate",
+                        "marketName": "\ud800" + "m" * 99,
+                        "firmwareVersion": 5,
+                        "host": "",
+                    }
+                ]
+            }
+        ),
     )
     service = await _install(durable_db)
 
     await service._update_camera_details()
 
-    assert await _stored(durable_db) == [("m" * 64, None, None)]
+    assert await _stored(durable_db) == [("?" + "m" * 63, None, None)]
 
 
 @pytest.mark.parametrize(
@@ -262,6 +282,113 @@ async def test_protect_is_asked_at_the_start_and_once_an_hour(
     await service._monitor_interval_changes()
 
     assert protect.asked == []
+
+
+async def test_a_refused_login_is_not_repeated_on_the_next_check(
+    durable_db: async_sessionmaker[AsyncSession],
+    protect: _Protect,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    protect.login = 401
+    service = await _install(durable_db)
+    service._current_base_url = "https://console.invalid/v1"
+
+    async def then_stop() -> list[int]:
+        service.running = False
+        return service.intervals
+
+    monkeypatch.setattr(config, "SETTINGS_RELOAD_INTERVAL", 0)
+    monkeypatch.setattr(service, "_load_intervals_from_db", then_stop)
+    for _ in range(2):
+        service.running = True
+        await service._monitor_interval_changes()
+
+    assert protect.asked == ["/api/auth/login"]
+
+
+@pytest.mark.parametrize("verify_ssl", [True, False])
+async def test_the_certificate_is_checked_as_the_settings_say(
+    durable_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    verify_ssl: bool,
+) -> None:
+    asked_with: list[bool] = []
+
+    async def details(client: ProtectClient) -> dict[str, CameraDetails]:
+        asked_with.append(client.verify_ssl)
+        return {}
+
+    monkeypatch.setattr(ProtectClient, "get_camera_details", details)
+    service = await _install(durable_db, verify_ssl=verify_ssl)
+
+    await service._update_camera_details()
+
+    assert asked_with == [verify_ssl]
+
+
+async def test_a_database_failure_is_kept_in(
+    durable_db: async_sessionmaker[AsyncSession],
+    protect: _Protect,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail(*_: object) -> list[str]:
+        raise OperationalError("select", {}, Exception("locked"))
+
+    monkeypatch.setattr(fetch_module.camera_crud, "list_camera_ids", fail)
+    service = await _install(durable_db)
+
+    await service._update_camera_details()
+
+    assert await _stored(durable_db) == EARLIER
+
+
+@pytest.mark.parametrize(
+    "removed",
+    [
+        {"username": None},
+        {"password": None},
+        {"username": None, "password": None, "api_key": None},
+        {"username": None, "password": None, "base_url": None},
+    ],
+)
+async def test_removing_the_login_clears_the_details_with_the_save(
+    durable_db: async_sessionmaker[AsyncSession], removed: dict[str, Any]
+) -> None:
+    await _install(durable_db)
+
+    async with durable_db() as db:
+        await SettingsCoreService(db).save_fetch_settings_durable(removed)
+
+    assert await _stored(durable_db) == [(None, None, None)]
+
+
+async def test_a_save_that_keeps_the_login_keeps_the_details(
+    durable_db: async_sessionmaker[AsyncSession],
+) -> None:
+    await _install(durable_db)
+
+    async with durable_db() as db:
+        await SettingsCoreService(db).save_fetch_settings_durable({"max_retries": 4})
+
+    assert await _stored(durable_db) == EARLIER
+
+
+async def test_a_check_under_way_does_not_bring_removed_details_back(
+    durable_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def while_it_answers(_: ProtectClient) -> dict[str, CameraDetails]:
+        async with durable_db() as db:
+            await SettingsCoreService(db).save_fetch_settings_durable(
+                {"username": None, "password": None}
+            )
+        return {"gate": CameraDetails("G5 Bullet", "5.6.27", "192.0.2.7")}
+
+    monkeypatch.setattr(ProtectClient, "get_camera_details", while_it_answers)
+    service = await _install(durable_db)
+
+    await service._update_camera_details()
+
+    assert await _stored(durable_db) == [(None, None, None)]
 
 
 @pytest.mark.parametrize("known", [True, False])

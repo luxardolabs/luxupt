@@ -18,7 +18,7 @@ from app.clients.camera_manager import (
     ProtectApiUnavailableError,
     calculate_consecutive_offsets,
 )
-from app.clients.protect_client import CameraDetails, ProtectClient
+from app.clients.protect_client import ProtectClient
 from app.core import config
 from app.crud import activity_crud, camera_crud, capture_crud, fetch_settings_crud
 from app.db.database import get_db_context, init_db
@@ -395,25 +395,24 @@ class FetchService:
         self._last_details = time.monotonic()
         try:
             async with get_db_context(read_only=True) as db:
-                (
-                    base_url,
-                    username,
-                    password,
-                    verify_ssl,
-                ) = await SettingsCoreService(db).get_protect_credentials()
-                known = set(await camera_crud.list_camera_ids(db))
-            details: dict[str, CameraDetails] = {}
-            if base_url and username and password:
-                async with (
-                    asyncio.timeout(DETAILS_TIMEOUT_SECONDS),
-                    ProtectClient(
-                        base_url, username, password, verify_ssl=verify_ssl
-                    ) as protect,
-                ):
-                    details = await protect.get_camera_details()
-            else:
-                details = dict.fromkeys(known, CameraDetails(None, None, None))
+                login = await SettingsCoreService(db).get_protect_credentials()
+            base_url, username, password, verify_ssl = login
+            if not (base_url and username and password):
+                async with get_db_context() as db:
+                    await camera_crud.clear_details(db)
+                return
+            async with (
+                asyncio.timeout(DETAILS_TIMEOUT_SECONDS),
+                ProtectClient(
+                    base_url, username, password, verify_ssl=verify_ssl
+                ) as protect,
+            ):
+                details = await protect.get_camera_details()
             async with get_db_context() as db:
+                if await SettingsCoreService(db).get_protect_credentials() != login:
+                    # Changed or removed meanwhile: the save that did it has the last word
+                    return
+                known = set(await camera_crud.list_camera_ids(db))
                 for camera_id in known & details.keys():
                     camera = details[camera_id]
                     await camera_crud.set_details(

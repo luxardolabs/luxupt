@@ -117,6 +117,12 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         """The Protect id of every stored camera."""
         return list((await db.scalars(select(Camera.camera_id))).all())
 
+    async def clear_details(self, db: AsyncSession) -> None:
+        """Forget what Protect said of every camera's hardware."""
+        await db.execute(
+            update(Camera).values(market_name=None, firmware_version=None, host=None)
+        )
+
     async def set_details(
         self,
         db: AsyncSession,
