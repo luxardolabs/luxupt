@@ -68,15 +68,18 @@ class Camera(Base, TimestampMixin):
 
     # The part of the day this camera is captured (app/utils/capture_times.py)
     capture_times: Mapped[CaptureTimesKind] = mapped_column(
-        str_enum(CaptureTimesKind), default=CaptureTimesKind.ALL_DAY, nullable=False
+        str_enum(CaptureTimesKind),
+        default=CaptureTimesKind.ALL_DAY,
+        server_default=CaptureTimesKind.ALL_DAY.value,
+        nullable=False,
     )
     capture_start: Mapped[time | None] = mapped_column(Time, nullable=True)
     capture_end: Mapped[time | None] = mapped_column(Time, nullable=True)
     minutes_before_sunrise: Mapped[int] = mapped_column(
-        Integer, default=30, nullable=False
+        Integer, default=30, server_default="30", nullable=False
     )
     minutes_after_sunset: Mapped[int] = mapped_column(
-        Integer, default=30, nullable=False
+        Integer, default=30, server_default="30", nullable=False
     )
 
     # Capability detection results (set during sync/test)
