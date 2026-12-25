@@ -25,6 +25,7 @@ from app.services.views._camera_options import (
     thumbnail_url,
 )
 from app.utils import async_fs
+from app.utils.route_paths import route_paths
 
 
 class ImagesViewService:
@@ -38,7 +39,7 @@ class ImagesViewService:
         request: Request,
     ):
         """Initialize with core services, and the request every URL is resolved through."""
-        self.path = request.app.url_path_for
+        self.path = route_paths(request.app)
         self.camera_service = camera_service
         self.capture_service = capture_service
         self.cleanup_service = cleanup_service

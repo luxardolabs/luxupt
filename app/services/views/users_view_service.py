@@ -15,6 +15,7 @@ from app.services.core.admin_bootstrap_core_service import (
 from app.services.core.user_core_service import UserCoreService
 from app.services.views._system_tabs import system_tabs
 from app.utils.password_hash import can_hash
+from app.utils.route_paths import route_paths
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ class UsersViewService:
 
     def __init__(self, user_service: UserCoreService, request: Request):
         """Initialize with core user service, and the request URLs are resolved through."""
-        self.path = request.app.url_path_for
+        self.path = route_paths(request.app)
         self.user_service = user_service
         self.session_user_id: int | None = getattr(
             request.state, "session_user_id", None

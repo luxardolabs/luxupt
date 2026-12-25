@@ -31,6 +31,7 @@ from app.services.views._camera_options import (
 )
 from app.services.views._settings_validation import validation_message
 from app.services.views._system_tabs import system_tabs
+from app.utils.route_paths import route_paths
 from app.utils.timezones import business_day, to_display
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ class SystemViewService:
         request: Request,
     ):
         """Initialize with core services, and the request every URL is resolved through."""
-        self.path = request.app.url_path_for
+        self.path = route_paths(request.app)
         self.session_is_admin = getattr(request.state, "session_is_admin", False)
         self.camera_service = camera_service
         self.capture_stats_service = capture_stats_service

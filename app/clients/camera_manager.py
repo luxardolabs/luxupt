@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import os
+import re
 import tempfile
 import time as time_module
 from dataclasses import dataclass, replace
@@ -63,6 +64,10 @@ def _refusal(body: bytes, status_code: int) -> str:
         if isinstance(message, str) and message
         else f"UniFi Protect answered HTTP {status_code}"
     )
+
+
+# What Protect gives as a camera's id: letters and digits.
+_CAMERA_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _jpeg_size(data: bytes) -> tuple[int, int] | None:
@@ -137,13 +142,15 @@ class Camera:
     def from_api_response(cls, camera_data: Any) -> Camera | None:
         """One entry of Protect's camera list, or None when it does not say which camera it is.
 
+        An id is a name in this app's own links, so one with any other character is refused.
+
         A field that is missing, null or of another type takes its default; a camera with no name
         is called by its id.
         """
         if not isinstance(camera_data, dict):
             return None
         camera_id = _text(camera_data, "id", "")
-        if not camera_id:
+        if not _CAMERA_ID.fullmatch(camera_id):
             return None
         flags = camera_data.get("featureFlags")
         feature_flags = flags if isinstance(flags, dict) else {}
@@ -170,7 +177,9 @@ class Camera:
     @property
     def safe_name(self) -> str:
         """Return a filesystem-safe version of the camera name."""
-        return self.name.replace(" ", "_").replace("/", "_").replace("\\", "_")
+        safe = self.name.replace(" ", "_").replace("/", "_").replace("\\", "_")
+        # `.` and `..` are folders of their own
+        return safe.replace(".", "_") if safe in {".", ".."} else safe
 
 
 def calculate_consecutive_offsets(
@@ -359,7 +368,7 @@ class CameraManager:
         unreadable = len(read) - len(all_cameras)
         if unreadable != self._unreadable:
             logger.warning(
-                "Protect listed cameras without an id", extra={"count": unreadable}
+                "Protect listed cameras without a usable id", extra={"count": unreadable}
             )
             self._unreadable = unreadable
         if not all_cameras and self.cameras:

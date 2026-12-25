@@ -7,6 +7,7 @@ from fastapi import Request
 from app.services.core.api_key_core_service import ApiKeyCoreService
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.views._system_tabs import system_tabs
+from app.utils.route_paths import route_paths
 
 MAX_NAME_LENGTH = 64
 
@@ -21,7 +22,7 @@ class ApiKeysViewService:
         request: Request,
     ):
         """Initialize with core services, and the request URLs are resolved through."""
-        self.path = request.app.url_path_for
+        self.path = route_paths(request.app)
         # The path only: the page adds the address the browser has open, since behind a proxy the
         # server may not know its own scheme or port.
         self.trigger_path = str(self.path("api.trigger_clip_event"))

@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 
 class PathFor(Protocol):
-    """`request.app.url_path_for`: a route NAME and its path params -> the route's path."""
+    """`route_paths(request.app)`: a route NAME and its path params -> the route's path."""
 
     def __call__(self, name: str, /, **path_params: object) -> str: ...
 

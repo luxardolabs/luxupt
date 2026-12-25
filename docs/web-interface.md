@@ -746,7 +746,7 @@ Click **Add User** button to create a new account:
 1. Enter password (at least 12 characters)
 1. Confirm password
 1. Enter your own password, the one you sign in with
-1. Click Create
+1. Click **Create User**
 
 #### Edit User
 

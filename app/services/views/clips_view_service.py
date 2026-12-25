@@ -15,6 +15,7 @@ from app.schemas.settings_form_schema import ClipSettingsForm
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.clip_core_service import ClipCoreService, ClipRefusedError
 from app.services.views._settings_validation import validation_message
+from app.utils.route_paths import route_paths
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ class ClipsViewService:
         request: Request,
     ):
         """Initialize with core services, and the request URLs are resolved through."""
-        self.path = request.app.url_path_for
+        self.path = route_paths(request.app)
         self.clip_service = clip_service
         self.camera_service = camera_service
 

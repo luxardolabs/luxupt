@@ -40,6 +40,7 @@ from app.services.views._camera_options import (
 from app.services.views._settings_validation import validation_message
 from app.utils.capture_times import CaptureTimes, daylight
 from app.utils.error_text import shown_error
+from app.utils.route_paths import route_paths
 from app.utils.timezones import business_day, display_zone
 from app.workers.fetch_service import FetchService
 
@@ -111,7 +112,7 @@ class CamerasViewService:
         request: Request,
     ):
         """Initialize with services, and the request every URL is resolved through."""
-        self.path = request.app.url_path_for
+        self.path = route_paths(request.app)
         self.db = db
         self.camera_service = camera_service
         self.capture_service = capture_service
