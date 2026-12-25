@@ -53,7 +53,6 @@ class Camera(Base, TimestampMixin):
         String(32), default="DISCONNECTED", nullable=False
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
-    last_capture_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
     # Per-camera capture settings
     capture_method: Mapped[CaptureMethod] = mapped_column(

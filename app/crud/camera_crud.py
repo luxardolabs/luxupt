@@ -366,7 +366,6 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
                 "successful_captures": total - failed,
                 "failed_captures": failed,
                 "success_rate": round(success_rate, 2),
-                "last_capture_at": camera.last_capture_at,
                 "is_connected": camera.is_connected,
                 "captures_today": total_success_today + total_failed_today,
                 "timelapse_count": timelapse_counts.get(camera.camera_id, 0),
