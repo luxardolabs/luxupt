@@ -149,7 +149,7 @@
 {% macro camera_card(camera, latest_capture=none, stats=none, urls=none, session_is_admin=false, is_capturing=true) %}
 {# Status dot: red disconnected, still amber capture off, pulsing green capturing #}
 {% set status = 'Disconnected' if not camera.is_connected else 'Connected, capturing' if is_capturing else 'Connected, capture is off' %}
-<div id="camera-card-{{ camera.safe_name }}"
+<div id="camera-card-{{ camera.camera_id }}"
      class="group relative overflow-hidden rounded-xl border border-surface-400/30 bg-surface-500/50 transition-all hover:border-surface-300 hover:shadow-lg cursor-pointer"
      hx-get="{{ urls.settings if session_is_admin else urls.panel }}"
      hx-target="#panel-container"
@@ -267,8 +267,8 @@
             <div class="mt-1.5 pt-1.5 border-t border-surface-400/20">
                 <div class="flex items-center justify-between text-xs text-surface-300">
                     <span>Today</span>
-                    {% if stats.captures_today %}
-                    <span class="text-white font-medium">{{ stats.captures_today | number_format }}</span>
+                    {% if stats.today_summary and stats.today_summary.success %}
+                    <span class="text-white font-medium">{{ stats.today_summary.success | number_format }}</span>
                     {% else %}
                     <span class="text-surface-200">No activity today</span>
                     {% endif %}

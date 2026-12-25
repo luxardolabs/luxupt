@@ -1,13 +1,14 @@
 """UniFi Protect camera communication, discovery, snapshot capture, and rate limiting."""
 
 import asyncio
+import io
+import json
 import logging
 import os
 import tempfile
 import time as time_module
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -40,6 +41,33 @@ def _protect_json(response: httpx.Response) -> Any:
             f"Protect runs on that console and that the base URL names the console running it."
         )
     return response.json()
+
+
+# A 4K JPEG is a few megabytes.
+_MAX_PREVIEW_BYTES = 20 * 1024 * 1024
+
+
+def _refusal(body: bytes, status_code: int) -> str:
+    """Why Protect gave no picture: its own message when it sent one, else the status."""
+    try:
+        said = json.loads(body)
+    except ValueError:
+        said = None
+    message = said.get("message") if isinstance(said, dict) else None
+    return (
+        message
+        if isinstance(message, str) and message
+        else f"UniFi Protect answered HTTP {status_code}"
+    )
+
+
+def _is_jpeg(data: bytes) -> bool:
+    try:
+        with Image.open(io.BytesIO(data), formats=["JPEG"]) as picture:
+            picture.verify()
+    except OSError, SyntaxError, ValueError, Image.DecompressionBombError:
+        return False
+    return True
 
 
 class SnapshotError(Exception):
@@ -166,6 +194,13 @@ class CameraManagerSettings:
 
     # RTSPS URL cache TTL (seconds) - can default since not in FetchSettings
     rtsps_url_cache_ttl: int = 3600
+
+    def __post_init__(self) -> None:
+        """Drop the space or line end a pasted key carries.
+
+        The HTTP client refuses such a header with an error that quotes the key.
+        """
+        self.api_key = self.api_key.strip()
 
     @property
     def effective_rate_limit(self) -> float:
@@ -580,20 +615,43 @@ class CameraManager:
             return make_result(False, error=error_msg)
 
     async def preview_snapshot(self, camera: Camera) -> bytes:
-        """The camera's picture right now, kept nowhere. Raises SnapshotError when it gives none."""
-        with tempfile.TemporaryDirectory() as folder:
-            picture = Path(folder) / "preview.jpg"
-            result = await self.capture_snapshot(
-                camera,
-                str(picture),
-                0,
-                int(datetime.now(UTC).timestamp()),
-                0,
-                high_quality=True,
+        """The camera's picture right now, a JPEG kept nowhere. Raises SnapshotError without one.
+
+        The console is asked whatever state it last gave the camera. The time limit is on the
+        whole answer, not on each part of it.
+        """
+        url = f"{self.settings.base_url}/cameras/{camera.id}/snapshot"
+        params = {"highQuality": "true"} if camera.supports_full_hd_snapshot else {}
+        try:
+            async with (
+                asyncio.timeout(self.settings.request_timeout),
+                self.client.stream(
+                    "GET", url, headers=self.settings.get_image_headers(), params=params
+                ) as response,
+            ):
+                body = bytearray()
+                async for part in response.aiter_bytes():
+                    body += part
+                    if len(body) > _MAX_PREVIEW_BYTES:
+                        raise SnapshotError("the answer is too large for a picture")
+        except (TimeoutError, httpx.RequestError, httpx.InvalidURL) as e:
+            logger.warning(
+                "Preview got no answer",
+                extra={"camera": camera.name, "error_type": type(e).__name__},
+                exc_info=True,
             )
-            if not result.success:
-                raise SnapshotError(result.error_message or "Capture failed")
-            return await asyncio.to_thread(picture.read_bytes)
+            slow = isinstance(e, TimeoutError | httpx.TimeoutException)
+            raise SnapshotError(
+                "UniFi Protect did not answer in time"
+                if slow
+                else "UniFi Protect could not be reached"
+            ) from e
+        picture = bytes(body)
+        if response.status_code != 200:
+            raise SnapshotError(_refusal(picture, response.status_code))
+        if not await asyncio.to_thread(_is_jpeg, picture):
+            raise SnapshotError("UniFi Protect did not send a picture")
+        return picture
 
     # =========================================================================
     # RTSP CAPTURE METHODS

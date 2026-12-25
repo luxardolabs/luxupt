@@ -4,7 +4,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.web.auth import get_current_user, require_admin
 from app.web.deps import CamerasViewDep, TemplatesDep
@@ -396,7 +396,15 @@ async def camera_preview(
     view_service: CamerasViewDep,
     user: str = Depends(require_admin),
 ) -> Response:
-    """Show what the camera sees right now. Nothing is saved."""
+    """Show what the camera sees right now. Nothing is saved.
+
+    Only for a request the page itself makes: a link on another site cannot send that header, so it
+    cannot use up the account's previews.
+    """
+    if request.headers.get("HX-Request") != "true":
+        return RedirectResponse(
+            request.app.url_path_for("cameras.cameras_page"), status_code=303
+        )
     context, status = await view_service.get_camera_preview_context(
         camera_id, allowed=preview_allowed(user)
     )

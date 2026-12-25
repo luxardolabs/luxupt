@@ -1,29 +1,51 @@
 """The camera card says when capture is off, and its preview shows a picture and saves nothing."""
 
+import asyncio
 import base64
 import functools
+import io
+import re
 import tempfile
+import time
 from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 from httpx import AsyncClient
+from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.clients.camera_manager import CameraManagerSettings
 from app.core import config
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.user_crud import user_crud
 from app.models import Activity, Camera, Capture
+from app.utils.timezones import business_day
 from app.web.main import app
 from app.web.rate_limit import PREVIEWS_PER_MINUTE
 
 CAMERA_ID = "preview-camera"
-PICTURE = b"\xff\xd8" + b"p" * 2000
+HX = {"HX-Request": "true"}
 PASSWORD = "a-long-enough-password"
 CAPTURING = "Connected, capturing"
 OFF = "Connected, capture is off"
+
+
+def _jpeg() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (64, 36), "green").save(out, "JPEG")
+    return out.getvalue()
+
+
+PICTURE = _jpeg()
+
+
+def _answer(content: bytes) -> httpx.Response:
+    return httpx.Response(200, content=content, headers={"Content-Type": "image/jpeg"})
+
 
 Console = Callable[[httpx.Response | Exception], list[httpx.Request]]
 
@@ -88,10 +110,6 @@ async def viewer(db: AsyncSession) -> AsyncIterator[AsyncClient]:
 
 def _url() -> str:
     return str(app.url_path_for("cameras.camera_preview", camera_id=CAMERA_ID))
-
-
-def _picture(content_type: str = "image/jpeg") -> httpx.Response:
-    return httpx.Response(200, content=PICTURE, headers={"Content-Type": content_type})
 
 
 def _names_in(folder: Path) -> list[str]:
@@ -160,7 +178,9 @@ async def test_a_camera_turned_off_stays_on_the_page_after_the_others(
 
     page = (await auth_client.get(app.url_path_for(f"cameras.{route}"))).text
 
-    assert page.index('id="camera-card-Gate"') < page.index('id="camera-card-Attic"')
+    assert page.index(f'id="camera-card-{CAMERA_ID}"') < page.index(
+        'id="camera-card-a"'
+    )
 
 
 @pytest.mark.parametrize("active", [True, False])
@@ -177,9 +197,9 @@ async def test_a_preview_shows_the_picture_and_saves_nothing(
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     camera.is_active = active
     await db.flush()
-    asked = console(_picture())
+    asked = console(_answer(PICTURE))
 
-    response = await auth_client.get(_url())
+    response = await auth_client.get(_url(), headers=HX)
 
     assert response.status_code == 200
     assert f"data:image/jpeg;base64,{base64.b64encode(PICTURE).decode()}" in (
@@ -200,11 +220,15 @@ async def test_a_preview_shows_the_picture_and_saves_nothing(
 @pytest.mark.parametrize(
     ("answer", "said"),
     [
-        (httpx.ConnectError("refused"), "Network error"),
-        (httpx.ReadTimeout("slow"), "Timeout"),
+        (httpx.ConnectError("refused"), "could not be reached"),
+        (httpx.ReadTimeout("slow"), "did not answer in time"),
         (httpx.Response(500, text="no"), "HTTP 500"),
+        (httpx.Response(500, json=["no"]), "HTTP 500"),
+        (httpx.Response(500, json={"message": None}), "HTTP 500"),
         (httpx.Response(400, json={"message": "<b>busy</b>"}), "&lt;b&gt;busy"),
-        (_picture("text/html"), "Invalid content type"),
+        (_answer(b"<html>" * 500), "did not send a picture"),
+        (_answer(PICTURE[: len(PICTURE) // 4]), "did not send a picture"),
+        (_answer(PICTURE + b"p" * (20 * 1024 * 1024)), "too large"),
     ],
 )
 async def test_a_preview_that_fails_says_why(
@@ -216,26 +240,69 @@ async def test_a_preview_that_fails_says_why(
 ) -> None:
     console(answer)
 
-    response = await auth_client.get(_url())
+    response = await auth_client.get(_url(), headers=HX)
 
     assert response.status_code == 200
     assert said in response.text
     assert "<img" not in response.text
 
 
-async def test_a_disconnected_camera_is_not_asked(
+async def test_a_camera_last_seen_disconnected_is_asked_all_the_same(
     auth_client: AsyncClient, db: AsyncSession, camera: Camera, console: Console
 ) -> None:
     camera.is_connected = False
     await db.flush()
-    asked = console(_picture())
+    asked = console(_answer(PICTURE))
 
-    assert "Camera not connected" in (await auth_client.get(_url())).text
+    assert "data:image/jpeg" in (await auth_client.get(_url(), headers=HX)).text
+    assert len(asked) == 1
+
+
+async def test_an_answer_that_trickles_in_ends_at_the_time_limit(
+    auth_client: AsyncClient,
+    db: AsyncSession,
+    camera: Camera,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def trickle() -> AsyncIterator[bytes]:
+        for _ in range(100):
+            yield b"p"
+            await asyncio.sleep(0.1)
+
+    (await fetch_settings_crud.get_settings(db)).request_timeout = 1
+    await db.flush()
+    monkeypatch.setattr(
+        "app.clients.camera_manager.httpx.AsyncClient",
+        functools.partial(
+            httpx.AsyncClient,
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, content=trickle())
+            ),
+        ),
+    )
+
+    started = time.monotonic()
+    response = await auth_client.get(_url(), headers=HX)
+
+    assert "did not answer in time" in response.text
+    assert time.monotonic() - started < 5
+
+
+async def test_a_link_on_another_site_uses_up_no_preview(
+    auth_client: AsyncClient, camera: Camera, console: Console
+) -> None:
+    asked = console(_answer(PICTURE))
+    for _ in range(PREVIEWS_PER_MINUTE):
+        followed = await auth_client.get(_url())
+        assert followed.status_code == 303
+        assert followed.headers["Location"] == app.url_path_for("cameras.cameras_page")
     assert asked == []
+
+    assert (await auth_client.get(_url(), headers=HX)).status_code == 200
 
 
 async def test_an_unknown_camera_is_not_found(auth_client: AsyncClient) -> None:
-    response = await auth_client.get(_url())
+    response = await auth_client.get(_url(), headers=HX)
 
     assert response.status_code == 404
     assert "Camera not found" in response.text
@@ -244,11 +311,11 @@ async def test_an_unknown_camera_is_not_found(auth_client: AsyncClient) -> None:
 async def test_previews_are_limited(
     auth_client: AsyncClient, camera: Camera, console: Console
 ) -> None:
-    asked = console(_picture())
+    asked = console(_answer(PICTURE))
     for _ in range(PREVIEWS_PER_MINUTE):
-        assert (await auth_client.get(_url())).status_code == 200
+        assert (await auth_client.get(_url(), headers=HX)).status_code == 200
 
-    refused = await auth_client.get(_url())
+    refused = await auth_client.get(_url(), headers=HX)
 
     assert refused.status_code == 429
     assert refused.headers["Retry-After"] == "60"
@@ -260,9 +327,52 @@ async def test_previews_are_limited(
 async def test_only_an_administrator_gets_a_preview(
     auth_client: AsyncClient, viewer: AsyncClient, camera: Camera, console: Console
 ) -> None:
-    asked = console(_picture())
+    asked = console(_answer(PICTURE))
 
-    assert (await viewer.get(_url())).status_code == 403
+    assert (await viewer.get(_url(), headers=HX)).status_code == 403
     assert asked == []
     assert _url() not in await _card(viewer)
     assert _url() in await _card(auth_client)
+
+
+async def test_a_camera_that_is_off_shows_the_pictures_it_took_today(
+    auth_client: AsyncClient, db: AsyncSession, camera: Camera
+) -> None:
+    camera.is_active = False
+    now = datetime.now(UTC)
+    for n, status in enumerate(["success", "success", "failed", "failed", "failed"]):
+        db.add(
+            Capture(
+                camera_id=CAMERA_ID,
+                camera_safe_name="Gate",
+                timestamp=int(now.timestamp()) - n,
+                capture_datetime=now,
+                capture_date=business_day(now),
+                interval=60,
+                status=status,
+                capture_method="api",
+            )
+        )
+    await db.flush()
+
+    page = (await auth_client.get(app.url_path_for("cameras.camera_list_partial"))).text
+
+    today = page.split("<span>Today</span>")[1].split("</div>")[0]
+    assert re.findall(r">\s*(\d+)\s*<", today) == ["2"]
+
+
+@pytest.mark.parametrize("key", ["key ", "key\n", " key"])
+def test_a_pasted_key_loses_its_space(key: str) -> None:
+    settings = CameraManagerSettings(
+        base_url="",
+        api_key=key,
+        verify_ssl=True,
+        request_timeout=1,
+        rate_limit=1,
+        rate_limit_buffer=1,
+        min_offset_seconds=0,
+        max_offset_seconds=0,
+        camera_refresh_interval=60,
+    )
+
+    assert settings.get_image_headers()["x-api-key"] == "key"

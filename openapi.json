@@ -2138,6 +2138,60 @@
         ]
       }
     },
+    "/cameras/{camera_id}/preview": {
+      "get": {
+        "description": "Show what the camera sees right now. Nothing is saved.\n\nOnly for a request the page itself makes: a link on another site cannot send that header, so it\ncannot use up the account's previews.",
+        "operationId": "cameras_camera_preview_cameras__camera_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "camera_id",
+            "required": true,
+            "schema": {
+              "title": "Camera Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Cameras.Camera Preview",
+        "tags": [
+          "cameras",
+          "cameras"
+        ]
+      }
+    },
     "/cameras/{camera_id}/settings": {
       "get": {
         "description": "Render camera settings panel (slide-out).",
