@@ -2,6 +2,9 @@
 
 Every existing camera stays captured all day.
 
+SQLite commits each ALTER on its own, before the revision is recorded: a run that stopped in between
+is run again, so each column is changed only where it still has to be.
+
 Revision ID: b6e3a9d05f72
 Revises: f4b8d2a6c913
 """
@@ -17,36 +20,49 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+def _columns(table: str) -> set[str]:
+    return {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}
+
+
+def _added() -> dict[str, list[sa.Column[object]]]:
+    return {
+        "cameras": [
+            sa.Column(
+                "capture_times", sa.String(32), nullable=False, server_default="all_day"
+            ),
+            sa.Column("capture_start", sa.Time(), nullable=True),
+            sa.Column("capture_end", sa.Time(), nullable=True),
+            sa.Column(
+                "minutes_before_sunrise",
+                sa.Integer(),
+                nullable=False,
+                server_default="30",
+            ),
+            sa.Column(
+                "minutes_after_sunset",
+                sa.Integer(),
+                nullable=False,
+                server_default="30",
+            ),
+        ],
+        "fetch_settings": [
+            sa.Column("latitude", sa.Float(), nullable=True),
+            sa.Column("longitude", sa.Float(), nullable=True),
+        ],
+    }
+
+
 def upgrade() -> None:
-    op.add_column(
-        "cameras",
-        sa.Column(
-            "capture_times", sa.String(32), nullable=False, server_default="all_day"
-        ),
-    )
-    op.add_column("cameras", sa.Column("capture_start", sa.Time(), nullable=True))
-    op.add_column("cameras", sa.Column("capture_end", sa.Time(), nullable=True))
-    op.add_column(
-        "cameras",
-        sa.Column(
-            "minutes_before_sunrise", sa.Integer(), nullable=False, server_default="30"
-        ),
-    )
-    op.add_column(
-        "cameras",
-        sa.Column(
-            "minutes_after_sunset", sa.Integer(), nullable=False, server_default="30"
-        ),
-    )
-    op.add_column("fetch_settings", sa.Column("latitude", sa.Float(), nullable=True))
-    op.add_column("fetch_settings", sa.Column("longitude", sa.Float(), nullable=True))
+    for table, columns in _added().items():
+        stored = _columns(table)
+        for column in columns:
+            if column.name not in stored:
+                op.add_column(table, column)
 
 
 def downgrade() -> None:
-    op.drop_column("fetch_settings", "longitude")
-    op.drop_column("fetch_settings", "latitude")
-    op.drop_column("cameras", "minutes_after_sunset")
-    op.drop_column("cameras", "minutes_before_sunrise")
-    op.drop_column("cameras", "capture_end")
-    op.drop_column("cameras", "capture_start")
-    op.drop_column("cameras", "capture_times")
+    for table, columns in _added().items():
+        stored = _columns(table)
+        for column in reversed(columns):
+            if column.name in stored:
+                op.drop_column(table, column.name)
