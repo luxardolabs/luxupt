@@ -87,8 +87,7 @@ ______________________________________________________________________
 **Solution:**
 
 1. Check the camera status in UniFi Protect directly
-1. If the camera is online in Protect but shows disconnected in LuxUPT, click the camera and use **Re-detect** to refresh
-1. Wait for the next camera refresh (default: 5 minutes) or restart the container
+1. If the camera is online in Protect but shows disconnected in LuxUPT, wait for the next camera refresh (**Capture Settings → Camera Refresh**, 5 minutes by default)
 
 ______________________________________________________________________
 

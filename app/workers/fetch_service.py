@@ -60,6 +60,9 @@ class FetchService:
         self._current_base_url: str = ""
         self._current_api_key: str = ""
 
+        # When the camera list was last asked for (time.monotonic), whatever came back
+        self._last_camera_sync = time.monotonic()
+
         logger.info("FetchService initialized")
 
     async def _load_intervals_from_db(self) -> list[int]:
@@ -169,6 +172,7 @@ class FetchService:
 
     async def _sync_cameras_to_db(self) -> None:
         """Sync cameras from API to database with default settings for new cameras."""
+        self._last_camera_sync = time.monotonic()
         try:
             cameras = await self.camera_manager.get_cameras(force_refresh=True)
             logger.info("Syncing cameras to database...")
@@ -228,6 +232,19 @@ class FetchService:
                             )
 
                     await camera_crud.upsert_from_dict(db, data=camera_data)
+
+                # An empty list is a console that is starting, not one whose cameras are all gone.
+                if cameras:
+                    for gone in await camera_crud.mark_unlisted(
+                        db, {camera.id for camera in cameras}
+                    ):
+                        await activity_crud.log(
+                            db,
+                            activity_type=ActivityType.CAMERA_OFFLINE,
+                            message=f"{gone.name} is no longer in UniFi Protect",
+                            camera_id=gone.camera_id,
+                            camera_safe_name=gone.safe_name,
+                        )
 
                 await db.commit()
                 logger.info(
@@ -593,6 +610,15 @@ class FetchService:
                                 extra={"error_type": type(e).__name__},
                                 exc_info=True,
                             )
+
+                elif (
+                    cm_settings.base_url
+                    and cm_settings.api_key
+                    and time.monotonic() - self._last_camera_sync
+                    >= cm_settings.camera_refresh_interval
+                ):
+                    # Here, not in a capture round: a slow console delays no capture.
+                    await self._sync_cameras_to_db()
 
                 # Load current intervals from database
                 new_intervals = await self._load_intervals_from_db()

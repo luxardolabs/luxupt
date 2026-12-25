@@ -107,6 +107,21 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
             return await self.update(db, db_obj=existing, obj_in=data)
         return await self.create_from_dict(db, data=data)
 
+    async def mark_unlisted(self, db: AsyncSession, listed: set[str]) -> list[Camera]:
+        """Mark the connected cameras Protect did not list as disconnected, and return them."""
+        result = await db.execute(
+            select(Camera).where(
+                Camera.is_connected.is_(True), Camera.camera_id.not_in(listed)
+            )
+        )
+        gone = list(result.scalars().all())
+        for camera in gone:
+            camera.is_connected = False
+            camera.is_recording = False
+            camera.state = "DISCONNECTED"
+        await db.flush()
+        return gone
+
     async def update_status(
         self,
         db: AsyncSession,
