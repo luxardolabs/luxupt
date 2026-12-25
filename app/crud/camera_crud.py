@@ -113,6 +113,10 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
             return await self.update(db, db_obj=existing, obj_in=data)
         return await self.create_from_dict(db, data=data)
 
+    async def list_camera_ids(self, db: AsyncSession) -> list[str]:
+        """The Protect id of every stored camera."""
+        return list((await db.scalars(select(Camera.camera_id))).all())
+
     async def set_details(
         self,
         db: AsyncSession,

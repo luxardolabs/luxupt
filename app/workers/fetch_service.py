@@ -18,11 +18,7 @@ from app.clients.camera_manager import (
     ProtectApiUnavailableError,
     calculate_consecutive_offsets,
 )
-from app.clients.protect_client import (
-    ProtectAuthError,
-    ProtectClient,
-    ProtectRequestError,
-)
+from app.clients.protect_client import CameraDetails, ProtectClient
 from app.core import config
 from app.crud import activity_crud, camera_crud, capture_crud, fetch_settings_crud
 from app.db.database import get_db_context, init_db
@@ -393,48 +389,46 @@ class FetchService:
     async def _update_camera_details(self) -> None:
         """Store each camera's model, firmware and address, when there is a Protect login to ask with.
 
-        The API key that lists the cameras is not told them.
+        The API key that lists the cameras is not told them. Without a login the stored ones are
+        cleared: nothing would keep them right.
         """
         self._last_details = time.monotonic()
-        async with get_db_context(read_only=True) as db:
-            (
-                base_url,
-                username,
-                password,
-                verify_ssl,
-            ) = await SettingsCoreService(db).get_protect_credentials()
-        if not (base_url and username and password):
-            return
         try:
-            async with (
-                asyncio.timeout(DETAILS_TIMEOUT_SECONDS),
-                ProtectClient(
-                    base_url, username, password, verify_ssl=verify_ssl
-                ) as protect,
-            ):
-                details = await protect.get_camera_details()
-        except (
-            httpx.HTTPError,
-            TimeoutError,
-            ValueError,
-            ProtectAuthError,
-            ProtectRequestError,
-        ) as e:
+            async with get_db_context(read_only=True) as db:
+                (
+                    base_url,
+                    username,
+                    password,
+                    verify_ssl,
+                ) = await SettingsCoreService(db).get_protect_credentials()
+                known = set(await camera_crud.list_camera_ids(db))
+            details: dict[str, CameraDetails] = {}
+            if base_url and username and password:
+                async with (
+                    asyncio.timeout(DETAILS_TIMEOUT_SECONDS),
+                    ProtectClient(
+                        base_url, username, password, verify_ssl=verify_ssl
+                    ) as protect,
+                ):
+                    details = await protect.get_camera_details()
+            else:
+                details = dict.fromkeys(known, CameraDetails(None, None, None))
+            async with get_db_context() as db:
+                for camera_id in known & details.keys():
+                    camera = details[camera_id]
+                    await camera_crud.set_details(
+                        db,
+                        camera_id,
+                        market_name=camera.market_name,
+                        firmware_version=camera.firmware_version,
+                        host=camera.host,
+                    )
+        except Exception as e:
             logger.warning(
                 "Camera models and firmware could not be read from Protect",
                 extra={"error_type": type(e).__name__},
                 exc_info=True,
             )
-            return
-        async with get_db_context() as db:
-            for camera_id, camera in details.items():
-                await camera_crud.set_details(
-                    db,
-                    camera_id,
-                    market_name=camera.market_name,
-                    firmware_version=camera.firmware_version,
-                    host=camera.host,
-                )
 
     async def sync_cameras(self) -> int:
         """Trigger camera sync on demand (e.g., after settings change).
@@ -457,7 +451,9 @@ class FetchService:
             # Sync cameras
             await self._sync_cameras_to_db()
 
-            await self._update_camera_details()
+            # A console that has just not answered is not waited for again
+            if not self._sync_failed:
+                await self._update_camera_details()
 
             # Return count
             cameras = await self.camera_manager.get_cameras()

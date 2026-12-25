@@ -149,8 +149,9 @@ class ProtectClient:
                 },
             )
             if resp.status_code >= 400:
+                # Not its text: that may repeat what was sent, the password included
                 raise ProtectAuthError(
-                    f"login failed: HTTP {resp.status_code} - {resp.text[:200]}",
+                    f"login failed: HTTP {resp.status_code}",
                     resp.status_code,
                 )
             self._logged_in = True

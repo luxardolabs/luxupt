@@ -71,7 +71,7 @@
         {{ data_row("Firmware", camera.firmware_version, mono=true) }}
     </div>
     {% endif %}
-    {% if camera.host %}
+    {% if camera.host and session_is_admin %}
     <div class="px-4">
         {{ data_row("IP Address", camera.host, mono=true) }}
     </div>

@@ -1,5 +1,6 @@
 """A camera's model, firmware and address come from Protect's signed-in API, and only when it gives them."""
 
+import asyncio
 import functools
 import json
 import time
@@ -11,8 +12,12 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.clients.camera_manager import Camera as ApiCamera
+from app.clients.camera_manager import CameraManager
+from app.clients.protect_client import CameraDetails, ProtectClient
 from app.core import config
 from app.crud.fetch_settings_crud import fetch_settings_crud
+from app.crud.user_crud import user_crud
 from app.models import Camera
 from app.web.main import app
 from app.workers import fetch_service as fetch_module
@@ -40,8 +45,9 @@ class _Protect:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.asked.append(request.url.path)
         if request.url.path == "/api/auth/login":
-            assert json.loads(request.content) == {"username": "u", "password": "p"}
-            return httpx.Response(self.login, json={})
+            sent = json.loads(request.content)
+            assert sent == {"username": "u", "password": "secret-p"}
+            return httpx.Response(self.login, json=sent)
         if isinstance(self.bootstrap, Exception):
             raise self.bootstrap
         return self.bootstrap
@@ -64,7 +70,7 @@ async def _install(
     async with durable_db() as db:
         settings = await fetch_settings_crud.get_settings(db)
         settings.base_url = "https://console.invalid/v1"
-        settings.username, settings.password = username, "p"
+        settings.username, settings.password = username, "secret-p"
         db.add(
             Camera(
                 camera_id="gate",
@@ -100,7 +106,7 @@ async def test_the_details_are_stored(
     assert await _stored(durable_db) == [("G5 Bullet", "5.6.27", "192.0.2.7")]
 
 
-async def test_without_a_login_protect_is_not_asked(
+async def test_without_a_login_protect_is_not_asked_and_nothing_is_shown(
     durable_db: async_sessionmaker[AsyncSession], protect: _Protect
 ) -> None:
     service = await _install(durable_db, username=None)
@@ -108,6 +114,7 @@ async def test_without_a_login_protect_is_not_asked(
     await service._update_camera_details()
 
     assert protect.asked == []
+    assert await _stored(durable_db) == [(None, None, None)]
 
 
 @pytest.mark.parametrize(
@@ -116,6 +123,7 @@ async def test_without_a_login_protect_is_not_asked(
         httpx.ConnectError("down"),
         httpx.Response(500, text="no"),
         httpx.Response(200, text="<html>"),
+        httpx.Response(200, text="[" * 200_000),
         httpx.Response(200, json=[]),
         httpx.Response(200, json={"cameras": None}),
         httpx.Response(200, json={"cameras": [None, {"id": 5}, {"marketName": "x"}]}),
@@ -135,7 +143,9 @@ async def test_a_bad_answer_changes_nothing(
 
 
 async def test_a_refused_login_changes_nothing(
-    durable_db: async_sessionmaker[AsyncSession], protect: _Protect
+    durable_db: async_sessionmaker[AsyncSession],
+    protect: _Protect,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     protect.login = 401
     service = await _install(durable_db)
@@ -144,6 +154,63 @@ async def test_a_refused_login_changes_nothing(
 
     assert await _stored(durable_db) == EARLIER
     assert protect.asked == ["/api/auth/login"]
+    # The stand-in repeats what it was sent
+    assert "secret-p" not in caplog.text
+
+
+async def test_cameras_not_stored_here_are_passed_over(
+    durable_db: async_sessionmaker[AsyncSession], protect: _Protect
+) -> None:
+    listed = [{"id": "\ud800"}, {"id": "other"}, KNOWN]
+    protect.bootstrap = httpx.Response(200, content=json.dumps({"cameras": listed}))
+    service = await _install(durable_db)
+
+    await service._update_camera_details()
+
+    assert await _stored(durable_db) == [("G5 Bullet", "5.6.27", "192.0.2.7")]
+
+
+async def test_a_console_that_hangs_is_given_up_on(
+    durable_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hang(_: ProtectClient) -> dict[str, CameraDetails]:
+        await asyncio.sleep(60)
+        return {}
+
+    monkeypatch.setattr(ProtectClient, "get_camera_details", hang)
+    monkeypatch.setattr(fetch_module, "DETAILS_TIMEOUT_SECONDS", 0.05)
+    service = await _install(durable_db)
+    started = time.monotonic()
+
+    await service._update_camera_details()
+
+    assert time.monotonic() - started < 10
+    assert await _stored(durable_db) == EARLIER
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_saving_the_settings_asks_unless_the_console_is_down(
+    durable_db: async_sessionmaker[AsyncSession],
+    protect: _Protect,
+    monkeypatch: pytest.MonkeyPatch,
+    listed: bool,
+) -> None:
+    async def refresh(manager: CameraManager, force: bool = False) -> list[ApiCamera]:
+        if not listed:
+            raise httpx.ConnectError("down")
+        camera = ApiCamera.from_api_response({"id": "gate", "name": "Gate"})
+        assert camera is not None
+        manager.cameras = [camera]
+        return manager.cameras
+
+    monkeypatch.setattr(CameraManager, "refresh_cameras", refresh)
+    service = await _install(durable_db)
+
+    assert await service.sync_cameras() == (1 if listed else -1)
+
+    assert await _stored(durable_db) == (
+        [("G5 Bullet", "5.6.27", "192.0.2.7")] if listed else EARLIER
+    )
 
 
 async def test_odd_details_are_left_out_or_cut_to_size(
@@ -189,6 +256,12 @@ async def test_protect_is_asked_at_the_start_and_once_an_hour(
     await service._monitor_interval_changes()
 
     assert bool(protect.asked) is asks
+    protect.asked.clear()
+
+    service.running = True
+    await service._monitor_interval_changes()
+
+    assert protect.asked == []
 
 
 @pytest.mark.parametrize("known", [True, False])
@@ -226,3 +299,32 @@ async def test_the_pages_show_what_is_known(
         ):
             assert (value in panel) is known
             assert (label in panel) is known
+
+
+async def test_the_address_is_for_administrators(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    await user_crud.create_user(
+        db, username="details-viewer", password="a-long-enough-password", is_admin=False
+    )
+    db.add(
+        Camera(
+            camera_id="gate",
+            name="Gate",
+            safe_name="Gate",
+            market_name="G5 Bullet",
+            host="192.0.2.7",
+        )
+    )
+    await db.flush()
+    await client.post(
+        "/login",
+        data={"username": "details-viewer", "password": "a-long-enough-password"},
+    )
+
+    panel = (
+        await client.get(app.url_path_for("cameras.camera_panel", camera_id="gate"))
+    ).text
+
+    assert "G5 Bullet" in panel
+    assert "192.0.2.7" not in panel
