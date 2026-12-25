@@ -8,7 +8,7 @@ the save payload from these alone (`to_update()`), never from the raw form.
 """
 
 import re
-from datetime import time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import PurePosixPath
 from typing import Any, Literal, Self, get_args
 
@@ -199,6 +199,18 @@ class CameraSettingsForm(_SettingsForm):
             if self.capture_start == self.capture_end:
                 raise ValueError(
                     "the start and end times are the same: choose All day to capture all day"
+                )
+            start, end = (
+                datetime.combine(date.min, at, tzinfo=UTC)
+                for at in (self.capture_start, self.capture_end)
+            )
+            if end < start:
+                end += timedelta(days=1)
+            longest = max(self.enabled_intervals or [0])
+            if end - start < timedelta(seconds=longest):
+                raise ValueError(
+                    "the start and end times are closer together than this camera's longest "
+                    f"interval ({longest} seconds), so a day could pass without a picture"
                 )
         return self
 

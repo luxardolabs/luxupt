@@ -6,21 +6,20 @@ the nightly run's is; one before the other's start runs past midnight. Sunrise a
 the site's location, so they do not depend on the zone.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from typing import Self
 
 from astral import Observer
-from astral.sun import elevation, noon, sunrise, sunset
+from astral.sun import elevation, noon
 
 from app.models.camera_model import Camera
 from app.models.enum_model import CaptureTimesKind
 from app.schemas.camera_schema import CameraRead
-from app.utils.nightly_schedule import run_on
+from app.utils.timezones import display_zone
 
-_HALF_DAY = timedelta(hours=12)
 # The sun's upper edge touches the horizon while its centre is this far below it.
 _HORIZON_DEGREES = -0.833
 # A polar night is shorter than this.
@@ -29,29 +28,59 @@ _DAYS_AHEAD = 370
 type Window = tuple[datetime, datetime]
 
 
+def _sun_is_up(site: Observer, at: datetime) -> bool:
+    return elevation(site, at, with_refraction=False) >= _HORIZON_DEGREES
+
+
+def _changes_between(
+    early: datetime, late: datetime, still_early: Callable[[datetime], bool]
+) -> datetime:
+    """The second at which something true at `early` and false at `late` stops being true."""
+    while late - early > timedelta(seconds=1):
+        middle = early + (late - early) / 2
+        if still_early(middle):
+            early = middle
+        else:
+            late = middle
+    return late
+
+
 @lru_cache(maxsize=1024)
 def daylight(latitude: float, longitude: float, day: date) -> Window | None:
-    """Sunrise and sunset around a day's solar noon, as UTC instants. None: the sun stays down.
+    """Sunrise and sunset of one day at a place, as UTC instants. None: the sun stays down.
 
-    A day the sun stays up runs from one solar midnight to the next, and so does the open end of a
-    day it only rises or only sets.
+    The day runs from one solar midnight to the next, and so does the light where the sun is up
+    all night: the days then meet. Found from the sun's height, since a UTC date can hold two
+    sunsets or none.
     """
-    observer = Observer(latitude, longitude)
-    midday = noon(observer, day)
-    rises: list[datetime] = []
-    sets: list[datetime] = []
-    for near in (midday.date() + timedelta(days=n) for n in (-1, 0, 1)):
-        for found, event in ((rises, sunrise), (sets, sunset)):
-            try:
-                found.append(event(observer, near))
-            # swallowed-exceptions: the sun does not cross the horizon that day, which is an answer
-            except ValueError:
-                continue
-    rise = max((r for r in rises if midday - _HALF_DAY <= r <= midday), default=None)
-    fall = min((s for s in sets if midday <= s <= midday + _HALF_DAY), default=None)
-    if rise is None and fall is None and elevation(observer, midday) < _HORIZON_DEGREES:
+    site = Observer(latitude, longitude)
+    midday = noon(site, day)
+    if not _sun_is_up(site, midday):
         return None
-    return rise or midday - _HALF_DAY, fall or midday + _HALF_DAY
+    before, after = (noon(site, day + timedelta(days=n)) for n in (-1, 1))
+    rise = before + (midday - before) / 2
+    fall = midday + (after - midday) / 2
+    if not _sun_is_up(site, rise):
+        rise = _changes_between(rise, midday, lambda at: not _sun_is_up(site, at))
+    if not _sun_is_up(site, fall):
+        fall = _changes_between(midday, fall, lambda at: _sun_is_up(site, at))
+    return rise, fall
+
+
+def _wall_clock(day: date, at: time, *, last: bool) -> datetime:
+    """The instant the site's clocks show a time: the first, or the last, of two in autumn.
+
+    A time the clocks skip in spring is the moment they jump.
+    """
+    zone = display_zone()
+    local = datetime.combine(day, at, tzinfo=zone)
+    first, second = (local.replace(fold=fold).astimezone(UTC) for fold in (0, 1))
+    if first <= second:
+        return second if last else first
+    offset = second.astimezone(zone).utcoffset()
+    return _changes_between(
+        second, first, lambda instant: instant.astimezone(zone).utcoffset() == offset
+    )
 
 
 @dataclass(frozen=True)
@@ -91,7 +120,10 @@ class CaptureTimes:
             if self.start is None or self.end is None:
                 return None
             last = day if self.end > self.start else day + timedelta(days=1)
-            window = run_on(day, self.start), run_on(last, self.end)
+            window = (
+                _wall_clock(day, self.start, last=False),
+                _wall_clock(last, self.end, last=True),
+            )
         else:
             if self.latitude is None or self.longitude is None:
                 return None

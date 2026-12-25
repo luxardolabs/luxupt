@@ -591,6 +591,9 @@ class CamerasViewService:
 
         success, message, cameras_synced = await self.update_fetch_settings(update_data)
 
+        if not success:
+            return success, message, cameras_synced, False
+
         # Re-enable any toggled-on disabled cameras
         if reactivate_cameras:
             for cam_id in reactivate_cameras:

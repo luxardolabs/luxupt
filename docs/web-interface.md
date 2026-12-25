@@ -234,12 +234,13 @@ Select which capture intervals apply to this camera. Useful for:
 
 The part of the day this camera is captured. Outside it no pictures are taken, so none are stored and UniFi Protect is not asked for any.
 
-| Option                | Captures                                                                                                                                                                                   |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **All day**           | Around the clock. The default.                                                                                                                                                             |
-| **Between two times** | From the start time to the end time every day, in the time zone set by `TZ` or `DISPLAY_TIMEZONE`. An end before the start runs past midnight: 22:00 to 06:00 captures the night.          |
-| **Sunrise to sunset** | Follows the seasons. Choose how many minutes before sunrise to start and after sunset to end (0 to 180, 30 by default). Needs the location in [Capture Settings](#location-section) first. |
+| Option                | Captures                                                                                                                                                                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **All day**           | Around the clock. The default.                                                                                                                                                                                                                                  |
+| **Between two times** | From the start time to the end time every day, in the time zone set by `TZ` or `DISPLAY_TIMEZONE`. An end before the start runs past midnight: 22:00 to 06:00 captures the night. The two times must be at least as far apart as the camera's longest interval. |
+| **Sunrise to sunset** | Follows the seasons. Choose how many minutes before sunrise to start and after sunset to end (0 to 180, 30 by default). Needs the location in [Capture Settings](#location-section) first.                                                                      |
 
+- When the clocks change, a time they skip counts as the moment they jump, and an end time that comes twice counts the second time.
 - A capture window that runs past midnight is still filed by calendar day, so a night is split between two days' timelapses.
 - Where the sun does not set in summer, **Sunrise to sunset** captures around the clock; where it does not rise in winter, it captures nothing until it does.
 - Today's expected count on the camera card covers only the time inside the window.
