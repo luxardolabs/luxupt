@@ -620,7 +620,14 @@ class CamerasViewService:
         minutes_before_sunrise: int | None,
         minutes_after_sunset: int | None,
     ) -> tuple[bool, str]:
-        """Validate the per-camera settings form and save it."""
+        """Validate the per-camera settings form and save it.
+
+        Capture times the form leaves out keep what is stored, and are checked with the rest: the
+        interval, the start and the end have to work together, whichever of them changed.
+        """
+        stored = await self.camera_service.get_by_id(camera_id)
+        if stored is None:
+            return False, "Camera not found"
         try:
             form = CameraSettingsForm.model_validate(
                 {
@@ -628,9 +635,9 @@ class CamerasViewService:
                     "rtsp_quality": rtsp_quality,
                     "is_active": is_active,
                     "enabled_intervals": enabled_intervals,
-                    "capture_times": capture_times,
-                    "capture_start": capture_start,
-                    "capture_end": capture_end,
+                    "capture_times": capture_times or stored.capture_times,
+                    "capture_start": capture_start or stored.capture_start,
+                    "capture_end": capture_end or stored.capture_end,
                     "minutes_before_sunrise": minutes_before_sunrise,
                     "minutes_after_sunset": minutes_after_sunset,
                 }

@@ -189,8 +189,8 @@
                                       checked=(camera.capture_times == 'fixed'), model="times", variant="list") }}
                         <div class="pl-7 space-y-1" x-show="times === 'fixed'">
                             <div class="grid grid-cols-2 gap-4">
-                                {{ text_input("capture_start", label="Start", type="time", value=camera.capture_start | time('24h') if camera.capture_start else "", extra_attrs=':disabled="times !== \'fixed\'"') }}
-                                {{ text_input("capture_end", label="End", type="time", value=camera.capture_end | time('24h') if camera.capture_end else "", extra_attrs=':disabled="times !== \'fixed\'"') }}
+                                {{ text_input("capture_start", label="Start", type="time", value=camera.capture_start | time('24h') if camera.capture_start else "", extra_attrs='required :disabled="times !== \'fixed\'"') }}
+                                {{ text_input("capture_end", label="End", type="time", value=camera.capture_end | time('24h') if camera.capture_end else "", extra_attrs='required :disabled="times !== \'fixed\'"') }}
                             </div>
                             <p class="text-xs text-surface-200">Time zone: {{ time_zone }}</p>
                         </div>

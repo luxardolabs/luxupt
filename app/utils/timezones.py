@@ -2,6 +2,7 @@
 
 import logging
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core import config
@@ -9,14 +10,19 @@ from app.core import config
 logger = logging.getLogger(__name__)
 
 
-def display_zone() -> ZoneInfo:
-    """Return the configured display/business zone, falling back to UTC if it is unknown."""
-    name = config.DISPLAY_TIMEZONE
+@lru_cache
+def _zone(name: str) -> ZoneInfo:
+    """The named zone, or UTC. Cached, so an unknown name is reported once, not at every use."""
     try:
         return ZoneInfo(name)
     except ZoneInfoNotFoundError, ValueError:
         logger.warning("Unknown DISPLAY_TIMEZONE %r — falling back to UTC", name)
         return ZoneInfo("UTC")
+
+
+def display_zone() -> ZoneInfo:
+    """Return the configured display/business zone, falling back to UTC if it is unknown."""
+    return _zone(config.DISPLAY_TIMEZONE)
 
 
 def to_display(value: datetime) -> datetime:

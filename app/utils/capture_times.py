@@ -35,14 +35,14 @@ def _sun_is_up(site: Observer, at: datetime) -> bool:
 def _changes_between(
     early: datetime, late: datetime, still_early: Callable[[datetime], bool]
 ) -> datetime:
-    """The second at which something true at `early` and false at `late` stops being true."""
+    """The whole second at which something true at `early` and false at `late` stops being true."""
     while late - early > timedelta(seconds=1):
         middle = early + (late - early) / 2
         if still_early(middle):
             early = middle
         else:
             late = middle
-    return late
+    return late.replace(microsecond=0)
 
 
 @lru_cache(maxsize=1024)
