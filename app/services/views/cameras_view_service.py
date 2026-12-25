@@ -3,11 +3,12 @@
 import base64
 import logging
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -524,6 +525,7 @@ class CamerasViewService:
     async def save_fetch_settings(
         self,
         *,
+        authorize: Callable[[AsyncSession], Awaitable[object]],
         enabled: str | None,
         intervals: list[int] | None,
         default_capture_method: str,
@@ -553,6 +555,7 @@ class CamerasViewService:
     ) -> tuple[bool, str, int | None, bool]:
         """Build the settings payload from raw form values, save, and re-enable toggled cameras.
 
+        `authorize(db)` runs in the save's own transaction and raises when the session has ended.
         Returns (success, message, cameras_synced, reactivated).
         """
         try:
@@ -589,15 +592,14 @@ class CamerasViewService:
             return False, validation_message(e), None, False
         update_data = form.to_update()
 
-        success, message, cameras_synced = await self.update_fetch_settings(update_data)
+        success, message, cameras_synced = await self.update_fetch_settings(
+            update_data,
+            reactivate_cameras=reactivate_cameras or (),
+            authorize=authorize,
+        )
 
         if not success:
             return success, message, cameras_synced, False
-
-        # Re-enable any toggled-on disabled cameras
-        if reactivate_cameras:
-            for cam_id in reactivate_cameras:
-                await self.update_camera_settings(cam_id, {"is_active": True})
 
         # Field names only: the payload carries the Protect API key and password.
         logger.info(
@@ -737,7 +739,11 @@ class CamerasViewService:
             }
 
     async def update_fetch_settings(
-        self, update_data: dict[str, Any]
+        self,
+        update_data: dict[str, Any],
+        *,
+        reactivate_cameras: Sequence[str],
+        authorize: Callable[[AsyncSession], Awaitable[object]],
     ) -> tuple[bool, str, int | None]:
         """Update fetch settings and sync cameras if API configured.
 
@@ -752,7 +758,9 @@ class CamerasViewService:
             # session must run nothing before sync_cameras() opens another, or that session waits
             # for the write lock this one would hold.
             api_config = await self.settings_service.save_fetch_settings_durable(
-                update_data
+                update_data,
+                reactivate_cameras=reactivate_cameras,
+                authorize=authorize,
             )
             if not api_config["has_base_url"] or not api_config["has_api_key"]:
                 return True, "Settings saved.", None
@@ -773,6 +781,8 @@ class CamerasViewService:
         except SettingsRefusedError as e:
             # Refused before the write: nothing was saved and nothing was sent.
             return False, str(e), None
+        except HTTPException:
+            raise  # the session ended before the save: the error page answers
         except Exception as e:
             logger.exception(
                 "Error updating fetch settings", extra={"error_type": type(e).__name__}

@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse
 
-from app.web.auth import require_admin
+from app.web.auth import require_admin, require_admin_locked
 from app.web.deps import TemplatesDep, TimelapsesViewDep
 
 logger = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ async def save_scheduler_settings(
     preset: Annotated[str | None, Form()] = None,
     pixel_format: Annotated[str | None, Form()] = None,
     ffmpeg_timeout: Annotated[int | None, Form()] = None,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Save scheduler settings (HTMX)."""
     context = await view_service.save_scheduler_settings(

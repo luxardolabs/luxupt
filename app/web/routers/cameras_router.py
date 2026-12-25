@@ -1,12 +1,18 @@
 """Camera routes for camera management and HTMX partials."""
 
 import logging
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app.web.auth import get_current_user, require_admin
+from app.web.auth import (
+    admin_locked,
+    get_current_user,
+    require_admin,
+    require_admin_locked,
+)
 from app.web.deps import CamerasViewDep, TemplatesDep
 from app.web.query_params import IntFilter
 from app.web.rate_limit import preview_allowed
@@ -155,6 +161,7 @@ async def save_fetch_settings(
         cameras_synced,
         reactivated,
     ) = await view_service.save_fetch_settings(
+        authorize=partial(admin_locked, request),
         enabled=enabled,
         intervals=intervals,
         default_capture_method=default_capture_method,
@@ -331,7 +338,7 @@ async def save_camera_settings(
     capture_end: Annotated[str | None, Form()] = None,
     minutes_before_sunrise: Annotated[int | None, Form()] = None,
     minutes_after_sunset: Annotated[int | None, Form()] = None,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Save camera capture settings."""
     success, message = await view_service.save_camera_settings(
@@ -443,7 +450,7 @@ async def delete_camera(
     request: Request,
     templates: TemplatesDep,
     view_service: CamerasViewDep,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Delete a camera from the database.
 

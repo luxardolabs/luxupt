@@ -159,12 +159,12 @@ def _refuse_non_admin(*, is_admin: bool) -> None:
 async def require_admin(request: Request) -> str:
     """The signed-in username, refusing a user who is not an admin.
 
-    Guards everything that changes state: a non-admin only views, and changes their own password.
+    For a page only administrators see, and for the state-changing routes that write in transactions
+    of their own; every other state-changing route uses `require_admin_locked`.
     The session gate (AuthRedirectMiddleware) runs before the body arrives, and a client may hold
     the body back for as long as it likes. So a request that changes something has its session read
     again here, once the body is in. The read is closed before the route runs: a route that calls
-    Protect holds no lock while it waits. A route that changes a credential uses
-    `require_admin_locked`.
+    Protect holds no lock while it waits.
     """
     username = get_current_user(request)
     is_admin = getattr(request.state, "session_is_admin", False)
@@ -179,11 +179,10 @@ async def require_admin(request: Request) -> str:
 
 
 async def signed_in_locked(request: Request, db: AsyncSession) -> User:
-    """The session's user, read again under the write lock of the request's own transaction.
+    """The session's user, read again under the write lock of the transaction that `db` is in.
 
     A password reset or change either committed before this read, which then refuses the session,
-    or waits until this request has committed. For the routes that check, create or change a
-    credential.
+    or waits until that transaction has committed.
     """
     claims = AuthService.decode_session(request.cookies.get(COOKIE_NAME, ""))
     if claims is None:
@@ -195,16 +194,20 @@ async def signed_in_locked(request: Request, db: AsyncSession) -> User:
     return user
 
 
-async def current_user_locked(request: Request, db: DbSession) -> str:
-    """`get_current_user` for a route that checks or changes the user's own credential."""
-    return (await signed_in_locked(request, db)).username
+async def admin_locked(request: Request, db: AsyncSession) -> User:
+    """`signed_in_locked`, refusing a user who is not an admin."""
+    user = await signed_in_locked(request, db)
+    _refuse_non_admin(is_admin=user.is_admin)
+    return user
 
 
 async def require_admin_locked(request: Request, db: DbSession) -> str:
-    """`require_admin` for a route that creates, changes or removes a credential."""
-    user = await signed_in_locked(request, db)
-    _refuse_non_admin(is_admin=user.is_admin)
-    return user.username
+    """`require_admin` for a route that writes on the request's own transaction.
+
+    A caller the route refuses is refused by `require_admin`, before anything waits for the lock.
+    """
+    await require_admin(request)
+    return (await admin_locked(request, db)).username
 
 
 def get_current_user(request: Request) -> str:

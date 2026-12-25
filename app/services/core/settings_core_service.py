@@ -1,5 +1,6 @@
 """Settings service for unified settings management."""
 
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -224,14 +225,23 @@ class SettingsCoreService:
         )
 
     async def save_fetch_settings_durable(
-        self, settings: dict[str, Any]
+        self,
+        settings: dict[str, Any],
+        *,
+        reactivate_cameras: Sequence[str] = (),
+        authorize: Callable[[AsyncSession], Awaitable[object]] | None = None,
     ) -> dict[str, Any]:
         """Save fetch settings in an OWNED, committed transaction so the FetchService worker
         (a separate session) reads them before sync_cameras() runs (§5e cross-process read).
         Delegates to the owned-session helper; does NOT use this service's handed session.
         Returns the API config in effect after the save (get_effective_api_config's shape)."""
         return _effective_api_config(
-            await _save_fetch_settings_durable(settings, _refuse_an_unsafe_save)
+            await _save_fetch_settings_durable(
+                settings,
+                _refuse_an_unsafe_save,
+                reactivate_cameras=reactivate_cameras,
+                authorize=authorize,
+            )
         )
 
     # Scheduler settings methods

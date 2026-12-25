@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
 from app.core import config
-from app.web.auth import get_current_user, require_admin
+from app.web.auth import get_current_user, require_admin, require_admin_locked
 from app.web.deps import ImagesViewDep, TemplatesDep
 from app.web.query_params import (
     IntFilter,
@@ -335,7 +335,7 @@ async def delete_images(
     interval: IntFilter = None,
     expected_count: IntFilter = None,
     expected_timestamp_sum: IntFilter = None,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Delete images matching filters."""
     # Handle empty strings from form

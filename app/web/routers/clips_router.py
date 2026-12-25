@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
-from app.web.auth import get_current_user, require_admin
+from app.web.auth import get_current_user, require_admin, require_admin_locked
 from app.web.deps import ClipsViewDep, TemplatesDep
 from app.web.query_params import ClipStatusFilter, PageNumber
 
@@ -76,7 +76,7 @@ async def create_clip(
     past_minutes: Annotated[int, Form()],
     future_minutes: Annotated[int, Form()],
     camera_id: Annotated[str, Form()] = "",
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Save a clip by hand."""
     context, status_code = await view_service.create_clip(
@@ -112,7 +112,7 @@ async def save_clip_settings(
     view_service: ClipsViewDep,
     clip_retention_days: Annotated[str, Form()] = "",
     confirmed_days: Annotated[str, Form()] = "",
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Save the clip settings."""
     context, status_code = await view_service.save_clip_settings(
@@ -163,7 +163,7 @@ async def serve_clip(
 async def delete_clip(
     clip_id: str,
     view_service: ClipsViewDep,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Delete a clip and its file."""
     if not await view_service.delete_clip(clip_id, deleted_by=user):

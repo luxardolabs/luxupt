@@ -414,7 +414,7 @@ async def update_backup_settings(
     retention: Annotated[int, Form()] = 5,
     interval_hours: Annotated[int, Form()] = 1,
     backup_dir: Annotated[str, Form()] = "backups",
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Update backup settings."""
     context, status_code = await view_service.save_backup_settings(

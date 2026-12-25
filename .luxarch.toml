@@ -63,12 +63,12 @@ enabled = true
 [session]
 no_nesting = true
 
-# JWT auth (app/web/auth.py): get_current_user establishes identity. The routes that check, create
-# or change a credential use the _locked dependencies, which read the session's user again under the
-# request's write lock and answer 401 once a password reset or change has ended the session.
+# JWT auth (app/web/auth.py): get_current_user establishes identity. A route that writes on the
+# request's transaction uses require_admin_locked, which reads the session's user again under the
+# write lock and answers 401 once a password reset or change has ended the session.
 [auth]
 # require_api_key (app/api/deps.py) is the JSON API's: a machine caller's key, never the session.
-deps = ["get_current_user", "current_user_locked", "require_admin_locked", "require_api_key"]
+deps = ["get_current_user", "require_admin_locked", "require_api_key"]
 
 # Who calls the JSON API (fw.api_contract_paths): the automations that trigger clips.
 [api]

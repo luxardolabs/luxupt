@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
-from app.web.auth import get_current_user, require_admin
+from app.web.auth import get_current_user, require_admin, require_admin_locked
 from app.web.deps import TemplatesDep, TimelapsesViewDep
 from app.web.query_params import (
     IntervalSeconds,
@@ -118,7 +118,7 @@ async def create_historical_timelapse(
     output_mode: str = Form(default="per_day"),  # per_day | combined
     keep_images: str | None = Form(default=None),
     recreate_existing: str | None = Form(default=None),
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Create one or more historical timelapse jobs.
 
@@ -155,7 +155,7 @@ async def create_timelapse(
     camera_id: Annotated[str, Form()],
     date_str: Annotated[IsoDate, Form(alias="date")],
     interval: Annotated[IntervalSeconds, Form()],
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Create a new timelapse job (HTMX).
 
@@ -361,7 +361,7 @@ async def delete_timelapse(
     request: Request,
     templates: TemplatesDep,
     view_service: TimelapsesViewDep,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Delete a timelapse (database record and files)."""
     # Deletion + the OOB stats context the fragment re-renders are one view operation.
