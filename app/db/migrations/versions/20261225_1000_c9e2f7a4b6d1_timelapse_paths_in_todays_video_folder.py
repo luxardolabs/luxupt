@@ -10,7 +10,7 @@ moved. A row left behind may only mean a disk that is not mounted, so that is a 
 commands that look again.
 
 Every file is looked for before the first UPDATE: that takes SQLite's write lock, and the app may
-still be running on the earlier release.
+still be running on the earlier release. A row the app changed meanwhile is not written over.
 
 The downgrade changes nothing: the corrected path is right for the earlier release too.
 
@@ -86,13 +86,14 @@ def upgrade() -> None:
                 "video": str(video),
                 "thumbnail": str(thumbnail) if thumbnail.is_file() else thumbnail_path,
                 "id": timelapse_id,
+                "stored": file_path,
             }
         )
     if corrections:
         bind.execute(
             sa.text(
                 "UPDATE timelapses SET file_path = :video, thumbnail_path = :thumbnail "
-                "WHERE id = :id"
+                "WHERE id = :id AND file_path = :stored"
             ),
             corrections,
         )

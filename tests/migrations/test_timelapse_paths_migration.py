@@ -125,8 +125,13 @@ def test_only_the_videos_own_thumbnail_is_taken(tmp_path: Path, videos: Path) ->
 
 @pytest.mark.parametrize("found", [True, False])
 def test_a_row_left_behind_is_warned_about(
-    tmp_path: Path, videos: Path, capfd: pytest.CaptureFixture[str], found: bool
+    tmp_path: Path,
+    videos: Path,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    found: bool,
 ) -> None:
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
     (videos / PLACE / "a.mp4").touch()
     rows: list[tuple[str | None, str | None]] = [(f"{OLD}/{PLACE}/a.mp4", None)]
     if not found:
@@ -135,7 +140,8 @@ def test_a_row_left_behind_is_warned_about(
     _upgrade(tmp_path, rows)
 
     logged = "".join(capfd.readouterr())
-    assert (f"downgrade {BEFORE} && " in logged) is not found
+    # Once for each of the two upgrades
+    assert logged.count(f"downgrade {BEFORE} && ") == (0 if found else 2)
 
 
 def test_files_are_looked_for_before_the_database_is_locked(
@@ -166,3 +172,34 @@ def test_files_are_looked_for_before_the_database_is_locked(
     _upgrade(tmp_path, rows)
 
     assert looked_for[:4] == ["a.mp4", "a_thumb.jpg", "b.mp4", "b_thumb.jpg"]
+
+
+def test_one_file_goes_to_one_row(tmp_path: Path, videos: Path) -> None:
+    (videos / PLACE / "a.mp4").touch()
+
+    after = _upgrade(
+        tmp_path, [(f"{OLD}/{PLACE}/a.mp4", None), (f"/older/{PLACE}/a.mp4", None)]
+    )
+
+    assert after == [
+        (f"output/videos/{PLACE}/a.mp4", None),
+        (f"/older/{PLACE}/a.mp4", None),
+    ]
+
+
+def test_a_row_the_app_changes_meanwhile_is_not_written_over(
+    tmp_path: Path, videos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (videos / PLACE / "a.mp4").touch()
+    new = f"output/videos/{PLACE}/new.mp4"
+    is_file = Path.is_file
+
+    def changes_the_row(path: Path) -> bool:
+        if path.name == "a.mp4":
+            with closing(sqlite3.connect(tmp_path / "timelapse.db")) as app, app:
+                app.execute("UPDATE timelapses SET file_path = ?", (new,))
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", changes_the_row)
+
+    assert _upgrade(tmp_path, [(f"{OLD}/{PLACE}/a.mp4", None)]) == [(new, None)]
