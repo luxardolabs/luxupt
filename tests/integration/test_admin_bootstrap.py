@@ -14,7 +14,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,7 @@ from app.services.core.admin_bootstrap_core_service import (
     UnknownUserError,
 )
 from app.services.core.user_core_service import UserCoreService
+from app.web.main import app
 from app.web.rate_limit import limiter
 
 PASSWORD = "a-long-enough-password"
@@ -216,6 +217,7 @@ async def test_a_locked_change_says_it_is_locked_even_for_the_right_password(
     assert locked.headers["retry-after"] == "900"
     assert "Too many wrong current passwords" in locked.text
     assert "up to 15 minutes" in locked.text
+    assert "someone else may be signed in as you" in locked.text
     assert (
         "docker exec &lt;container&gt; python -m app.cli reset-password &lt;username&gt;"
         in locked.text
@@ -223,7 +225,7 @@ async def test_a_locked_change_says_it_is_locked_even_for_the_right_password(
     assert "not correct" not in locked.text
 
 
-async def test_a_recovery_reset_ends_the_change_lockout(
+async def test_a_recovery_reset_ends_the_lockout_another_holder_of_the_session_keeps(
     client: AsyncClient, db: AsyncSession
 ) -> None:
     await user_crud.create_user(
@@ -232,9 +234,9 @@ async def test_a_recovery_reset_ends_the_change_lockout(
     await _login(client, "owner", PASSWORD)
     new = "the-owners-own-password"
 
-    async def change(current: str) -> int:
+    async def change(holder: AsyncClient, current: str) -> int:
         limiter.reset()
-        answer = await client.post(
+        answer = await holder.post(
             "/account/password",
             data={
                 "current_password": current,
@@ -244,14 +246,21 @@ async def test_a_recovery_reset_ends_the_change_lockout(
         )
         return answer.status_code
 
-    for _ in range(5):
-        assert await change("not-it-at-all-123") == 403
-    assert await change(PASSWORD) == 429
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="https://test"
+    ) as other:
+        other.cookies.update(client.cookies)
+        for _ in range(5):
+            assert await change(other, "not-it-at-all-123") == 403
+        assert await change(client, PASSWORD) == 429
 
-    temporary = await AdminBootstrapCoreService().reset_password(db, "owner")
-    await _login(client, "owner", temporary)
+        temporary = await AdminBootstrapCoreService().reset_password(db, "owner")
+        await _login(client, "owner", temporary)
+        for _ in range(5):
+            # signed out: sent to sign in, its guess never counted
+            assert await change(other, "not-it-at-all-123") == 302
 
-    assert await change(temporary) == 303
+        assert await change(client, temporary) == 303
 
 
 async def test_the_change_form_needs_the_current_password(

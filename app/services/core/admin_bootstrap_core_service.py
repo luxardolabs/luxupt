@@ -150,9 +150,10 @@ async def current_password_attempt(db: AsyncSession, login: str, stored: str) ->
         _change_checks[stored] = recent
         return (
             "Too many wrong current passwords. Wait up to "
-            f"{CHANGE_WINDOW_SECONDS / 60:.0f} minutes and try again, or reset the password "
-            "on the machine LuxUPT runs on: docker exec <container> "
-            "python -m app.cli reset-password <username>"
+            f"{CHANGE_WINDOW_SECONDS / 60:.0f} minutes and try again. If you are still "
+            "locked out, someone else may be signed in as you. Resetting the password signs "
+            "them out and ends the lockout. On the machine LuxUPT runs on: "
+            "docker exec <container> python -m app.cli reset-password <username>"
         )
     _change_checks[stored] = [*recent, now]
     return ""
