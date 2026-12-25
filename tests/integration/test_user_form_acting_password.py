@@ -4,11 +4,14 @@ A stolen administrator session would otherwise make itself an account that outli
 new administrator, a password set on an existing one, or an existing user promoted.
 """
 
+import asyncio
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.user_crud import user_crud
+from app.db.database import get_db_context
 from app.models.user_model import User
 from app.utils.password_hash import verify_password
 from app.web.rate_limit import limiter
@@ -143,6 +146,81 @@ async def test_five_wrong_tries_lock_the_user_form_and_the_password_page(
     assert "Too many wrong current passwords" in locked.text
     assert await user_crud.get_by_username(db, "extra") is None
     assert own_page.status_code == 429
+
+
+async def test_wrong_tries_on_the_password_page_lock_the_edit_form(
+    client: AsyncClient, db: AsyncSession, viewer: User
+) -> None:
+    for _ in range(5):
+        limiter.reset()
+        await client.post(
+            "/account/password",
+            data={
+                "current_password": WRONG,
+                "new_password": NEW_PASSWORD,
+                "confirm_password": NEW_PASSWORD,
+            },
+        )
+
+    locked = await client.post(
+        f"/system/users/{viewer.id}",
+        data={"username": "viewer", "is_admin": "true", "current_password": PASSWORD},
+    )
+
+    assert locked.status_code == 429
+    await db.refresh(viewer)
+    assert not viewer.is_admin
+
+
+async def test_guesses_sent_together_get_five_comparisons(
+    client: AsyncClient, real_commits: None
+) -> None:
+    async with get_db_context() as db:
+        await user_crud.create_user(
+            db, username="owner", password=PASSWORD, is_admin=True
+        )
+    await client.post("/login", data={"username": "owner", "password": PASSWORD})
+
+    answers = await asyncio.gather(
+        *(
+            client.post(
+                "/system/users",
+                data={
+                    "username": f"extra{n}",
+                    **SET_PASSWORD,
+                    "current_password": f"{WRONG}{n}",
+                },
+            )
+            for n in range(12)
+        )
+    )
+
+    codes = [answer.status_code for answer in answers]
+    assert (codes.count(403), codes.count(429)) == (5, 7)
+
+
+async def test_text_utf8_cannot_hold_is_a_wrong_password(
+    client: AsyncClient, admin: User
+) -> None:
+    fields = {
+        "username": b"extra",
+        "password": NEW_PASSWORD.encode(),
+        "confirm_password": NEW_PASSWORD.encode(),
+        "current_password": b"+2AA-aaaaaaaaaaaa",  # UTF-7 for a lone surrogate, then ASCII
+    }
+    body = b"".join(
+        b'--b\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+        % (name.encode(), value)
+        for name, value in fields.items()
+    )
+
+    resp = await client.post(
+        "/system/users",
+        content=body + b"--b--\r\n",
+        headers={"Content-Type": "multipart/form-data; boundary=b; charset=utf-7"},
+    )
+
+    assert resp.status_code == 403
 
 
 async def test_the_right_password_clears_the_count(

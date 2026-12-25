@@ -39,11 +39,17 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
     Returns False rather than raising on a wrong password OR an unreadable stored hash: the
     caller is an auth path whose only correct answer is "no". A malformed hash must not
-    become a 500 on the login route.
+    become a 500 on the login route. Nor must text UTF-8 cannot hold (a lone surrogate, which a
+    form in another charset can carry): no stored hash was made from it.
     """
     try:
         return _hasher.verify(hashed_password, plain_password)
-    except VerifyMismatchError, VerificationError, InvalidHashError:
+    except (
+        VerifyMismatchError,
+        VerificationError,
+        InvalidHashError,
+        UnicodeEncodeError,
+    ):
         return False
 
 

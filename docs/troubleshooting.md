@@ -460,7 +460,7 @@ ______________________________________________________________________
 
 ### Locked Out of the Password Change Page
 
-**Symptom:** "Too many wrong current passwords" on the **Change your password** page, or when you add or edit a user, even with the right password.
+**Symptom:** "Too many wrong current passwords" on the **Change your password** page, or when you add a user, set a password or make someone an administrator, even with the right password.
 
 **Cause:** The current password was wrong five times within 15 minutes. If your password was set for you, every other page sends you back to this one until you change it.
 
