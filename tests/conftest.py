@@ -85,7 +85,7 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 
 # «EDIT» — the app's sessionmaker (the one the root conftest's TEST_DB_SESSION_FACTORY names) and
 # its seeder
-from app.db.database import async_session, seed_singleton_settings  # noqa: E402
+from app.db.database import async_session, engine, seed_singleton_settings  # noqa: E402
 
 # «EDIT» — the app instance (module-level: create_app() registers process-global state such as
 # the Prometheus collectors, so it is built once, exactly as in production)
@@ -223,6 +223,17 @@ def durable_db(real_commits: None) -> async_sessionmaker[AsyncSession]:
     settings (``expire_on_commit=False``, ``autoflush=False``).
     """
     return async_session
+
+
+@pytest.fixture
+async def short_lock_waits(
+    durable_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[None]:
+    """Every connection opened in the test waits 0.1 s for the write lock, not 30."""
+    monkeypatch.setattr("app.core.config.DATABASE_BUSY_TIMEOUT", 100)
+    await engine.dispose()
+    yield
+    await engine.dispose()
 
 
 @pytest.fixture

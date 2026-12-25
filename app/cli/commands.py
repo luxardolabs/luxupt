@@ -151,8 +151,12 @@ async def prune(before: date, only: str | None, *, apply: bool) -> None:
         sys.stdout.write("Nothing was removed. Add --apply yes to remove it\n")
         return
     if only in (None, "activities"):
-        activities = await prune_activities(before)
-        sys.stdout.write(f"Removed {activities.activities} activity log entries\n")
+        try:
+            activities = await prune_activities(before)
+        except PruneRefusedError as e:
+            _print_removed_activities(e.removed)
+            raise
+        _print_removed_activities(activities)
     if only in (None, "captures"):
         try:
             captures = await prune_captures(before)
@@ -160,6 +164,10 @@ async def prune(before: date, only: str | None, *, apply: bool) -> None:
             _print_removed(e.removed)
             raise
         _print_removed(captures)
+
+
+def _print_removed_activities(removed: PruneCounts) -> None:
+    sys.stdout.write(f"Removed {removed.activities} activity log entries\n")
 
 
 def _print_removed(removed: PruneCounts) -> None:
@@ -188,8 +196,11 @@ async def _run_prune(argv: list[str]) -> None:
     try:
         flags = _prune_flags(argv)
         before = date.fromisoformat(flags.get("before", ""))
-        if before > business_day():
-            raise ValueError("--before is in the future")
+        today = business_day()
+        if before > today:
+            raise ValueError(
+                f"--before is in the future: use {today}, today, or an earlier date"
+            )
         only = flags.get("only")
         if only not in (None, "captures", "activities"):
             raise ValueError("--only takes captures or activities")

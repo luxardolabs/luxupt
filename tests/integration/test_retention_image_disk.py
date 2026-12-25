@@ -172,16 +172,12 @@ async def test_summary_counts_and_plan(db: AsyncSession) -> None:
     assert "(activity_type=? AND timestamp>?)" in detail, detail
 
 
+@pytest.mark.usefixtures("short_lock_waits")
 @pytest.mark.parametrize("locked", [False, True])
 async def test_health_while_locked(
     durable_db: Maker, client: AsyncClient, locked: bool
 ) -> None:
-    async with durable_db() as holder, durable_db() as other:
-        # Shorten the wait on the connections the pool will hand out.
-        for session in (holder, other):
-            await session.execute(text("PRAGMA busy_timeout=300"))
-            await session.commit()
-        await other.close()
+    async with durable_db() as holder:
         if locked:
             await holder.execute(text("SELECT 1"))
         response = await client.get("/health")

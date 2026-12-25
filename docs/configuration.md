@@ -527,6 +527,8 @@ docker compose run --rm luxupt alembic -c app/alembic.ini upgrade head
 docker compose up -d
 ```
 
+LuxUPT is down while the `alembic` line runs. That is seconds for most installs, but an upgrade that reworks a large table takes longer: 2026.12.4 took 8 and a half minutes on a 1.3 GB database on hard drives. Let it finish.
+
 The app never migrates its database itself. If you skip the `alembic` line, LuxUPT refuses to start and its log names the command to run.
 
 `luxupt` is the service's name in the compose file. With [more than one instance](#multiple-unifi-protect-systems), each has its own database, so migrate each one, before its first start too:
@@ -591,9 +593,17 @@ A large history makes the database bigger and slower to back up. This removes ev
    docker exec -it luxupt python -m app.main prune --before 2026-06-01 --apply yes
    ```
 
-Add `--only captures` or `--only activities` to remove just one of them. LuxUPT can keep running. Ctrl-C stops the command, but only with the `-it` shown here: without it, or when the terminal is closed, the removal carries on in the container. However it was stopped, run it again to finish. It refuses while a timelapse from before that date is waiting or being made, and when the image folder is empty, which means its disk is not mounted.
+Add `--only captures` or `--only activities` to remove just one of them. LuxUPT can keep running: while it has the database in use, the removal waits and tries again, and the log line on your terminal says so. It stops only after 30 minutes without a gap. Ctrl-C stops the command, but only with the `-it` shown here: without it, or when the terminal is closed, the removal carries on in the container. However it was stopped, run it again to finish. It refuses while a timelapse from before that date is waiting or being made, and when the image folder is empty, which means its disk is not mounted.
 
-The date's own day is kept. To keep the history short from then on, set `CAPTURE_RETENTION_DAYS` and `ACTIVITY_RETENTION_DAYS` ([History](#history)).
+**A large history on hard drives** goes faster with LuxUPT stopped. One install removed 936,000 captures and 777,000 activity log entries in 46 minutes that way. Nothing is captured meanwhile:
+
+```bash
+docker compose stop luxupt
+docker compose run --rm luxupt python -m app.main prune --before 2026-06-01 --apply yes
+docker compose up -d
+```
+
+The date's own day is kept, and today is the latest date it takes. To keep the history short from then on, set `CAPTURE_RETENTION_DAYS` and `ACTIVITY_RETENTION_DAYS` ([History](#history)).
 
 ### Database Location
 
