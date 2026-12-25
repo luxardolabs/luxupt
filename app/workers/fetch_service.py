@@ -399,7 +399,9 @@ class FetchService:
             base_url, username, password, verify_ssl = login
             if not (base_url and username and password):
                 async with get_db_context() as db:
-                    await camera_crud.clear_details(db)
+                    # Unless a save has added one since
+                    if await SettingsCoreService(db).get_protect_credentials() == login:
+                        await camera_crud.clear_details(db)
                 return
             async with (
                 asyncio.timeout(DETAILS_TIMEOUT_SECONDS),
