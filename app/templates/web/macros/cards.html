@@ -229,8 +229,8 @@
                     <span class="text-white font-medium">{{ stats.capture_days }}</span>
                 </div>
             </div>
-            <!-- Today's captures by interval -->
-            {% if stats.interval_stats and is_capturing %}
+            <!-- Today's captures by interval; before today's capture times start, none are due -->
+            {% if stats.interval_stats and is_capturing and not (resumes_at and not stats.today_summary.expected) %}
             <div class="mt-1.5 pt-1.5 border-t border-surface-400/20">
                 <!-- Summary state line -->
                 <div class="flex items-center justify-between text-xs text-surface-300 mb-1.5">

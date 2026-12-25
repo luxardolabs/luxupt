@@ -635,9 +635,11 @@ class CamerasViewService:
                     "rtsp_quality": rtsp_quality,
                     "is_active": is_active,
                     "enabled_intervals": enabled_intervals,
-                    "capture_times": capture_times or stored.capture_times,
-                    "capture_start": capture_start or stored.capture_start,
-                    "capture_end": capture_end or stored.capture_end,
+                    "capture_times": (capture_times or "").strip()
+                    or stored.capture_times,
+                    "capture_start": (capture_start or "").strip()
+                    or stored.capture_start,
+                    "capture_end": (capture_end or "").strip() or stored.capture_end,
                     "minutes_before_sunrise": minutes_before_sunrise,
                     "minutes_after_sunset": minutes_after_sunset,
                 }
