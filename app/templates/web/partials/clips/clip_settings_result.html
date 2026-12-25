@@ -1,0 +1,18 @@
+{# Result of the clip settings form #}
+{% from "macros/alerts.html" import alert, alert_block %}
+{% from "macros/forms.html" import checkbox %}
+
+{% if error %}
+{{ alert(error, type="danger") }}
+{% elif clips_deleted %}
+{% call alert_block(type="warning", title="Not saved yet") %}
+    <p class="mb-3">
+        Keeping clips for {{ clip_retention_days }} day{{ '' if clip_retention_days == 1 else 's' }} deletes {{ clips_deleted }} clip{{ '' if clips_deleted == 1 else 's' }} you have now, within the hour. They cannot be brought back.
+    </p>
+    {{ checkbox("confirmed_days", "Delete them, then press Save Settings", value=clip_retention_days) }}
+{% endcall %}
+{% else %}
+{{ alert("Clip settings saved", type="success") }}
+{% with oob = true %}{% include "partials/clips/clip_retention.html" %}{% endwith %}
+<div data-init="panel-result-close" data-init-delay="1500" class="hidden"></div>
+{% endif %}

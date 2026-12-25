@@ -158,6 +158,7 @@ async def get_system_view_service(
     timelapse_service: TimelapseBrowserServiceDep,
     activity_service: ActivityServiceDep,
     settings_service: SettingsServiceDep,
+    db: DbSession,
 ) -> SystemViewService:
     """Get system view service instance."""
     return SystemViewService(
@@ -166,6 +167,7 @@ async def get_system_view_service(
         timelapse_service,
         activity_service,
         settings_service,
+        ClipCoreService(db),
         request,
     )
 

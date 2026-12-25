@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import config
 from app.db.base import with_column_defaults
 from app.models.fetch_settings_model import FetchSettings
 from app.schemas.fetch_settings_schema import FetchSettingsUpdate
@@ -62,6 +63,13 @@ class CRUDFetchSettings:
         """Get configured intervals."""
         settings = await self.get_settings(db)
         return settings.get_intervals()
+
+    async def get_clip_retention_days(self, db: AsyncSession) -> int:
+        """Days a saved clip is kept: the saved setting, else CLIP_RETENTION_DAYS. 0 keeps every
+        clip. Held to a century, which a date can still go back."""
+        stored = (await self.get_settings(db)).clip_retention_days
+        days = config.CLIP_RETENTION_DAYS if stored is None else stored
+        return min(days, config.MAX_CLIP_RETENTION_DAYS)
 
     async def is_enabled(self, db: AsyncSession) -> bool:
         """Check if fetch is enabled."""

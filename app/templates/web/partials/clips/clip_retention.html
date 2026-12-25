@@ -1,0 +1,2 @@
+{# How long clips are kept. Saving the clip settings updates it in place: `oob` is set there. #}
+<span id="clip-retention"{% if oob is defined and oob %} hx-swap-oob="true"{% endif %}>{% if clip_retention_days %}for {{ clip_retention_days }} day{{ '' if clip_retention_days == 1 else 's' }}{% else %}until you delete them{% endif %}</span>

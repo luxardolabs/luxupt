@@ -118,6 +118,13 @@ class FetchSettings(Base, TimestampMixin):
         Integer, default=300, nullable=False
     )
 
+    # ===========================================
+    # Clip Settings
+    # ===========================================
+
+    # Days a saved clip is kept; 0 keeps every clip (null = CLIP_RETENTION_DAYS)
+    clip_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     def __repr__(self) -> str:
         return f"<FetchSettings(enabled={self.enabled}, intervals={self.intervals})>"
 

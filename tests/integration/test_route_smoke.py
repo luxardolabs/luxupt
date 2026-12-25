@@ -121,6 +121,7 @@ def _ran(resp: Any, what: str) -> None:
 
 STATIC_GETS = [
     "/account/password",
+    "/clips/settings",
     "/dashboard",
     "/openapi.json",
     "/cameras/capture-stats",

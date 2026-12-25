@@ -20,6 +20,7 @@ from app.schemas.settings_form_schema import BackupSettingsForm
 from app.services.core.activity_core_service import ActivityCoreService
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.capture_stats_core_service import CaptureStatsCoreService
+from app.services.core.clip_core_service import ClipCoreService
 from app.services.core.settings_core_service import SettingsCoreService
 from app.services.core.timelapse_browser_core_service import TimelapseBrowserCoreService
 from app.services.views._camera_options import (
@@ -59,6 +60,7 @@ class SystemViewService:
         timelapse_service: TimelapseBrowserCoreService,
         activity_service: ActivityCoreService,
         settings_service: SettingsCoreService,
+        clip_service: ClipCoreService,
         request: Request,
     ):
         """Initialize with core services, and the request every URL is resolved through."""
@@ -69,6 +71,7 @@ class SystemViewService:
         self.timelapse_service = timelapse_service
         self.activity_service = activity_service
         self.settings_service = settings_service
+        self.clip_service = clip_service
 
     async def get_system_context(self) -> dict[str, Any]:
         """Get all data needed for system page."""
@@ -115,6 +118,8 @@ class SystemViewService:
         return {
             "tabs": system_tabs(self.path, session_is_admin=self.session_is_admin),
             "backup_settings_url": str(self.path("system.backup_settings_panel")),
+            "clip_settings_url": str(self.path("clips.clip_settings_panel")),
+            "clip_retention_days": await self.clip_service.get_clip_retention_days(),
             "system_info": system_info,
             "storage_info": storage_info,
             "db_stats": db_stats,

@@ -90,6 +90,44 @@ async def create_clip(
     )
 
 
+@router.get("/settings", name="clips.clip_settings_panel", response_class=HTMLResponse)
+async def clip_settings_panel(
+    request: Request,
+    templates: TemplatesDep,
+    view_service: ClipsViewDep,
+    user: str = Depends(require_admin),
+) -> Response:
+    """Render the clip settings panel."""
+    return templates.TemplateResponse(
+        request,
+        "partials/clips/clip_settings_panel.html",
+        await view_service.get_clip_settings_context(),
+    )
+
+
+@router.post("/settings", name="clips.save_clip_settings", response_class=HTMLResponse)
+async def save_clip_settings(
+    request: Request,
+    templates: TemplatesDep,
+    view_service: ClipsViewDep,
+    clip_retention_days: Annotated[str, Form()] = "",
+    confirmed_days: Annotated[str, Form()] = "",
+    user: str = Depends(require_admin),
+) -> Response:
+    """Save the clip settings."""
+    context, status_code = await view_service.save_clip_settings(
+        clip_retention_days=clip_retention_days,
+        confirmed_days=confirmed_days,
+        updated_by=user,
+    )
+    return templates.TemplateResponse(
+        request,
+        "partials/clips/clip_settings_result.html",
+        context,
+        status_code=status_code,
+    )
+
+
 @router.get(
     "/{clip_id}/lightbox", name="clips.clip_lightbox", response_class=HTMLResponse
 )

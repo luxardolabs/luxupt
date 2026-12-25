@@ -14,6 +14,10 @@ LuxUPT needs a Protect username and password for this (Cameras, Fetch Settings),
 - Once a key has saved more than 48 hours of footage in a day (overlapping clips each count), or has 10 hours waiting to be saved, new events are refused with a 409.
 - About a minute after the event ends, LuxUPT saves one video per camera. A failed export is tried again for most of a day, so a Protect update or restart only delays it. One that still fails is shown as failed on the Clips page.
 
+## How long clips are kept
+
+A clip is deleted with its video 90 days after it ended. An administrator changes that under **Clip Settings**, on the System page or at the foot of the Clips page. Set 0 to keep every clip until you delete it. If a shorter time deletes clips you have now, LuxUPT says how many and asks first.
+
 ## Create an API key
 
 An administrator creates keys under System, API Keys. Give each system its own key, limited to the cameras it needs. The key is shown once. Revoking it stops it at once and cancels any event it still has recording.

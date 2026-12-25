@@ -11,8 +11,10 @@ from app.core import config
 from app.models.enum_model import ClipStatus
 from app.schemas.clip_schema import ClipTrigger
 from app.schemas.pagination_schema import build_pagination
+from app.schemas.settings_form_schema import ClipSettingsForm
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.clip_core_service import ClipCoreService, ClipRefusedError
+from app.services.views._settings_validation import validation_message
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +87,8 @@ class ClipsViewService:
                 {"value": s.value, "label": label}
                 for s, label in _STATUS_LABELS.items()
             ],
-            "retention_days": config.CLIP_RETENTION_DAYS,
+            "clip_retention_days": await self.clip_service.get_clip_retention_days(),
+            "clip_settings_url": str(self.path("clips.clip_settings_panel")),
             "list_url": str(self.path("clips.clips_list_partial")),
             "create_url": str(self.path("clips.create_clip_panel")),
             "setup_url": f"{self.path('api_keys.keys_page')}#home-assistant",
@@ -137,6 +140,45 @@ class ClipsViewService:
             "error": error,
             "clips_list_url": str(self.path("clips.clips_list_partial")),
         }
+
+    async def get_clip_settings_context(self) -> dict[str, Any]:
+        """The clip settings panel."""
+        return {
+            "clip_retention_days": await self.clip_service.get_clip_retention_days(),
+            "save_url": str(self.path("clips.save_clip_settings")),
+        }
+
+    async def save_clip_settings(
+        self, *, clip_retention_days: str, confirmed_days: str, updated_by: str
+    ) -> tuple[dict[str, Any], int]:
+        """Save the clip settings: (result context, status code). A limit that deletes clips kept
+        until now is saved only once the administrator has agreed to that very limit."""
+        context: dict[str, Any] = {"error": None, "clips_deleted": 0}
+        try:
+            form = ClipSettingsForm.model_validate(
+                {
+                    "clip_retention_days": clip_retention_days,
+                    "confirmed_days": confirmed_days,
+                }
+            )
+        except ValidationError as exc:
+            return {**context, "error": validation_message(exc)}, 400
+        context["clip_retention_days"] = form.clip_retention_days
+        if form.confirmed_days != form.clip_retention_days:
+            clips_deleted = await self.clip_service.count_clips_deleted_by(
+                form.clip_retention_days
+            )
+            if clips_deleted:
+                return {**context, "clips_deleted": clips_deleted}, 409
+        await self.clip_service.set_clip_retention_days(form.clip_retention_days)
+        logger.info(
+            "Clip settings updated",
+            extra={
+                "clip_retention_days": form.clip_retention_days,
+                "updated_by": updated_by,
+            },
+        )
+        return context, 200
 
     async def get_lightbox_context(self, clip_id: str) -> dict[str, Any] | None:
         """The player for one saved clip."""

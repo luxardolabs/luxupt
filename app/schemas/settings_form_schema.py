@@ -14,6 +14,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.config import MAX_CLIP_RETENTION_DAYS
 from app.models.enum_model import ScheduleSource
 
 # The ffmpeg tokens the scheduler panel offers (its selects are built from these).
@@ -243,3 +244,15 @@ class BackupSettingsForm(_SettingsForm):
             "interval": self.interval_hours * 3600,
             "backup_dir": self.backup_dir,
         }
+
+
+class ClipSettingsForm(_SettingsForm):
+    """The clip settings panel (partials/clips/clip_settings_panel.html)."""
+
+    clip_retention_days: int = Field(ge=0, le=MAX_CLIP_RETENTION_DAYS)
+    # The number of days the administrator agreed may delete clips. It says nothing about another.
+    confirmed_days: int | None = None
+
+    _blank_confirmation = field_validator("confirmed_days", mode="before")(
+        _blank_to_none
+    )

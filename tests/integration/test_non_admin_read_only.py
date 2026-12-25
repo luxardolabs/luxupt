@@ -30,6 +30,7 @@ OPEN_TO_ANY_USER = {
 KEY_ONLY = {"api.trigger_clip_event", "api.cancel_clip_event"}
 ADMIN_ONLY_PANELS = {
     "api_keys.key_form_panel",
+    "clips.clip_settings_panel",
     "clips.create_clip_panel",
     "cameras.fetch_settings_panel",
     "cameras.camera_settings_panel",

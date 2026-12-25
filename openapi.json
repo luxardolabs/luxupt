@@ -389,6 +389,22 @@
         "title": "Body_clips_create_clip_clips_create_post",
         "type": "object"
       },
+      "Body_clips_save_clip_settings_clips_settings_post": {
+        "properties": {
+          "clip_retention_days": {
+            "default": "",
+            "title": "Clip Retention Days",
+            "type": "string"
+          },
+          "confirmed_days": {
+            "default": "",
+            "title": "Confirmed Days",
+            "type": "string"
+          }
+        },
+        "title": "Body_clips_save_clip_settings_clips_settings_post",
+        "type": "object"
+      },
       "Body_system_create_user_system_users_post": {
         "properties": {
           "confirm_password": {
@@ -2561,6 +2577,99 @@
           }
         },
         "summary": "Clips.Clips List Partial",
+        "tags": [
+          "clips",
+          "clips"
+        ]
+      }
+    },
+    "/clips/settings": {
+      "get": {
+        "description": "Render the clip settings panel.",
+        "operationId": "clips_clip_settings_panel_clips_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Clips.Clip Settings Panel",
+        "tags": [
+          "clips",
+          "clips"
+        ]
+      },
+      "post": {
+        "description": "Save the clip settings.",
+        "operationId": "clips_save_clip_settings_clips_settings_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_clips_save_clip_settings_clips_settings_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Clips.Save Clip Settings",
         "tags": [
           "clips",
           "clips"

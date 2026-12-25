@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
 from app.crud.clip_crud import clip_crud
+from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.db.post_commit import after_commit
 from app.models.clip_model import Clip, ClipEvent
 from app.models.enum_model import ClipEventStatus, ClipStatus
@@ -372,12 +373,37 @@ class ClipCoreService:
             after_commit(self.db, lambda: remove_file(saved))
         return True
 
+    async def get_clip_retention_days(self) -> int:
+        """Days a saved clip is kept; 0 keeps every clip."""
+        return await fetch_settings_crud.get_clip_retention_days(self.db)
+
+    async def count_clips_deleted_by(self, clip_retention_days: int) -> int:
+        """How many clips a new retention limit deletes that the present one keeps."""
+        if clip_retention_days == 0:
+            return 0
+        now = datetime.now(UTC)
+        expired = await clip_crud.count_expired(
+            self.db, now - timedelta(days=clip_retention_days)
+        )
+        present = await self.get_clip_retention_days()
+        if present:
+            expired -= await clip_crud.count_expired(
+                self.db, now - timedelta(days=present)
+            )
+        return max(0, expired)
+
+    async def set_clip_retention_days(self, clip_retention_days: int) -> None:
+        """Save the retention limit. The clip worker applies it within the hour."""
+        await fetch_settings_crud.update_settings(
+            self.db, obj_in={"clip_retention_days": clip_retention_days}
+        )
+
     async def prune(self, now: datetime) -> int:
         """Delete a batch of clips past the retention limit. Returns how many: 0 when none is left."""
-        if config.CLIP_RETENTION_DAYS == 0:
+        clip_retention_days = await self.get_clip_retention_days()
+        if clip_retention_days == 0:
             return 0
-        # Held to a century, which a date can still go back.
-        before = now - timedelta(days=min(config.CLIP_RETENTION_DAYS, 36500))
+        before = now - timedelta(days=clip_retention_days)
         expired = await clip_crud.list_expired(self.db, before)
         for clip in expired:
             await self.delete_clip(clip.clip_id)

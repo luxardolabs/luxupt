@@ -648,6 +648,10 @@ Configure automatic database backups. Backups use SQLite's native hot-backup API
 
 Backups are stored as `output/backups/timelapse_YYYYMMDD_HHMMSS.db`. Old backups beyond the retention count are automatically pruned.
 
+#### Clip Settings Section
+
+How many days a saved clip is kept: see [How long clips are kept](clips.md#how-long-clips-are-kept). Only administrators can change it.
+
 #### Activity Feed
 
 There is a full **Activity** page in the navigation, in addition to the summary feed here. It opens on **Problems**, because that is usually why you are looking, and offers:

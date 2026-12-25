@@ -41,6 +41,9 @@ class FetchSettingsBase(BaseModel):
     # Camera refresh
     camera_refresh_interval: int = 300
 
+    # Clips (null = use env var)
+    clip_retention_days: int | None = None
+
 
 class FetchSettingsUpdate(BaseModel):
     """Schema for updating FetchSettings - all fields optional."""
@@ -75,6 +78,9 @@ class FetchSettingsUpdate(BaseModel):
 
     # Camera refresh
     camera_refresh_interval: int | None = None
+
+    # Clips
+    clip_retention_days: int | None = None
 
 
 class FetchSettingsRead(FetchSettingsBase):

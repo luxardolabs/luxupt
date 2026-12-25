@@ -347,15 +347,22 @@ class CRUDClip:
     ) -> list[Clip]:
         """Finished clips older than the retention limit."""
         result = await db.execute(
-            select(Clip)
-            .where(
-                Clip.end_at < before,
-                Clip.status.in_([ClipStatus.COMPLETED, ClipStatus.FAILED]),
-            )
-            .order_by(Clip.id)
-            .limit(limit)
+            self._expired(select(Clip), before).order_by(Clip.id).limit(limit)
         )
         return list(result.scalars().all())
+
+    async def count_expired(self, db: AsyncSession, before: datetime) -> int:
+        """How many finished clips are older than the retention limit."""
+        query = self._expired(select(Clip), before)
+        result = await db.execute(select(func.count()).select_from(query.subquery()))
+        return result.scalar() or 0
+
+    def _expired(self, query: Select[Clip], before: datetime) -> Select[Clip]:
+        """The finished clips that ended before a time."""
+        return query.where(
+            Clip.end_at < before,
+            Clip.status.in_([ClipStatus.COMPLETED, ClipStatus.FAILED]),
+        )
 
     def _filtered(
         self,

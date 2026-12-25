@@ -1,0 +1,33 @@
+{# Clip settings panel - loaded via HTMX #}
+{% from "macros/panels.html" import panel_backdrop, panel_header, panel_footer, panel_drawer %}
+{% from "macros/buttons.html" import primary_loading, ghost %}
+{% from "macros/forms.html" import text_input %}
+
+{{ panel_backdrop() }}
+
+{% call panel_drawer('max-w-md') %}
+    {{ panel_header('Clip Settings', 'How long saved clips are kept') }}
+
+    <div class="flex-1 min-h-0 overflow-y-auto p-6">
+        <form id="clip-settings-form"
+              hx-post="{{ save_url }}"
+              hx-target="#clip-settings-result"
+              hx-swap="innerHTML"
+              hx-indicator="#clip-settings-save-btn"
+              hx-disabled-elt="#clip-settings-save-btn"
+              class="space-y-5">
+            <div>
+                {{ text_input("clip_retention_days", label="Keep clips for (days)", type="number", value=clip_retention_days, required=true, extra_attrs='min="0" max="36500"') }}
+                <p class="mt-1 text-xs text-surface-200">
+                    Older clips are deleted with their videos and cannot be brought back. Set 0 to keep every clip until you delete it.
+                </p>
+            </div>
+            <div id="clip-settings-result"></div>
+        </form>
+    </div>
+
+    {% call panel_footer() %}
+        {{ ghost('Cancel', hx_attrs={'onclick': 'Panel.close()'}) }}
+        {{ primary_loading('Save Settings', loading_text='Saving...', icon_name='check', form='clip-settings-form', id='clip-settings-save-btn') }}
+    {% endcall %}
+{% endcall %}
