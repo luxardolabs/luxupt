@@ -10,9 +10,10 @@ from app.crud.base_crud import CRUDBase
 from app.models.camera_model import Camera
 from app.models.capture_model import Capture
 from app.models.capture_total_model import CaptureTotal
-from app.models.enum_model import CaptureStatus
+from app.models.enum_model import CaptureStatus, CaptureTimesKind
 from app.models.timelapse_model import Timelapse
 from app.schemas.camera_schema import CameraCreate, CameraUpdate
+from app.utils.capture_times import CaptureTimes
 from app.utils.timezones import business_day
 
 
@@ -117,6 +118,18 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         """The Protect id of every stored camera."""
         return list((await db.scalars(select(Camera.camera_id))).all())
 
+    async def list_solar_names(self, db: AsyncSession) -> list[str]:
+        """The names of the cameras captured from sunrise to sunset."""
+        return list(
+            (
+                await db.scalars(
+                    select(Camera.name)
+                    .where(Camera.capture_times == CaptureTimesKind.SOLAR)
+                    .order_by(Camera.name)
+                )
+            ).all()
+        )
+
     async def clear_details(self, db: AsyncSession) -> None:
         """Forget what Protect said of every camera's hardware."""
         await db.execute(
@@ -190,13 +203,19 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         camera_id: str,
         *,
         global_intervals: list[int] | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
     ) -> dict[str, Any]:
         """Get statistics for a camera."""
         camera = await self.get_by_camera_id(db, camera_id)
         if not camera:
             return {}
         stats = await self.get_camera_stats_bulk(
-            db, [camera], global_intervals=global_intervals
+            db,
+            [camera],
+            global_intervals=global_intervals,
+            latitude=latitude,
+            longitude=longitude,
         )
         return stats.get(camera.camera_id, {})
 
@@ -206,6 +225,8 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         cameras: list[Camera],
         *,
         global_intervals: list[int] | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Get statistics for many cameras in a fixed number of queries, keyed by camera_id.
 
@@ -283,16 +304,22 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         ).fetchall()
 
         now_ts = int(datetime.now(UTC).timestamp())
+        times = {
+            c.camera_id: CaptureTimes.of(c, latitude=latitude, longitude=longitude)
+            for c in cameras
+        }
         per_camera_intervals: dict[str, dict[int, dict[str, Any]]] = {}
         for row in interval_rows:
-            if row.first_capture_ts and row.interval > 0:
-                elapsed = max(0, now_ts - int(row.first_capture_ts))
-                # +1 includes the first capture itself
-                expected = int(elapsed / row.interval) + 1
-            else:
-                expected = 0
             success = int(row.success or 0)
             failed_count = int(row.failed or 0)
+            if row.first_capture_ts and row.interval > 0:
+                due = times[row.camera_id].due_count(
+                    int(row.first_capture_ts), now_ts, row.interval
+                )
+                # Pictures from before the capture times were narrowed today were due then
+                expected = max(due, success + failed_count)
+            else:
+                expected = 0
             rate = round(success / expected * 100, 1) if expected > 0 else 0.0
             per_camera_intervals.setdefault(row.camera_id, {})[row.interval] = {
                 "success": success,

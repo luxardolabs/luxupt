@@ -42,6 +42,14 @@ class CaptureMethod(StrEnum):
     PROTECT_HISTORICAL = "protect_historical"  # recording-snapshot backfill
 
 
+class CaptureTimesKind(StrEnum):
+    """Which part of the day a camera is captured."""
+
+    ALL_DAY = "all_day"
+    FIXED = "fixed"  # between two wall-clock times
+    SOLAR = "solar"  # from sunrise to sunset, with a margin
+
+
 class TimelapseStatus(StrEnum):
     """Lifecycle of a rendered timelapse video."""
 

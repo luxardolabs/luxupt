@@ -41,6 +41,10 @@ class FetchSettingsBase(BaseModel):
     # Camera refresh
     camera_refresh_interval: int = 300
 
+    # Location (sunrise and sunset)
+    latitude: float | None = None
+    longitude: float | None = None
+
     # Clips (null = use env var)
     clip_retention_days: int | None = None
 
@@ -78,6 +82,10 @@ class FetchSettingsUpdate(BaseModel):
 
     # Camera refresh
     camera_refresh_interval: int | None = None
+
+    # Location (sunrise and sunset)
+    latitude: float | None = None
+    longitude: float | None = None
 
     # Clips
     clip_retention_days: int | None = None

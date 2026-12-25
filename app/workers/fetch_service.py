@@ -26,6 +26,7 @@ from app.models.enum_model import ActivityType, CaptureMethod, CaptureStatus
 from app.schemas.capture_schema import CaptureCreate
 from app.services.core.image_core_service import image_service
 from app.services.core.settings_core_service import SettingsCoreService
+from app.utils.capture_times import CaptureTimes
 from app.utils.timezones import business_day, to_display
 
 # Module logger
@@ -115,6 +116,7 @@ class FetchService:
         try:
             async with get_db_context(read_only=True) as session:
                 cameras = await camera_crud.get_active(session)
+                site = await fetch_settings_crud.get_settings(session)
                 for cam in cameras:
                     settings[cam.camera_id] = {
                         "capture_method": cam.capture_method,
@@ -122,6 +124,9 @@ class FetchService:
                         "enabled_intervals": cam.enabled_intervals,
                         "recommended_method": cam.recommended_method,
                         "is_active": cam.is_active,
+                        "capture_times": CaptureTimes.of(
+                            cam, latitude=site.latitude, longitude=site.longitude
+                        ),
                     }
         except Exception as e:
             logger.warning(
@@ -893,7 +898,7 @@ class FetchService:
 
                     # Filter cameras based on per-camera interval settings
                     filtered_cameras = self._filter_cameras_for_interval(
-                        api_cameras, camera_settings, interval
+                        api_cameras, camera_settings, interval, timestamp
                     )
 
                     if not filtered_cameras or not any(
@@ -957,8 +962,11 @@ class FetchService:
         api_cameras: list[ApiCamera],
         camera_settings: dict[str, dict[str, Any]],
         interval: int,
+        timestamp: int | None = None,
     ) -> list[ApiCamera]:
-        """Filter API cameras based on database settings for this interval."""
+        """The cameras to capture at this interval: on, set to it and, given the time the picture
+        is due, inside their capture times. The connectivity test gives none."""
+        at = None if timestamp is None else datetime.fromtimestamp(timestamp, UTC)
         filtered = []
         for cam in api_cameras:
             settings = camera_settings.get(cam.id)
@@ -971,7 +979,11 @@ class FetchService:
             else:
                 # Check interval settings - only capture if explicitly enabled
                 enabled_intervals = settings.get("enabled_intervals")
-                if enabled_intervals and interval in enabled_intervals:
+                if (
+                    enabled_intervals
+                    and interval in enabled_intervals
+                    and (at is None or settings["capture_times"].includes(at))
+                ):
                     filtered.append(cam)
         return filtered
 

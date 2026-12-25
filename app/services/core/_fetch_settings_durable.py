@@ -20,16 +20,21 @@ from app.services.core._protect_calls_durable import protect_credentials
 
 async def save_fetch_settings_durable(
     settings: dict[str, Any],
-    check: Callable[[FetchSettings, dict[str, Any]], None],
+    check: Callable[[FetchSettings, dict[str, Any], list[str]], None],
 ) -> FetchSettings:
     """Save fetch settings and commit in an owned transaction, so a separate reader
     (the FetchService worker) sees the new values. Returns the saved row.
 
-    `check(current, settings)` runs on the stored row in the same transaction, before the write,
-    and raises to refuse the save: the stored values it judges are the ones the write replaces.
+    `check(current, settings, solar_cameras)` runs on the stored row, and the names of the cameras
+    captured from sunrise to sunset, in the same transaction, before the write, and raises to refuse
+    the save: the stored values it judges are the ones the write replaces.
     """
     async with get_db_context() as db:
-        check(await fetch_settings_crud.get_settings(db), settings)
+        check(
+            await fetch_settings_crud.get_settings(db),
+            settings,
+            await camera_crud.list_solar_names(db),
+        )
         saved = await fetch_settings_crud.update_settings(db, obj_in=settings)
         base_url, username, password, _ = protect_credentials(saved)
         if not (base_url and username and password):

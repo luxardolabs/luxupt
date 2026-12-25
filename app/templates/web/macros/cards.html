@@ -146,9 +146,11 @@
 </div>
 {% endmacro %}
 
-{% macro camera_card(camera, latest_capture=none, stats=none, urls=none, session_is_admin=false, is_capturing=true) %}
-{# Status dot: red disconnected, still amber capture off, pulsing green capturing #}
-{% set status = 'Disconnected' if not camera.is_connected else 'Connected, capturing' if is_capturing else 'Connected, capture is off' %}
+{% macro camera_card(camera, latest_capture=none, stats=none, urls=none, session_is_admin=false, is_capturing=true, resumes_at=none) %}
+{# Status dot: red disconnected, still amber capture off or outside the capture times, pulsing green capturing.
+   is_capturing: capture is on for the camera. resumes_at: outside its capture times, when they start again. #}
+{% set live = is_capturing and not resumes_at %}
+{% set status = 'Disconnected' if not camera.is_connected else 'Connected, capturing' if live else 'Connected, outside its capture times' if is_capturing else 'Connected, capture is off' %}
 <div id="camera-card-{{ camera.camera_id }}"
      class="group relative overflow-hidden rounded-xl border border-surface-400/30 bg-surface-500/50 transition-all hover:border-surface-300 hover:shadow-lg cursor-pointer"
      hx-get="{{ urls.settings if session_is_admin else urls.panel }}"
@@ -172,9 +174,9 @@
         {% endif %}
         <!-- Status indicator -->
         <div class="absolute right-2 top-2">
-            <span class="flex h-3 w-3 rounded-full {% if not camera.is_connected %}bg-danger-500{% elif is_capturing %}bg-success-500{% else %}bg-warning-500{% endif %}"
+            <span class="flex h-3 w-3 rounded-full {% if not camera.is_connected %}bg-danger-500{% elif live %}bg-success-500{% else %}bg-warning-500{% endif %}"
                   role="img" title="{{ status }}" aria-label="{{ status }}">
-                {% if camera.is_connected and is_capturing %}
+                {% if camera.is_connected and live %}
                 <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-success-400 opacity-75"></span>
                 {% endif %}
             </span>
@@ -193,7 +195,8 @@
                     {% else %}
                     No captures yet
                     {% endif %}
-                    {% if not is_capturing %}<span class="text-warning-400">· Capture off</span>{% endif %}
+                    {% if not is_capturing %}<span class="text-warning-400">· Capture off</span>
+                    {% elif resumes_at %}<span class="text-warning-400">· Off until {{ resumes_at | format_datetime('friendly') }}</span>{% endif %}
                 </p>
             </div>
             <!-- Quick action buttons -->

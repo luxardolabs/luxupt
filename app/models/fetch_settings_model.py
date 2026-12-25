@@ -119,6 +119,14 @@ class FetchSettings(Base, TimestampMixin):
     )
 
     # ===========================================
+    # Location (sunrise and sunset)
+    # ===========================================
+
+    # Degrees, north and east positive; both or neither
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # ===========================================
     # Clip Settings
     # ===========================================
 

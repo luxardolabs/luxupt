@@ -54,20 +54,38 @@ class CameraCoreService:
         return await camera_crud.get_connected(self.db)
 
     async def get_stats(
-        self, camera_id: str, *, global_intervals: list[int] | None = None
+        self,
+        camera_id: str,
+        *,
+        global_intervals: list[int] | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
     ) -> dict[str, Any]:
         """Get statistics for a camera."""
         return await camera_crud.get_camera_stats(
-            self.db, camera_id, global_intervals=global_intervals
+            self.db,
+            camera_id,
+            global_intervals=global_intervals,
+            latitude=latitude,
+            longitude=longitude,
         )
 
     async def get_stats_bulk(
-        self, camera_ids: list[str], *, global_intervals: list[int] | None = None
+        self,
+        camera_ids: list[str],
+        *,
+        global_intervals: list[int] | None = None,
+        latitude: float | None = None,
+        longitude: float | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Get statistics for many cameras at once, keyed by camera_id."""
         cameras = await camera_crud.get_by_camera_ids(self.db, camera_ids)
         return await camera_crud.get_camera_stats_bulk(
-            self.db, cameras, global_intervals=global_intervals
+            self.db,
+            cameras,
+            global_intervals=global_intervals,
+            latitude=latitude,
+            longitude=longitude,
         )
 
     async def update_settings(

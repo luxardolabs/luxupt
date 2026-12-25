@@ -31,7 +31,11 @@ from app.utils.nightly_schedule import due_runs, run_on
 from app.utils.timezones import business_day
 
 
-class ProtectHostChangeError(ValueError):
+class SettingsRefusedError(ValueError):
+    """A save the stored settings do not allow. The message is safe to show."""
+
+
+class ProtectHostChangeError(SettingsRefusedError):
     """A save would send a stored Protect secret to a host it was not saved for.
 
     The message is safe to show: it names the secret by kind, never by value.
@@ -76,6 +80,18 @@ def _refuse_stored_secrets_on_a_new_host(
             f"Moving the Protect connection to a new host needs the stored {' and '.join(kept)} "
             "retyped or removed in the same save: a stored secret is never sent to a host it "
             "was not saved for."
+        )
+
+
+def _refuse_an_unsafe_save(
+    current: FetchSettings, settings: dict[str, Any], solar_cameras: list[str]
+) -> None:
+    """Refuse a save that would leak a stored secret, or leave a camera without its sunrise."""
+    _refuse_stored_secrets_on_a_new_host(current, settings)
+    if solar_cameras and settings.get("latitude", current.latitude) is None:
+        raise SettingsRefusedError(
+            f"The location is needed for the sunrise and sunset of {', '.join(solar_cameras)}. "
+            "Choose other capture times there first."
         )
 
 
@@ -215,9 +231,7 @@ class SettingsCoreService:
         Delegates to the owned-session helper; does NOT use this service's handed session.
         Returns the API config in effect after the save (get_effective_api_config's shape)."""
         return _effective_api_config(
-            await _save_fetch_settings_durable(
-                settings, _refuse_stored_secrets_on_a_new_host
-            )
+            await _save_fetch_settings_durable(settings, _refuse_an_unsafe_save)
         )
 
     # Scheduler settings methods

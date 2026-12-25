@@ -18,6 +18,7 @@ from app.clients.protect_client import (
     ProtectClient,
     ProtectRequestError,
 )
+from app.models.enum_model import CaptureTimesKind
 from app.schemas.camera_schema import CameraRead
 from app.schemas.capture_schema import CaptureRead
 from app.schemas.fetch_settings_schema import FetchSettingsRead
@@ -26,8 +27,8 @@ from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.capture_core_service import CaptureCoreService
 from app.services.core.capture_stats_core_service import CaptureStatsCoreService
 from app.services.core.settings_core_service import (
-    ProtectHostChangeError,
     SettingsCoreService,
+    SettingsRefusedError,
 )
 from app.services.views._camera_options import (
     build_camera_card_urls,
@@ -36,7 +37,9 @@ from app.services.views._camera_options import (
     with_query,
 )
 from app.services.views._settings_validation import validation_message
+from app.utils.capture_times import CaptureTimes, daylight
 from app.utils.error_text import shown_error
+from app.utils.timezones import business_day, display_zone
 from app.workers.fetch_service import FetchService
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,17 @@ def _is_capturing(camera: CameraRead, fetch_settings: FetchSettingsRead) -> bool
             set(camera.enabled_intervals or []) & set(fetch_settings.get_intervals())
         )
     )
+
+
+def _resumes_at(
+    camera: CameraRead, fetch_settings: FetchSettingsRead
+) -> datetime | None:
+    """When a camera outside its capture times is captured again; None inside them."""
+    return CaptureTimes.of(
+        camera,
+        latitude=fetch_settings.latitude,
+        longitude=fetch_settings.longitude,
+    ).resumes_at(datetime.now(UTC))
 
 
 def _api_camera(camera: CameraRead) -> ApiCamera:
@@ -112,20 +126,21 @@ class CamerasViewService:
                 "latest_capture": None,
                 "has_thumbnail": False,
                 "is_capturing": False,
+                "resumes_at": None,
                 "urls": None,
             }
 
         latest_capture = await self.capture_service.get_latest_by_camera(
             camera.camera_id
         )
+        fetch_settings = await self.settings_service.get_fetch_settings()
 
         return {
             "camera": camera,
             "latest_capture": latest_capture,
             "has_thumbnail": latest_capture is not None,
-            "is_capturing": _is_capturing(
-                camera, await self.settings_service.get_fetch_settings()
-            ),
+            "is_capturing": _is_capturing(camera, fetch_settings),
+            "resumes_at": _resumes_at(camera, fetch_settings),
             "urls": build_camera_card_urls(
                 self.path,
                 camera.camera_id,
@@ -200,10 +215,19 @@ class CamerasViewService:
 
         fetch_settings = await self.settings_service.get_fetch_settings()
         intervals = fetch_settings.get_intervals()
+        latitude, longitude = fetch_settings.latitude, fetch_settings.longitude
+        has_location = latitude is not None and longitude is not None
 
         return {
             "camera": camera,
             "intervals": intervals,
+            "has_location": has_location,
+            "daylight_today": (
+                daylight(latitude, longitude, business_day())
+                if latitude is not None and longitude is not None
+                else None
+            ),
+            "time_zone": display_zone().key,
             # The view assembles URLs; the template renders them (fw.no_template_logic).
             "camera_delete_url": str(
                 self.path("cameras.delete_camera", camera_id=camera.camera_id)
@@ -411,7 +435,10 @@ class CamerasViewService:
         fetch_settings = await self.settings_service.get_fetch_settings()
         global_intervals = fetch_settings.get_intervals()
         stats = await self.camera_service.get_stats(
-            camera.camera_id, global_intervals=global_intervals
+            camera.camera_id,
+            global_intervals=global_intervals,
+            latitude=fetch_settings.latitude,
+            longitude=fetch_settings.longitude,
         )
 
         return {
@@ -457,7 +484,10 @@ class CamerasViewService:
         fetch_settings = await self.settings_service.get_fetch_settings()
         global_intervals = fetch_settings.get_intervals()
         stats = await self.camera_service.get_stats(
-            camera.camera_id, global_intervals=global_intervals
+            camera.camera_id,
+            global_intervals=global_intervals,
+            latitude=fetch_settings.latitude,
+            longitude=fetch_settings.longitude,
         )
 
         return {
@@ -517,6 +547,8 @@ class CamerasViewService:
         rtsp_output_format: str | None,
         png_compression_level: int | None,
         rtsp_capture_timeout: int | None,
+        latitude: float | None,
+        longitude: float | None,
         reactivate_cameras: list[str] | None,
     ) -> tuple[bool, str, int | None, bool]:
         """Build the settings payload from raw form values, save, and re-enable toggled cameras.
@@ -549,6 +581,8 @@ class CamerasViewService:
                     "rtsp_output_format": rtsp_output_format,
                     "png_compression_level": png_compression_level,
                     "rtsp_capture_timeout": rtsp_capture_timeout,
+                    "latitude": latitude,
+                    "longitude": longitude,
                 }
             )
         except ValidationError as e:
@@ -577,6 +611,11 @@ class CamerasViewService:
         rtsp_quality: str,
         enabled_intervals: list[int] | None,
         is_active: str | None,
+        capture_times: str | None,
+        capture_start: str | None,
+        capture_end: str | None,
+        minutes_before_sunrise: int | None,
+        minutes_after_sunset: int | None,
     ) -> tuple[bool, str]:
         """Validate the per-camera settings form and save it."""
         try:
@@ -586,10 +625,23 @@ class CamerasViewService:
                     "rtsp_quality": rtsp_quality,
                     "is_active": is_active,
                     "enabled_intervals": enabled_intervals,
+                    "capture_times": capture_times,
+                    "capture_start": capture_start,
+                    "capture_end": capture_end,
+                    "minutes_before_sunrise": minutes_before_sunrise,
+                    "minutes_after_sunset": minutes_after_sunset,
                 }
             )
         except ValidationError as e:
             return False, validation_message(e)
+        if form.capture_times is CaptureTimesKind.SOLAR:
+            site = await self.settings_service.get_fetch_settings()
+            if site.latitude is None:
+                return (
+                    False,
+                    "Not saved: set the location in Capture Settings first, "
+                    "so sunrise and sunset can be worked out.",
+                )
         update_data = form.to_update()
         success, message = await self.update_camera_settings(camera_id, update_data)
         if success:
@@ -706,7 +758,7 @@ class CamerasViewService:
             else:
                 return True, "Settings saved, but connection failed.", synced
 
-        except ProtectHostChangeError as e:
+        except SettingsRefusedError as e:
             # Refused before the write: nothing was saved and nothing was sent.
             return False, str(e), None
         except Exception as e:
@@ -866,7 +918,10 @@ class CamerasViewService:
         # per-card `get_stats` was 6 queries x N cameras against a captures table with
         # hundreds of thousands of rows.
         stats_by_camera = await self.camera_service.get_stats_bulk(
-            [c.camera_id for c in cameras], global_intervals=global_intervals
+            [c.camera_id for c in cameras],
+            global_intervals=global_intervals,
+            latitude=fetch_settings.latitude,
+            longitude=fetch_settings.longitude,
         )
 
         camera_cards = []
@@ -878,6 +933,7 @@ class CamerasViewService:
                     "latest_capture": latest,
                     "has_thumbnail": latest is not None,
                     "is_capturing": _is_capturing(camera, fetch_settings),
+                    "resumes_at": _resumes_at(camera, fetch_settings),
                     "stats": stats_by_camera.get(camera.camera_id, {}),
                     "urls": build_camera_card_urls(
                         self.path,

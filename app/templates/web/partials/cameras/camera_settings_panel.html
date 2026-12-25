@@ -3,7 +3,7 @@
 {% from "macros/buttons.html" import primary, ghost, danger_confirm %}
 {% from "macros/icons.html" import icon %}
 {% from "macros/badges.html" import chip %}
-{% from "macros/forms.html" import radio_card, checkbox, toggle_row %}
+{% from "macros/forms.html" import radio_card, checkbox, text_input, toggle_row %}
 
 {{ panel_backdrop() }}
 
@@ -175,6 +175,39 @@
                         {{ checkbox("enabled_intervals", interval ~ "s", value=interval,
                                     checked=(camera.enabled_intervals and interval in camera.enabled_intervals)) }}
                         {% endfor %}
+                    </div>
+                </div>
+
+                <!-- Capture Times: a hidden kind's fields are disabled, so they are neither sent nor checked -->
+                <div class="space-y-3" x-data='{ times: {{ camera.capture_times | tojson }} }'>
+                    <h3 class="text-sm font-medium text-surface-200">Capture Times</h3>
+                    <div class="rounded-xl border border-surface-400/50 bg-surface-900/50 p-4 space-y-3">
+                        {{ radio_card("capture_times", "all_day", "All day",
+                                      checked=(camera.capture_times == 'all_day'), model="times", variant="list") }}
+                        {{ radio_card("capture_times", "fixed", "Between two times",
+                                      description="The same clock times every day. An end before the start runs past midnight.",
+                                      checked=(camera.capture_times == 'fixed'), model="times", variant="list") }}
+                        <div class="pl-7 space-y-1" x-show="times === 'fixed'">
+                            <div class="grid grid-cols-2 gap-4">
+                                {{ text_input("capture_start", label="Start", type="time", value=camera.capture_start | time('24h') if camera.capture_start else "", extra_attrs=':disabled="times !== \'fixed\'"') }}
+                                {{ text_input("capture_end", label="End", type="time", value=camera.capture_end | time('24h') if camera.capture_end else "", extra_attrs=':disabled="times !== \'fixed\'"') }}
+                            </div>
+                            <p class="text-xs text-surface-200">Time zone: {{ time_zone }}</p>
+                        </div>
+                        {{ radio_card("capture_times", "solar", "Sunrise to sunset",
+                                      description="Follows the seasons.",
+                                      note=none if has_location else "Set the location in Capture Settings first.",
+                                      disabled=not has_location,
+                                      checked=(camera.capture_times == 'solar'), model="times", variant="list") }}
+                        <div class="pl-7 space-y-1" x-show="times === 'solar'">
+                            <div class="grid grid-cols-2 gap-4">
+                                {{ text_input("minutes_before_sunrise", label="Start before sunrise", type="number", value=camera.minutes_before_sunrise, suffix="min", extra_attrs='min="0" max="180" :disabled="times !== \'solar\'"') }}
+                                {{ text_input("minutes_after_sunset", label="End after sunset", type="number", value=camera.minutes_after_sunset, suffix="min", extra_attrs='min="0" max="180" :disabled="times !== \'solar\'"') }}
+                            </div>
+                            {% if daylight_today %}
+                            <p class="text-xs text-surface-200">Today the sun rises at {{ daylight_today[0] | time }} and sets at {{ daylight_today[1] | time }}.</p>
+                            {% endif %}
+                        </div>
                     </div>
                 </div>
 

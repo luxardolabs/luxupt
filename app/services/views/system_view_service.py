@@ -540,6 +540,13 @@ class SystemViewService:
                 "name": "Garage",
                 "is_connected": True,
             },
+            "demo_camera_waiting": {
+                "safe_name": "driveway",
+                "camera_id": "demo-cam-3",
+                "name": "Driveway",
+                "is_connected": True,
+            },
+            "demo_resumes_at": now + timedelta(hours=7),
             "demo_latest_capture": {
                 "timestamp": demo_timestamp,
                 "interval": 60,

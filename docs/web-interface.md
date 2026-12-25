@@ -83,9 +83,10 @@ Visual cards for each discovered camera, arranged in a responsive grid.
 **Card Contents:**
 
 - **Camera Name**: Display name from UniFi Protect
-- **Status Dot**: Pulsing green while LuxUPT captures from the camera, still amber when capture is off, red when the camera is disconnected
+- **Status Dot**: Pulsing green while LuxUPT captures from the camera, still amber when capture is off or the camera is outside its capture times, red when the camera is disconnected
 - **Thumbnail**: Most recent captured image (updates periodically)
 - **Stats**: Success rate and capture count
+- **Off until**: Shown outside the camera's [capture times](#capture-times), with the time capture starts again
 
 Capture is off for a camera when **Camera Active** is off or none of its intervals is enabled, and for every camera when capture is turned off in Capture Settings. Cameras with **Camera Active** off are listed last.
 
@@ -149,6 +150,12 @@ Distribution is always active when you have more than one camera. Each capture c
 If the system falls behind (e.g., two full capture cycles are still running when a third would start), the third cycle is skipped and an error is logged to the activity feed.
 
 *Example: With 7 cameras and 2s offset, cameras fire at 2s, 4s, 6s, 8s, 10s, 12s, 14s within each interval. Each camera runs independently — if the camera at 4s takes 10 seconds, the camera at 6s still fires at 6s.*
+
+### Location Section
+
+Latitude and longitude of the site, in degrees. North and east are positive. They are used only to work out sunrise and sunset for cameras set to **Sunrise to sunset**, on this server; nothing is sent anywhere. Two decimals (about a kilometre) are enough.
+
+Leave both fields empty if no camera follows the sun. While one does, the location cannot be removed.
 
 ### Performance & Reliability Section
 
@@ -222,6 +229,23 @@ Select which capture intervals apply to this camera. Useful for:
 - Excluding a camera from frequent captures (e.g., only capture every 5 minutes instead of every minute)
 - Reducing storage for less important cameras
 - Different capture strategies per camera
+
+### Capture Times
+
+The part of the day this camera is captured. Outside it no pictures are taken, so none are stored and UniFi Protect is not asked for any.
+
+| Option                | Captures                                                                                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **All day**           | Around the clock. The default.                                                                                                                                                             |
+| **Between two times** | From the start time to the end time every day, in the time zone set by `TZ` or `DISPLAY_TIMEZONE`. An end before the start runs past midnight: 22:00 to 06:00 captures the night.          |
+| **Sunrise to sunset** | Follows the seasons. Choose how many minutes before sunrise to start and after sunset to end (0 to 180, 30 by default). Needs the location in [Capture Settings](#location-section) first. |
+
+- A capture window that runs past midnight is still filed by calendar day, so a night is split between two days' timelapses.
+- Where the sun does not set in summer, **Sunrise to sunset** captures around the clock; where it does not rise in winter, it captures nothing until it does.
+- Today's expected count on the camera card covers only the time inside the window.
+- The preview button, clips, and timelapses made from UniFi Protect's recordings are not limited by capture times.
+
+*Example: for a garden timelapse without black frames, choose Sunrise to sunset with 30 minutes on either side.*
 
 ### Camera Active
 

@@ -11,5 +11,7 @@ from pydantic import ValidationError
 def validation_message(error: ValidationError) -> str:
     """'Not saved: <field>: <why>' for the first problem the schema found."""
     first = error.errors()[0]
-    field = ".".join(str(part) for part in first["loc"]) or "form"
+    field = ".".join(str(part) for part in first["loc"])
+    if not field:  # about the form as a whole: the message says which fields
+        return f"Not saved: {first['msg'].removeprefix('Value error, ')}."
     return f"Not saved: {field}: {first['msg']}"

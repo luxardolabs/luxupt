@@ -51,6 +51,7 @@ slowapi = "^0.1.10"  # the fleet's sanctioned request limiter (FLEET-RATE-LIMIT-
 # rather than relied on through fastapi (DEP003).
 pydantic = "^2.13"
 pydantic-settings = "^2.15"
+astral = "^3.2"  # sunrise and sunset (app/utils/capture_times.py)
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0.2"

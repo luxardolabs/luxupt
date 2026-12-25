@@ -2,7 +2,7 @@
 
 Each schema states every bound its form's own inputs show (min/max, the select's options), so a
 value the browser would refuse is refused here too: the browser's min/max is only a hint. A
-checkbox the browser leaves out is False. An emptied Protect URL or username clears it; an emptied
+checkbox the browser leaves out is False. An emptied Protect URL, username or location clears it; an emptied
 API key, password or number leaves the stored value as it is; every other field has an explicit default. The views build
 the save payload from these alone (`to_update()`), never from the raw form.
 """
@@ -10,12 +10,12 @@ the save payload from these alone (`to_update()`), never from the raw form.
 import re
 from datetime import time
 from pathlib import PurePosixPath
-from typing import Any, Literal, get_args
+from typing import Any, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.config import MAX_CLIP_RETENTION_DAYS
-from app.models.enum_model import ScheduleSource
+from app.models.enum_model import CaptureTimesKind, ScheduleSource
 
 # The ffmpeg tokens the scheduler panel offers (its selects are built from these).
 PixelFormat = Literal["yuv420p", "yuv444p", "rgb24"]
@@ -101,6 +101,10 @@ class FetchSettingsForm(_SettingsForm):
     max_offset_seconds: int | None = Field(default=None, ge=1, le=300)
     camera_refresh_interval: int | None = Field(default=None, ge=60, le=3600)
 
+    # The site's location: both or neither, and emptied fields clear it.
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
     rtsp_output_format: Literal["png", "jpg"] = "png"
     png_compression_level: int | None = Field(default=None, ge=0, le=9)
     rtsp_capture_timeout: int | None = Field(default=None, ge=5, le=60)
@@ -125,11 +129,19 @@ class FetchSettingsForm(_SettingsForm):
         "min_offset_seconds",
         "max_offset_seconds",
         "camera_refresh_interval",
+        "latitude",
+        "longitude",
         "png_compression_level",
         "rtsp_capture_timeout",
         mode="before",
     )(_blank_to_none)
     _interval_list = field_validator("intervals")(_intervals)
+
+    @model_validator(mode="after")
+    def _whole_location(self) -> Self:
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("enter both the latitude and the longitude, or neither")
+        return self
 
     def to_update(self) -> dict[str, Any]:
         """The fetch_settings columns this form sets: no intervals means 60s; a number only when sent."""
@@ -147,6 +159,7 @@ _FETCH_NUMBERS = {
     name
     for name, field in FetchSettingsForm.model_fields.items()
     if field.annotation in (int | None, float | None)
+    and name not in ("latitude", "longitude")
 }
 _FETCH_SECRET_FIELDS = {"api_key", "password", "remove_api_key", "remove_password"}
 
@@ -160,12 +173,47 @@ class CameraSettingsForm(_SettingsForm):
     # None: the camera captures at every global interval.
     enabled_intervals: list[int] | None = None
 
+    # The panel sends only the fields of the chosen kind: the others keep what is stored.
+    capture_times: CaptureTimesKind | None = None
+    capture_start: time | None = None
+    capture_end: time | None = None
+    minutes_before_sunrise: int | None = Field(default=None, ge=0, le=180)
+    minutes_after_sunset: int | None = Field(default=None, ge=0, le=180)
+
     _checkbox_active = field_validator("is_active", mode="before")(_checkbox)
     _interval_list = field_validator("enabled_intervals")(_intervals)
+    _blank_times = field_validator(
+        "capture_times",
+        "capture_start",
+        "capture_end",
+        "minutes_before_sunrise",
+        "minutes_after_sunset",
+        mode="before",
+    )(_blank_to_none)
+
+    @model_validator(mode="after")
+    def _whole_window(self) -> Self:
+        if self.capture_times is CaptureTimesKind.FIXED:
+            if self.capture_start is None or self.capture_end is None:
+                raise ValueError("choose both a start and an end time")
+            if self.capture_start == self.capture_end:
+                raise ValueError(
+                    "the start and end times are the same: choose All day to capture all day"
+                )
+        return self
 
     def to_update(self) -> dict[str, Any]:
         """The camera columns this form sets."""
-        return self.model_dump()
+        times = {
+            "capture_times",
+            "capture_start",
+            "capture_end",
+            "minutes_before_sunrise",
+            "minutes_after_sunset",
+        }
+        update = self.model_dump(exclude=times)
+        update.update(self.model_dump(include=times, exclude_none=True))
+        return update
 
 
 class SchedulerSettingsForm(_SettingsForm):

@@ -206,6 +206,15 @@
                 </div>
                 {% endcall %}
 
+                <!-- ===== LOCATION SECTION ===== -->
+                {% call section_card('Location', 'For cameras that capture from sunrise to sunset') %}
+                <div class="grid grid-cols-2 gap-4">
+                    {{ text_input("latitude", label="Latitude", type="number", value=settings.latitude if settings.latitude is not none else "", placeholder="51.48", help="South is negative", extra_attrs='min="-90" max="90" step="any"') }}
+                    {{ text_input("longitude", label="Longitude", type="number", value=settings.longitude if settings.longitude is not none else "", placeholder="-0.01", help="West is negative", extra_attrs='min="-180" max="180" step="any"') }}
+                </div>
+                <p class="text-xs text-surface-200 mt-3">Two decimals are enough. It stays on this server.</p>
+                {% endcall %}
+
                 <!-- ===== PERFORMANCE SECTION ===== -->
                 {% call section_card('Performance & Reliability') %}
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">

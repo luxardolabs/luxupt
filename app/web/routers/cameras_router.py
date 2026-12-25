@@ -141,6 +141,9 @@ async def save_fetch_settings(
     rtsp_output_format: Annotated[str | None, Form()] = None,
     png_compression_level: Annotated[int | None, Form()] = None,
     rtsp_capture_timeout: Annotated[int | None, Form()] = None,
+    # Location
+    latitude: Annotated[float | None, Form()] = None,
+    longitude: Annotated[float | None, Form()] = None,
     # Disabled cameras to re-enable
     reactivate_cameras: Annotated[list[str] | None, Form()] = None,
     user: str = Depends(require_admin),
@@ -175,6 +178,8 @@ async def save_fetch_settings(
         rtsp_output_format=rtsp_output_format,
         png_compression_level=png_compression_level,
         rtsp_capture_timeout=rtsp_capture_timeout,
+        latitude=latitude,
+        longitude=longitude,
         reactivate_cameras=reactivate_cameras,
     )
 
@@ -321,6 +326,11 @@ async def save_camera_settings(
     rtsp_quality: Annotated[str, Form()] = "high",
     enabled_intervals: Annotated[list[int] | None, Form()] = None,
     is_active: Annotated[str | None, Form()] = None,
+    capture_times: Annotated[str | None, Form()] = None,
+    capture_start: Annotated[str | None, Form()] = None,
+    capture_end: Annotated[str | None, Form()] = None,
+    minutes_before_sunrise: Annotated[int | None, Form()] = None,
+    minutes_after_sunset: Annotated[int | None, Form()] = None,
     user: str = Depends(require_admin),
 ) -> Response:
     """Save camera capture settings."""
@@ -330,6 +340,11 @@ async def save_camera_settings(
         rtsp_quality=rtsp_quality,
         enabled_intervals=enabled_intervals,
         is_active=is_active,
+        capture_times=capture_times,
+        capture_start=capture_start,
+        capture_end=capture_end,
+        minutes_before_sunrise=minutes_before_sunrise,
+        minutes_after_sunset=minutes_after_sunset,
     )
 
     if not success:

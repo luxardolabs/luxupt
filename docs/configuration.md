@@ -102,7 +102,7 @@ Leave them unset if you only use live capture — the Scheduler will simply show
 
 Every timestamp is **stored** as UTC. These two settings control only how a time is *shown* and, more importantly, **which calendar day something belongs to**.
 
-That second part is not cosmetic. Images and videos are filed in folders by date, and "today's captures" and the Today / Yesterday labels are worked out the same way. If this is set to UTC while you are in, say, US Central, everything captured after about 6pm gets filed under the next day. Set it to your actual local zone and leave it there — if you change it after capturing, the archive already on disk keeps the old boundary.
+That second part is not cosmetic. Images and videos are filed in folders by date, and "today's captures" and the Today / Yesterday labels are worked out the same way. A camera's fixed capture times are read in this zone too. If this is set to UTC while you are in, say, US Central, everything captured after about 6pm gets filed under the next day. Set it to your actual local zone and leave it there — if you change it after capturing, the archive already on disk keeps the old boundary.
 
 ### Storage Paths
 

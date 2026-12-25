@@ -1,15 +1,15 @@
 """Camera SQLAlchemy model."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, Integer, String
+from sqlalchemy import Boolean, Integer, String, Time
 from sqlalchemy.dialects.sqlite import JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
 from app.db.types import UtcDateTime
-from app.models.enum_model import CaptureMethod, str_enum
+from app.models.enum_model import CaptureMethod, CaptureTimesKind, str_enum
 
 if TYPE_CHECKING:
     from app.models.capture_model import Capture
@@ -65,6 +65,19 @@ class Camera(Base, TimestampMixin):
 
     # Intervals enabled for this camera (JSON list, null = use global settings)
     enabled_intervals: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+
+    # The part of the day this camera is captured (app/utils/capture_times.py)
+    capture_times: Mapped[CaptureTimesKind] = mapped_column(
+        str_enum(CaptureTimesKind), default=CaptureTimesKind.ALL_DAY, nullable=False
+    )
+    capture_start: Mapped[time | None] = mapped_column(Time, nullable=True)
+    capture_end: Mapped[time | None] = mapped_column(Time, nullable=True)
+    minutes_before_sunrise: Mapped[int] = mapped_column(
+        Integer, default=30, nullable=False
+    )
+    minutes_after_sunset: Mapped[int] = mapped_column(
+        Integer, default=30, nullable=False
+    )
 
     # Capability detection results (set during sync/test)
     api_max_resolution: Mapped[str | None] = mapped_column(String(32), nullable=True)

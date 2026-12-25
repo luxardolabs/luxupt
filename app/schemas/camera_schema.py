@@ -1,10 +1,10 @@
 """Pydantic schemas for Camera operations."""
 
-from datetime import datetime
+from datetime import datetime, time
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enum_model import CaptureMethod
+from app.models.enum_model import CaptureMethod, CaptureTimesKind
 
 
 class CameraBase(BaseModel):
@@ -34,6 +34,11 @@ class CameraBase(BaseModel):
     capture_method: CaptureMethod = CaptureMethod.AUTO
     rtsp_quality: str = Field(default="high", max_length=16)
     enabled_intervals: list[int] | None = None
+    capture_times: CaptureTimesKind = CaptureTimesKind.ALL_DAY
+    capture_start: time | None = None
+    capture_end: time | None = None
+    minutes_before_sunrise: int = 30
+    minutes_after_sunset: int = 30
 
     # Capability detection results
     api_max_resolution: str | None = Field(default=None, max_length=32)

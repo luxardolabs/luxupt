@@ -58,10 +58,43 @@
       },
       "Body_cameras_save_camera_settings_cameras__camera_id__settings_post": {
         "properties": {
+          "capture_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture End"
+          },
           "capture_method": {
             "default": "auto",
             "title": "Capture Method",
             "type": "string"
+          },
+          "capture_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Start"
+          },
+          "capture_times": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Times"
           },
           "enabled_intervals": {
             "anyOf": [
@@ -87,6 +120,28 @@
               }
             ],
             "title": "Is Active"
+          },
+          "minutes_after_sunset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes After Sunset"
+          },
+          "minutes_before_sunrise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes Before Sunrise"
           },
           "rtsp_quality": {
             "default": "high",
@@ -177,6 +232,28 @@
               }
             ],
             "title": "Intervals"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
           },
           "max_offset_seconds": {
             "anyOf": [
