@@ -14,6 +14,18 @@ async def ping(db: AsyncSession) -> None:
     result.fetchone()
 
 
+async def used_bytes(db: AsyncSession) -> int:
+    """The bytes the database holds data in. The file is larger while pages freed by a removal wait
+    to be handed back to the disk."""
+    result = await db.execute(
+        text(
+            "SELECT (page_count - freelist_count) * page_size "
+            "FROM pragma_page_count, pragma_freelist_count, pragma_page_size"
+        )
+    )
+    return int(result.scalar_one())
+
+
 async def incremental_vacuum(db: AsyncSession, pages: int = 1000) -> None:
     """Reclaim up to `pages` freed SQLite pages (requires auto_vacuum=INCREMENTAL).
 

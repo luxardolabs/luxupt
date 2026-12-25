@@ -623,6 +623,8 @@ Quick overview of system health:
 | **Disk Used** | Percentage of disk space used on the output volume |
 | **Database**  | Size of the SQLite database file                   |
 
+Above these, a warning appears once the database holds more than 1 GB while captures or activity are kept for ever. See [History](configuration.md#history).
+
 #### System Status Section
 
 Four cards showing detailed system information:

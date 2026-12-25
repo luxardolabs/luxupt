@@ -1,4 +1,5 @@
 {% extends "layouts/base.html" %}
+{% from "macros/alerts.html" import alert_block %}
 {% from "macros/cards.html" import card, stat_card %}
 {% from "macros/badges.html" import file_size %}
 {% from "macros/buttons.html" import secondary %}
@@ -14,6 +15,16 @@
 {% endcall %}
 
 {{ tab_nav(tabs, "status") }}
+
+{% if db_stats.size_warning %}
+<div class="mb-6">
+    {% call alert_block(type="warning", title="The history keeps growing") %}
+    {{ db_stats.size_warning }}. That makes backups slower. To limit it, set both
+    <span class="font-mono">CAPTURE_RETENTION_DAYS</span> and
+    <span class="font-mono">ACTIVITY_RETENTION_DAYS</span> where LuxUPT is started.
+    {% endcall %}
+</div>
+{% endif %}
 
 {# Statistics Section #}
 {% call section("Statistics", "chart-bar") %}

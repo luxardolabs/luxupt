@@ -16,7 +16,13 @@ async def test_health_matches_contract(client: AsyncClient) -> None:
     resp = await client.get("/health")
     report = HealthReport.model_validate(resp.json())
     assert resp.status_code == (503 if report.status == HealthStatus.UNHEALTHY else 200)
-    assert {"database", "camera_manager", "storage", "services"} <= report.checks.keys()
+    assert {
+        "database",
+        "camera_manager",
+        "storage",
+        "services",
+        "database_size",
+    } <= report.checks.keys()
     # exclude_none keeps the per-check payload as it was: no null camera/services keys.
     assert "services" not in resp.json()["checks"]["database"]
     assert report.timestamp.endswith("+00:00")

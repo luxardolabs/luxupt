@@ -15,6 +15,7 @@ from app.services.core.capture_core_service import CaptureCoreService
 from app.services.core.capture_stats_core_service import CaptureStatsCoreService
 from app.services.core.clip_core_service import ClipCoreService
 from app.services.core.job_core_service import JobCoreService
+from app.services.core.retention_core_service import RetentionCoreService
 from app.services.core.settings_core_service import SettingsCoreService
 from app.services.core.timelapse_browser_core_service import TimelapseBrowserCoreService
 from app.services.core.user_core_service import UserCoreService
@@ -72,6 +73,11 @@ async def get_capture_cleanup_service(db: DbSession) -> CaptureCleanupCoreServic
     return CaptureCleanupCoreService(db)
 
 
+async def get_retention_service(db: DbSession) -> RetentionCoreService:
+    """Get retention service instance."""
+    return RetentionCoreService(db)
+
+
 async def get_user_service(db: DbSession) -> UserCoreService:
     """Get user service instance."""
     return UserCoreService(db)
@@ -88,6 +94,7 @@ CaptureStatsServiceDep = Annotated[
     CaptureStatsCoreService, Depends(get_capture_stats_service)
 ]
 JobServiceDep = Annotated[JobCoreService, Depends(get_job_service)]
+RetentionServiceDep = Annotated[RetentionCoreService, Depends(get_retention_service)]
 SettingsServiceDep = Annotated[SettingsCoreService, Depends(get_settings_service)]
 TimelapseBrowserServiceDep = Annotated[
     TimelapseBrowserCoreService, Depends(get_timelapse_browser_service)
@@ -158,6 +165,7 @@ async def get_system_view_service(
     timelapse_service: TimelapseBrowserServiceDep,
     activity_service: ActivityServiceDep,
     settings_service: SettingsServiceDep,
+    retention_service: RetentionServiceDep,
 ) -> SystemViewService:
     """Get system view service instance."""
     return SystemViewService(
@@ -166,6 +174,7 @@ async def get_system_view_service(
         timelapse_service,
         activity_service,
         settings_service,
+        retention_service,
         request,
     )
 

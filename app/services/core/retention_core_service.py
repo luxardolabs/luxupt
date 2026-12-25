@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import config
 from app.crud import (
     activity_crud,
     capture_crud,
@@ -22,6 +23,9 @@ from app.utils.timezones import business_day, start_of_business_day
 # Free pages handed back per batch (4 KiB each), about what one batch of captures frees.
 VACUUM_PAGES = 250
 
+# A database this large with no limit on its history is reported. Nothing is removed for it.
+LARGE_DATABASE_BYTES = 1024**3
+
 
 class RetentionCoreService:
     """One transaction's share of a removal: a batch, small enough that no writer waits long."""
@@ -29,6 +33,27 @@ class RetentionCoreService:
     def __init__(self, db: AsyncSession):
         """Initialize with database session."""
         self.db = db
+
+    async def size_warning(self) -> str:
+        """What to tell the administrator about a large database, "" when there is nothing to say.
+
+        Said only while captures or activity are kept for ever: with an age set for both, the size
+        is what the administrator chose, and a warning could not be cleared.
+        """
+        ages = {
+            "captures": config.CAPTURE_RETENTION_DAYS,
+            "activity log entries": config.ACTIVITY_RETENTION_DAYS,
+        }
+        kept = [name for name, days in ages.items() if not days]
+        if not kept:
+            return ""
+        used = await db_maintenance.used_bytes(self.db)
+        if used <= LARGE_DATABASE_BYTES:
+            return ""
+        return (
+            f"The database holds {used / 1024**3:.1f} GB, and its "
+            f"{' and '.join(kept)} are never removed"
+        )
 
     async def older_than(self, before: date) -> PruneCounts:
         """Count what is older than the start of `before`, a local calendar day."""

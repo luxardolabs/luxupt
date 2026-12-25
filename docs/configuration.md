@@ -140,6 +140,8 @@ LuxUPT keeps every capture and activity log entry unless you set an age. Removal
 | `CAPTURE_RETENTION_DAYS`  | Days a capture is kept, with its image and thumbnails; `0` keeps all, `7` is the least | `0`     |
 | `ACTIVITY_RETENTION_DAYS` | Days an activity log entry is kept; `0` keeps all, `7` is the least                    | `0`     |
 
+While either is `0` and the database holds more than 1 GB, the System page shows a warning and `/health` is `degraded`. Setting both clears it. It is only a warning: nothing is removed.
+
 Timelapse videos and clips are never removed by these settings. An image the nightly timelapse still needs is kept past its age. A timelapse can only be made from images that are still there, so keep captures for as long as you may want to remake one. To clear a large history now, see [Removing Old History](#removing-old-history).
 
 ### Web Server
@@ -654,10 +656,11 @@ The Docker image includes a health check. You can verify the container is health
 docker inspect --format='{{.State.Health.Status}}' luxupt
 ```
 
-For orchestration tools, the health endpoint is available at `/health`. It answers 503 when `status` is `unhealthy`. A `degraded` status still answers 200, so a monitor should read `status` too. Two of its checks cover the background work:
+For orchestration tools, the health endpoint is available at `/health`. It answers 503 when `status` is `unhealthy`. A `degraded` status still answers 200, so a monitor should read `status` too. Three of its checks need a word:
 
 - `services`: which background services are running. One that stops on its own is started again after a minute.
 - `nightly_timelapse`: degraded when a night's timelapse is more than an hour late and not being made, with the number of nights in `nights_missed`.
+- `database_size`: degraded when the database holds more than 1 GB and captures or activity are kept for ever. Set both ages under [History](#history) to clear it.
 
 ______________________________________________________________________
 

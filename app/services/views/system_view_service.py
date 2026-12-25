@@ -20,6 +20,7 @@ from app.schemas.settings_form_schema import BackupSettingsForm
 from app.services.core.activity_core_service import ActivityCoreService
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.capture_stats_core_service import CaptureStatsCoreService
+from app.services.core.retention_core_service import RetentionCoreService
 from app.services.core.settings_core_service import SettingsCoreService
 from app.services.core.timelapse_browser_core_service import TimelapseBrowserCoreService
 from app.services.views._camera_options import (
@@ -60,6 +61,7 @@ class SystemViewService:
         timelapse_service: TimelapseBrowserCoreService,
         activity_service: ActivityCoreService,
         settings_service: SettingsCoreService,
+        retention_service: RetentionCoreService,
         request: Request,
     ):
         """Initialize with core services, and the request every URL is resolved through."""
@@ -70,6 +72,7 @@ class SystemViewService:
         self.timelapse_service = timelapse_service
         self.activity_service = activity_service
         self.settings_service = settings_service
+        self.retention_service = retention_service
 
     async def get_system_context(self) -> dict[str, Any]:
         """Get all data needed for system page."""
@@ -106,6 +109,7 @@ class SystemViewService:
             "camera_count": camera_count,
             "db_size": db_size,
             "db_size_mb": round(db_size / 1024 / 1024, 1),
+            "size_warning": await self.retention_service.size_warning(),
         }
 
         # Fetch database settings and build status/config

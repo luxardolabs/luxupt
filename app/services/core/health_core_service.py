@@ -23,6 +23,7 @@ from app.schemas.health_schema import (
     LivenessReport,
     ReadinessReport,
 )
+from app.services.core.retention_core_service import RetentionCoreService
 from app.utils.error_text import shown_error
 from app.utils.nightly_schedule import day_made_by, due_runs
 
@@ -195,6 +196,24 @@ class HealthCoreService:
             "nights_missed": 0,
         }
 
+    async def check_database_size(self, db: AsyncSession) -> dict[str, Any]:
+        """Check that a large database has a limit on its history."""
+        try:
+            warning = await RetentionCoreService(db).size_warning()
+        except Exception as e:
+            logger.exception(
+                "Database size health check failed",
+                extra={"error_type": type(e).__name__},
+            )
+            return {
+                "status": HealthStatus.UNHEALTHY,
+                "message": f"Database error: {shown_error(e)}",
+            }
+        return {
+            "status": HealthStatus.DEGRADED if warning else HealthStatus.HEALTHY,
+            "message": warning or "Database size as expected",
+        }
+
     async def get_health_status(self, db: AsyncSession) -> HealthReport:
         """Get comprehensive health status.
 
@@ -252,6 +271,16 @@ class HealthCoreService:
             overall_status = HealthStatus.UNHEALTHY
         elif (
             checks["nightly_timelapse"]["status"] == HealthStatus.DEGRADED
+            and overall_status == HealthStatus.HEALTHY
+        ):
+            overall_status = HealthStatus.DEGRADED
+
+        # Database size check
+        checks["database_size"] = await self.check_database_size(db)
+        if checks["database_size"]["status"] == HealthStatus.UNHEALTHY:
+            overall_status = HealthStatus.UNHEALTHY
+        elif (
+            checks["database_size"]["status"] == HealthStatus.DEGRADED
             and overall_status == HealthStatus.HEALTHY
         ):
             overall_status = HealthStatus.DEGRADED
