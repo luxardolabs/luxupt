@@ -1,5 +1,6 @@
 """Cameras view service for preparing camera template data."""
 
+import base64
 import logging
 import time
 from datetime import UTC, datetime, timedelta
@@ -11,13 +12,15 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.camera_manager import Camera as ApiCamera
-from app.clients.camera_manager import CameraManager
+from app.clients.camera_manager import CameraManager, SnapshotError
 from app.clients.protect_client import (
     ProtectAuthError,
     ProtectClient,
     ProtectRequestError,
 )
+from app.schemas.camera_schema import CameraRead
 from app.schemas.capture_schema import CaptureRead
+from app.schemas.fetch_settings_schema import FetchSettingsRead
 from app.schemas.settings_form_schema import CameraSettingsForm, FetchSettingsForm
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.capture_core_service import CaptureCoreService
@@ -49,6 +52,37 @@ CAPTURE_STATS_BUCKET_SIZES = {
 CAPTURE_STATS_DEFAULT_BUCKET = 900  # 15 minutes
 
 
+def _is_capturing(camera: CameraRead, fetch_settings: FetchSettingsRead) -> bool:
+    """Whether pictures are being taken of this camera: capture on for all, for it, at some interval."""
+    return (
+        fetch_settings.enabled
+        and camera.is_active
+        and bool(
+            set(camera.enabled_intervals or []) & set(fetch_settings.get_intervals())
+        )
+    )
+
+
+def _api_camera(camera: CameraRead) -> ApiCamera:
+    """The stored camera as the Protect client takes it."""
+    return ApiCamera(
+        id=camera.camera_id,
+        name=camera.name,
+        state=camera.state,
+        mac=camera.mac or "",
+        is_connected=camera.is_connected,
+        is_recording=camera.is_recording,
+        model_key=camera.model_key,
+        video_mode=camera.video_mode,
+        hdr_type=camera.hdr_type,
+        supports_full_hd_snapshot=camera.supports_full_hd_snapshot,
+        has_hdr=camera.has_hdr,
+        has_mic=camera.has_mic,
+        has_speaker=camera.has_speaker,
+        smart_detect_types=camera.smart_detect_types,
+    )
+
+
 class CamerasViewService:
     """Prepares data for camera pages."""
 
@@ -77,6 +111,7 @@ class CamerasViewService:
                 "camera": None,
                 "latest_capture": None,
                 "has_thumbnail": False,
+                "is_capturing": False,
                 "urls": None,
             }
 
@@ -88,6 +123,9 @@ class CamerasViewService:
             "camera": camera,
             "latest_capture": latest_capture,
             "has_thumbnail": latest_capture is not None,
+            "is_capturing": _is_capturing(
+                camera, await self.settings_service.get_fetch_settings()
+            ),
             "urls": build_camera_card_urls(
                 self.path,
                 camera.camera_id,
@@ -722,26 +760,10 @@ class CamerasViewService:
         if not camera.is_connected:
             return None
 
-        # Create API camera object for detection
-        api_camera = ApiCamera(
-            id=camera.camera_id,
-            name=camera.name,
-            state=camera.state,
-            mac=camera.mac or "",
-            is_connected=camera.is_connected,
-            is_recording=camera.is_recording,
-            model_key=camera.model_key,
-            video_mode=camera.video_mode,
-            hdr_type=camera.hdr_type,
-            supports_full_hd_snapshot=camera.supports_full_hd_snapshot,
-            has_hdr=camera.has_hdr,
-            has_mic=camera.has_mic,
-            has_speaker=camera.has_speaker,
-            smart_detect_types=camera.smart_detect_types,
-        )
-
         # Run capability detection
-        capabilities = await camera_manager.detect_camera_capabilities(api_camera)
+        capabilities = await camera_manager.detect_camera_capabilities(
+            _api_camera(camera)
+        )
 
         # Update camera with detection results
         await self.camera_service.update_capability_detection_owned(
@@ -752,6 +774,43 @@ class CamerasViewService:
         )
 
         return capabilities
+
+    async def get_camera_preview_context(
+        self, camera_id: str, *, allowed: bool
+    ) -> tuple[dict[str, Any], int]:
+        """What the camera sees right now, for the preview window, and the response's status.
+
+        The picture travels inside the page, so it is written nowhere. The camera and the
+        connection are read in owned transactions: none is open while the console answers.
+        """
+        camera = await self.camera_service.get_by_id_owned(camera_id)
+        context: dict[str, Any] = {
+            "camera_name": camera.name if camera else "Camera",
+            "picture_url": None,
+            "taken_at": None,
+            "error": None,
+            "preview_url": str(
+                self.path("cameras.camera_preview", camera_id=camera_id)
+            ),
+        }
+        if camera is None:
+            return {**context, "error": "Camera not found."}, 404
+        if not allowed:
+            return {
+                **context,
+                "error": "Too many previews. Wait a minute, then try again.",
+            }, 429
+        cm_settings = await self.settings_service.read_camera_manager_settings_owned()
+        try:
+            async with CameraManager(cm_settings) as manager:
+                picture = await manager.preview_snapshot(_api_camera(camera))
+        except SnapshotError as e:
+            return {**context, "error": f"No picture from this camera: {e}."}, 200
+        return {
+            **context,
+            "picture_url": f"data:image/jpeg;base64,{base64.b64encode(picture).decode()}",
+            "taken_at": datetime.now(UTC),
+        }, 200
 
     async def delete_camera(self, camera_id: str) -> tuple[bool, str]:
         """Delete a camera.
@@ -787,7 +846,11 @@ class CamerasViewService:
         Moved here from the retired DashboardViewService: it was the only method of
         that class still reachable, and the page it serves is this one.
         """
-        cameras = await self.camera_service.get_active()
+        # The ones capture is turned off for come last.
+        cameras = [
+            *await self.camera_service.get_active(),
+            *await self.camera_service.get_inactive(),
+        ]
         latest_captures = await self.capture_service.get_latest_captures_all()
         capture_stats = await self.capture_stats_service.get_stats()
         recent_failures = await self.capture_service.get_recent_failures(limit=10)
@@ -810,6 +873,7 @@ class CamerasViewService:
                     "camera": camera,
                     "latest_capture": latest,
                     "has_thumbnail": latest is not None,
+                    "is_capturing": _is_capturing(camera, fetch_settings),
                     "stats": stats_by_camera.get(camera.camera_id, {}),
                     "urls": build_camera_card_urls(
                         self.path,

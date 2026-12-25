@@ -18,6 +18,7 @@
 """
 
 from fastapi import Request
+from limits import parse
 from slowapi import Limiter
 
 from app.core import config
@@ -41,3 +42,17 @@ def client_ip(request: Request) -> str:
 # Counted per limited function, not per path: the API key check serves several routes, and a count
 # per path would give each its own budget of guesses.
 limiter = Limiter(key_func=client_ip, key_style="endpoint")
+
+
+# A preview asks the Protect console for a picture, out of the same allowance capture uses.
+PREVIEWS_PER_MINUTE = 20
+_PREVIEW_RATE = parse(f"{PREVIEWS_PER_MINUTE}/minute")
+
+
+def preview_allowed(username: str) -> bool:
+    """Count one camera preview for this account. False when it has had its share.
+
+    Counted here, not by @limiter.limit: a refusal is shown in the preview window, and the
+    handler's 429 is a line of text for a form.
+    """
+    return limiter.limiter.hit(_PREVIEW_RATE, "preview", username)

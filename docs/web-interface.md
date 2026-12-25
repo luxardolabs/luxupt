@@ -83,12 +83,15 @@ Visual cards for each discovered camera, arranged in a responsive grid.
 **Card Contents:**
 
 - **Camera Name**: Display name from UniFi Protect
-- **Status Badge**: Green "Connected" or red "Disconnected"
+- **Status Dot**: Pulsing green while LuxUPT captures from the camera, still amber when capture is off, red when the camera is disconnected
 - **Thumbnail**: Most recent captured image (updates periodically)
 - **Stats**: Success rate and capture count
 
+Capture is off for a camera when **Camera Active** is off or none of its intervals is enabled, and for every camera when capture is turned off in Capture Settings. Cameras with **Camera Active** off are listed last.
+
 **Card Actions:**
 
+- **Preview** (eye button, administrators only): Shows what the camera sees right now. The picture is not saved and does not count as a capture, and it works while capture is off. Each account gets 20 previews a minute. It uses the API snapshot, so on a camera set to RTSP the capture can be sharper than the preview.
 - **Click card**: Opens Camera Settings Panel for that camera; a read-only account sees the camera's details instead
 - **Click camera name**: Opens Camera Detail Page
 

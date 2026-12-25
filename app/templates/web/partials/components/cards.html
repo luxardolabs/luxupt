@@ -27,6 +27,7 @@
             </p>
             <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {{ camera_card(demo_camera, latest_capture=demo_latest_capture, stats=demo_camera_stats, urls=demo_camera_urls, session_is_admin=session_is_admin) }}
+                {{ camera_card(demo_camera_off, latest_capture=demo_latest_capture, stats=demo_camera_stats, urls=demo_camera_urls, session_is_admin=session_is_admin, is_capturing=false) }}
                 {{ timelapse_card(demo_timelapse, urls=demo_timelapse_urls, session_is_admin=session_is_admin) }}
                 {{ running_job_card(demo_running_job, urls=demo_running_job_urls, session_is_admin=session_is_admin) }}
                 {{ pending_job_card(demo_pending_job, urls=demo_pending_job_urls, session_is_admin=session_is_admin) }}

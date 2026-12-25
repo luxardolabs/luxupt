@@ -146,7 +146,9 @@
 </div>
 {% endmacro %}
 
-{% macro camera_card(camera, latest_capture=none, stats=none, urls=none, session_is_admin=false) %}
+{% macro camera_card(camera, latest_capture=none, stats=none, urls=none, session_is_admin=false, is_capturing=true) %}
+{# Status dot: red disconnected, still amber capture off, pulsing green capturing #}
+{% set status = 'Disconnected' if not camera.is_connected else 'Connected, capturing' if is_capturing else 'Connected, capture is off' %}
 <div id="camera-card-{{ camera.safe_name }}"
      class="group relative overflow-hidden rounded-xl border border-surface-400/30 bg-surface-500/50 transition-all hover:border-surface-300 hover:shadow-lg cursor-pointer"
      hx-get="{{ urls.settings if session_is_admin else urls.panel }}"
@@ -170,8 +172,9 @@
         {% endif %}
         <!-- Status indicator -->
         <div class="absolute right-2 top-2">
-            <span class="flex h-3 w-3 rounded-full {% if camera.is_connected %}bg-success-500{% else %}bg-danger-500{% endif %}">
-                {% if camera.is_connected %}
+            <span class="flex h-3 w-3 rounded-full {% if not camera.is_connected %}bg-danger-500{% elif is_capturing %}bg-success-500{% else %}bg-warning-500{% endif %}"
+                  role="img" title="{{ status }}" aria-label="{{ status }}">
+                {% if camera.is_connected and is_capturing %}
                 <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-success-400 opacity-75"></span>
                 {% endif %}
             </span>
@@ -190,10 +193,14 @@
                     {% else %}
                     No captures yet
                     {% endif %}
+                    {% if not is_capturing %}<span class="text-warning-400">· Capture off</span>{% endif %}
                 </p>
             </div>
             <!-- Quick action buttons -->
             <div class="flex items-center gap-2 shrink-0" onclick="event.stopPropagation();">
+                {% if session_is_admin %}
+                {{ icon_button('eye', 'Preview (saves nothing)', size='sm', variant='primary', extra_class='[&.htmx-request]:animate-pulse', hx_attrs={"hx-get": urls.preview, "hx-target": "#lightbox-container", "hx-swap": "innerHTML", "hx-disabled-elt": "this"}) }}
+                {% endif %}
                 {{ icon_button('photo', 'View Images', href=urls.images, size='sm', variant='primary') }}
                 {{ icon_button('film', 'View Timelapses', href=urls.timelapses, size='sm', variant='primary') }}
             </div>
@@ -220,7 +227,7 @@
                 </div>
             </div>
             <!-- Today's captures by interval -->
-            {% if stats.interval_stats %}
+            {% if stats.interval_stats and is_capturing %}
             <div class="mt-1.5 pt-1.5 border-t border-surface-400/20">
                 <!-- Summary state line -->
                 <div class="flex items-center justify-between text-xs text-surface-300 mb-1.5">
@@ -260,7 +267,11 @@
             <div class="mt-1.5 pt-1.5 border-t border-surface-400/20">
                 <div class="flex items-center justify-between text-xs text-surface-300">
                     <span>Today</span>
+                    {% if stats.captures_today %}
+                    <span class="text-white font-medium">{{ stats.captures_today | number_format }}</span>
+                    {% else %}
                     <span class="text-surface-200">No activity today</span>
+                    {% endif %}
                 </div>
             </div>
             {% endif %}

@@ -1,0 +1,22 @@
+{# A camera's picture right now - loaded via HTMX, kept nowhere #}
+{% from "macros/buttons.html" import icon_button %}
+<div id="lightbox-backdrop"
+     class="fixed inset-0 z-50 bg-black/95"
+     onclick="if(event.target === this) Lightbox.close()">
+    <div class="absolute top-4 right-4 z-10 flex gap-2">
+        {{ icon_button("arrow-path", "Take another", extra_class="[&.htmx-request]:animate-pulse", hx_attrs={"hx-get": preview_url, "hx-target": "#lightbox-container", "hx-swap": "innerHTML", "hx-disabled-elt": "this"}) }}
+        {{ icon_button("x-mark", "Close", hx_attrs={"onclick": "Lightbox.close()"}) }}
+    </div>
+    <div class="absolute inset-0 flex items-center justify-center p-8 pointer-events-none">
+        <div class="max-w-[90vw] max-h-[90vh] flex flex-col items-center pointer-events-auto text-center text-white">
+            {% if picture_url %}
+            <img src="{{ picture_url }}" alt="{{ camera_name }} right now" class="max-w-full max-h-[75vh] rounded-lg shadow-2xl">
+            <p class="mt-4 text-lg font-medium">{{ camera_name }}</p>
+            <p class="text-sm text-white/70">Taken {{ taken_at | time }}. This picture is not saved.</p>
+            {% else %}
+            <p class="text-lg font-medium">{{ camera_name }}</p>
+            <p class="text-sm text-white/70" role="alert">{{ error }}</p>
+            {% endif %}
+        </div>
+    </div>
+</div>

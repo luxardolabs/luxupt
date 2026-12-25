@@ -534,6 +534,12 @@ class SystemViewService:
                 "name": "Front Door",
                 "is_connected": True,
             },
+            "demo_camera_off": {
+                "safe_name": "garage",
+                "camera_id": "demo-cam-2",
+                "name": "Garage",
+                "is_connected": True,
+            },
             "demo_latest_capture": {
                 "timestamp": demo_timestamp,
                 "interval": 60,

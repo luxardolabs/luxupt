@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse
 from app.web.auth import get_current_user, require_admin
 from app.web.deps import CamerasViewDep, TemplatesDep
 from app.web.query_params import IntFilter
+from app.web.rate_limit import preview_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -382,6 +383,32 @@ async def detect_camera_capabilities(
     )
     # Detection updated the camera's stored capabilities — refresh its card in place
     response.headers["HX-Trigger"] = "camera-list-refresh"
+    return response
+
+
+@router.get(
+    "/{camera_id}/preview", name="cameras.camera_preview", response_class=HTMLResponse
+)
+async def camera_preview(
+    camera_id: str,
+    request: Request,
+    templates: TemplatesDep,
+    view_service: CamerasViewDep,
+    user: str = Depends(require_admin),
+) -> Response:
+    """Show what the camera sees right now. Nothing is saved."""
+    context, status = await view_service.get_camera_preview_context(
+        camera_id, allowed=preview_allowed(user)
+    )
+    response = templates.TemplateResponse(
+        request,
+        "partials/cameras/preview_lightbox.html",
+        {**context},
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
+    )
+    if status == 429:
+        response.headers["Retry-After"] = "60"
     return response
 
 

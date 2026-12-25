@@ -7,6 +7,7 @@ import tempfile
 import time as time_module
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -39,6 +40,10 @@ def _protect_json(response: httpx.Response) -> Any:
             f"Protect runs on that console and that the base URL names the console running it."
         )
     return response.json()
+
+
+class SnapshotError(Exception):
+    """A camera gave no picture; the message says why, in words for the page."""
 
 
 @dataclass
@@ -573,6 +578,22 @@ class CameraManager:
                 },
             )
             return make_result(False, error=error_msg)
+
+    async def preview_snapshot(self, camera: Camera) -> bytes:
+        """The camera's picture right now, kept nowhere. Raises SnapshotError when it gives none."""
+        with tempfile.TemporaryDirectory() as folder:
+            picture = Path(folder) / "preview.jpg"
+            result = await self.capture_snapshot(
+                camera,
+                str(picture),
+                0,
+                int(datetime.now(UTC).timestamp()),
+                0,
+                high_quality=True,
+            )
+            if not result.success:
+                raise SnapshotError(result.error_message or "Capture failed")
+            return await asyncio.to_thread(picture.read_bytes)
 
     # =========================================================================
     # RTSP CAPTURE METHODS
