@@ -1,5 +1,5 @@
 {# Clip list - loaded with the page and by HTMX #}
-{% from "macros/buttons.html" import icon_button, danger_confirm, ghost %}
+{% from "macros/buttons.html" import icon_button, danger_confirm %}
 {% from "macros/badges.html" import chip %}
 {% from "macros/cards.html" import empty_state %}
 {% from "macros/tables.html" import data_table %}
@@ -55,9 +55,4 @@
 {% else %}
 {{ empty_state('scissors', 'No clips yet', 'A clip appears here about a minute after its event ends') }}
 {% endif %}
-<div class="mt-4 flex flex-wrap items-center gap-3 text-xs text-surface-200">
-    <p>Clips are kept {% include "partials/clips/clip_retention.html" %}</p>
-    {% if session_is_admin %}
-    {{ ghost("Change", size="sm", icon_name="cog-6-tooth", hx_attrs={"hx-get": clip_settings_url, "hx-target": "#panel-container", "hx-swap": "innerHTML"}) }}
-    {% endif %}
-</div>
+<p class="mt-4 text-xs text-surface-200">Clips are kept {% include "partials/clips/clip_retention.html" %}</p>

@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 {% from "macros/forms.html" import filter_select %}
-{% from "macros/buttons.html" import ghost, primary %}
+{% from "macros/buttons.html" import ghost, primary, secondary %}
 {% from "macros/navigation.html" import page_header, section %}
 
 {% block title %}Clips - LuxUPT{% endblock %}
@@ -18,6 +18,7 @@
             {{ filter_select("status", status_options, selected=filters.status, placeholder="All Status") }}
         </form>
         {% if session_is_admin %}
+        {{ secondary("Clip Settings", icon_name="cog-6-tooth", hx_attrs={"hx-get": clip_settings_url, "hx-target": "#panel-container", "hx-swap": "innerHTML"}) }}
         {{ ghost("Set Up Home Assistant", icon_name="home", href=setup_url) }}
         {{ primary("Save a Clip", icon_name="scissors", hx_attrs={"hx-get": create_url, "hx-target": "#panel-container", "hx-swap": "innerHTML"}) }}
         {% endif %}

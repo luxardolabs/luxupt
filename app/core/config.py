@@ -80,7 +80,7 @@ CLIP_MAX_OPEN_EVENTS = int(os.getenv("CLIP_MAX_OPEN_EVENTS", "10"))
 CLIP_MAX_WAITING_MINUTES = int(os.getenv("CLIP_MAX_WAITING_MINUTES", "600"))
 CLIP_MAX_DAILY_MINUTES = int(os.getenv("CLIP_MAX_DAILY_MINUTES", "2880"))
 # Days a finished clip is kept; 0 keeps every clip.
-# The setting on the System page replaces it once saved.
+# Clip Settings on the Clips page replaces it once saved.
 CLIP_RETENTION_DAYS = max(0, int(os.getenv("CLIP_RETENTION_DAYS", "90")))
 MAX_CLIP_RETENTION_DAYS = 36500
 CLIP_MAX_ATTEMPTS = max(1, int(os.getenv("CLIP_MAX_ATTEMPTS", "8")))

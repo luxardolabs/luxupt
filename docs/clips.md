@@ -16,7 +16,7 @@ LuxUPT needs a Protect username and password for this (Cameras, Fetch Settings),
 
 ## How long clips are kept
 
-A clip is deleted with its video 90 days after it ended, or as many as `CLIP_RETENTION_DAYS` says. An administrator changes that under **Clip Settings**, on the System page or at the foot of the Clips page. Set 0 to keep every clip until you delete it. If a shorter time deletes clips you have now, LuxUPT says how many and asks first.
+A clip is deleted with its video 90 days after it ended, or as many as `CLIP_RETENTION_DAYS` says. An administrator changes that under **Clip Settings** on the Clips page. Set 0 to keep every clip until you delete it. If a shorter time deletes clips you have now, LuxUPT says how many and asks first.
 
 ## Create an API key
 

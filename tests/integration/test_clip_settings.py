@@ -112,13 +112,13 @@ async def test_zero_keeps_every_clip(db: AsyncSession, folder: Path) -> None:
     assert await service.prune(datetime.now(UTC)) == 0
 
 
-async def test_a_longer_time_saves_at_once_and_updates_both_pages(
+async def test_a_longer_time_saves_at_once_and_updates_the_page(
     auth_client: AsyncClient, db: AsyncSession
 ) -> None:
-    for page in ("/clips", "/system"):
-        text = (await auth_client.get(page)).text
-        assert '<span id="clip-retention">for 90 days</span>' in text
-        assert URL in text
+    page = (await auth_client.get("/clips")).text
+    assert '<span id="clip-retention">for 90 days</span>' in page
+    assert page.count(f'hx-get="{URL}"') == 1
+    assert URL not in (await auth_client.get("/system")).text
     panel = (await auth_client.get(URL)).text
     assert 'value="90"' in panel
     assert f'max="{config.MAX_CLIP_RETENTION_DAYS}"' in panel
@@ -128,8 +128,7 @@ async def test_a_longer_time_saves_at_once_and_updates_both_pages(
     assert saved.status_code == 200
     assert '<span id="clip-retention" hx-swap-oob="true">for 120 days' in saved.text
     assert await _stored(db) == 120
-    for page in ("/clips", "/system"):
-        assert "for 120 days" in (await auth_client.get(page)).text
+    assert "for 120 days" in (await auth_client.get("/clips")).text
 
 
 async def test_a_shorter_time_deletes_nothing_until_that_very_number_is_agreed(
@@ -223,10 +222,9 @@ async def test_only_an_administrator_changes_it(
     await db.commit()
     await client.post("/login", data={"username": "looker", "password": PASSWORD})
 
-    for page in ("/clips", "/system"):
-        text = (await client.get(page)).text
-        assert "for 90 days" in text
-        assert URL not in text
+    page = (await client.get("/clips")).text
+    assert "for 90 days" in page
+    assert URL not in page
     assert (await client.get(URL)).status_code == 403
     refused = await client.post(URL, data={"clip_retention_days": "1"})
     assert refused.status_code == 403

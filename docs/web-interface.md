@@ -648,10 +648,6 @@ Configure automatic database backups. Backups use SQLite's native hot-backup API
 
 Backups are stored as `output/backups/timelapse_YYYYMMDD_HHMMSS.db`. Old backups beyond the retention count are automatically pruned.
 
-#### Clip Settings Section
-
-How many days a saved clip is kept: see [How long clips are kept](clips.md#how-long-clips-are-kept). Only administrators can change it.
-
 #### Activity Feed
 
 There is a full **Activity** page in the navigation, in addition to the summary feed here. It opens on **Problems**, because that is usually why you are looking, and offers:
@@ -763,7 +759,7 @@ ______________________________________________________________________
 
 ## Clips Page
 
-Footage saved around a trigger, newest first, with the events still recording above the list. Filter by camera or status. Play or download a saved clip; an administrator can also delete one, or save one by hand with **Save a Clip**. A clip that could not be saved says why. See [Clips](clips.md) for triggers and Home Assistant.
+Footage saved around a trigger, newest first, with the events still recording above the list. Filter by camera or status. Play or download a saved clip; an administrator can also delete one, save one by hand with **Save a Clip**, or set [how long clips are kept](clips.md#how-long-clips-are-kept) with **Clip Settings**. A clip that could not be saved says why. See [Clips](clips.md) for triggers and Home Assistant.
 
 ### API Keys Tab
 
