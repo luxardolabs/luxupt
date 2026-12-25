@@ -68,13 +68,13 @@ ______________________________________________________________________
 
 ### UniFi Protect Connection
 
-| Variable                   | Description                                                             | Default |
-| -------------------------- | ----------------------------------------------------------------------- | ------- |
-| `UNIFI_PROTECT_BASE_URL`   | API endpoint (e.g., `https://192.168.1.1/proxy/protect/integration/v1`) | —       |
-| `UNIFI_PROTECT_API_KEY`    | Your generated API key                                                  | —       |
-| `UNIFI_PROTECT_VERIFY_SSL` | Verify SSL certificates (`true` or `false`)                             | `false` |
-| `UNIFI_PROTECT_USERNAME`   | Local Protect user, needed for clips and historical timelapses          | —       |
-| `UNIFI_PROTECT_PASSWORD`   | That user's password                                                    | —       |
+| Variable                   | Description                                                                   | Default |
+| -------------------------- | ----------------------------------------------------------------------------- | ------- |
+| `UNIFI_PROTECT_BASE_URL`   | API endpoint (e.g., `https://192.168.1.1/proxy/protect/integration/v1`)       | —       |
+| `UNIFI_PROTECT_API_KEY`    | Your generated API key                                                        | —       |
+| `UNIFI_PROTECT_VERIFY_SSL` | Verify SSL certificates (`true` or `false`)                                   | `false` |
+| `UNIFI_PROTECT_USERNAME`   | Local Protect user, needed for clips, historical timelapses and camera models | —       |
+| `UNIFI_PROTECT_PASSWORD`   | That user's password                                                          | —       |
 
 The API key covers live capture. [Clips](clips.md) and **historical timelapses** (built from the recordings already on your NVR) read Protect's recordings, which the integration API key cannot reach, so they also need `UNIFI_PROTECT_USERNAME` and `UNIFI_PROTECT_PASSWORD`.
 

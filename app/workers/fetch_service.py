@@ -18,16 +18,26 @@ from app.clients.camera_manager import (
     ProtectApiUnavailableError,
     calculate_consecutive_offsets,
 )
+from app.clients.protect_client import (
+    ProtectAuthError,
+    ProtectClient,
+    ProtectRequestError,
+)
 from app.core import config
 from app.crud import activity_crud, camera_crud, capture_crud, fetch_settings_crud
 from app.db.database import get_db_context, init_db
 from app.models.enum_model import ActivityType, CaptureMethod, CaptureStatus
 from app.schemas.capture_schema import CaptureCreate
 from app.services.core.image_core_service import image_service
+from app.services.core.settings_core_service import SettingsCoreService
 from app.utils.timezones import business_day, to_display
 
 # Module logger
 logger = logging.getLogger(__name__)
+
+# A camera's firmware changes with an update: hours apart at most.
+DETAILS_EVERY_SECONDS = 3600
+DETAILS_TIMEOUT_SECONDS = 30
 
 
 def current_aligned_timestamp(now: int, interval: int) -> int:
@@ -65,6 +75,8 @@ class FetchService:
 
         # When the camera list was last asked for (time.monotonic), whatever came back
         self._last_camera_sync = time.monotonic()
+        # When the cameras' models and firmware were last asked for; None before the first time
+        self._last_details: float | None = None
         # Whether the last look-up failed: an outage is logged when it starts and when it ends
         self._sync_failed = False
         # Cameras first listed while not connected: what they can do is still to be asked
@@ -378,6 +390,52 @@ class FetchService:
                 exc_info=True,
             )
 
+    async def _update_camera_details(self) -> None:
+        """Store each camera's model, firmware and address, when there is a Protect login to ask with.
+
+        The API key that lists the cameras is not told them.
+        """
+        self._last_details = time.monotonic()
+        async with get_db_context(read_only=True) as db:
+            (
+                base_url,
+                username,
+                password,
+                verify_ssl,
+            ) = await SettingsCoreService(db).get_protect_credentials()
+        if not (base_url and username and password):
+            return
+        try:
+            async with (
+                asyncio.timeout(DETAILS_TIMEOUT_SECONDS),
+                ProtectClient(
+                    base_url, username, password, verify_ssl=verify_ssl
+                ) as protect,
+            ):
+                details = await protect.get_camera_details()
+        except (
+            httpx.HTTPError,
+            TimeoutError,
+            ValueError,
+            ProtectAuthError,
+            ProtectRequestError,
+        ) as e:
+            logger.warning(
+                "Camera models and firmware could not be read from Protect",
+                extra={"error_type": type(e).__name__},
+                exc_info=True,
+            )
+            return
+        async with get_db_context() as db:
+            for camera_id, camera in details.items():
+                await camera_crud.set_details(
+                    db,
+                    camera_id,
+                    market_name=camera.market_name,
+                    firmware_version=camera.firmware_version,
+                    host=camera.host,
+                )
+
     async def sync_cameras(self) -> int:
         """Trigger camera sync on demand (e.g., after settings change).
 
@@ -398,6 +456,8 @@ class FetchService:
 
             # Sync cameras
             await self._sync_cameras_to_db()
+
+            await self._update_camera_details()
 
             # Return count
             cameras = await self.camera_manager.get_cameras()
@@ -659,6 +719,12 @@ class FetchService:
                 ):
                     # Here, not in a capture round: a slow console delays no capture.
                     await self._sync_cameras_to_db()
+
+                if (
+                    self._last_details is None
+                    or time.monotonic() - self._last_details >= DETAILS_EVERY_SECONDS
+                ):
+                    await self._update_camera_details()
 
                 # Load current intervals from database
                 new_intervals = await self._load_intervals_from_db()

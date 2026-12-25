@@ -15,6 +15,9 @@ class CameraBase(BaseModel):
     safe_name: str = Field(..., max_length=255)
     mac: str | None = Field(default=None, max_length=17)
     model_key: str = Field(default="camera", max_length=32)
+    market_name: str | None = Field(default=None, max_length=64)
+    firmware_version: str | None = Field(default=None, max_length=64)
+    host: str | None = Field(default=None, max_length=255)
     video_mode: str = Field(default="default", max_length=32)
     hdr_type: str = Field(default="auto", max_length=16)
     is_connected: bool = False

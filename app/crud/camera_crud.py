@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.base_crud import CRUDBase
@@ -112,6 +112,24 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
                 data = {k: v for k, v in data.items() if k not in ("name", "safe_name")}
             return await self.update(db, db_obj=existing, obj_in=data)
         return await self.create_from_dict(db, data=data)
+
+    async def set_details(
+        self,
+        db: AsyncSession,
+        camera_id: str,
+        *,
+        market_name: str | None,
+        firmware_version: str | None,
+        host: str | None,
+    ) -> None:
+        """Store what Protect says of a camera's hardware."""
+        await db.execute(
+            update(Camera)
+            .where(Camera.camera_id == camera_id)
+            .values(
+                market_name=market_name, firmware_version=firmware_version, host=host
+            )
+        )
 
     async def mark_unlisted(self, db: AsyncSession, listed: set[str]) -> list[Camera]:
         """Mark the connected cameras Protect did not list as disconnected, and return them."""

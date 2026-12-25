@@ -29,6 +29,10 @@ class Camera(Base, TimestampMixin):
     safe_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     mac: Mapped[str | None] = mapped_column(String(17), nullable=True)
     model_key: Mapped[str] = mapped_column(String(32), default="camera", nullable=False)
+    # What Protect tells a signed-in account; null without a username and password for it
+    market_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    firmware_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    host: Mapped[str | None] = mapped_column(String(255), nullable=True)
     video_mode: Mapped[str] = mapped_column(
         String(32), default="default", nullable=False
     )

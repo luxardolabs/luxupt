@@ -27,10 +27,24 @@
                                 {{ 'Connected' if camera.is_connected else 'Disconnected' }}
                             </span>
                         </div>
+                        {% if camera.market_name %}
                         <div>
                             <span class="text-surface-200">Model:</span>
-                            <span class="text-white ml-2">{{ camera.model_key or 'camera' }}</span>
+                            <span class="text-white ml-2">{{ camera.market_name }}</span>
                         </div>
+                        {% endif %}
+                        {% if camera.firmware_version %}
+                        <div>
+                            <span class="text-surface-200">Firmware:</span>
+                            <span class="text-white ml-2">{{ camera.firmware_version }}</span>
+                        </div>
+                        {% endif %}
+                        {% if camera.host %}
+                        <div>
+                            <span class="text-surface-200">IP Address:</span>
+                            <span class="text-white ml-2 font-mono text-xs">{{ camera.host }}</span>
+                        </div>
+                        {% endif %}
                         <div>
                             <span class="text-surface-200">MAC:</span>
                             <span class="text-white ml-2 font-mono text-xs">{{ camera.mac or 'Unknown' }}</span>

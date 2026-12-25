@@ -3,6 +3,7 @@
 Used for endpoints the public Integration API (X-API-KEY) does not expose:
 
 - POST /api/auth/login                                                 (session cookies)
+- GET  /proxy/protect/api/bootstrap                                   (recording ranges, camera details)
 - GET  /proxy/protect/api/cameras/{id}/recording-snapshot?ts={ms}     (historical JPEG)
 - GET  /proxy/protect/api/video/export?camera=...&start=...&end=...    (recorded MP4)
 - GET  /proxy/protect/api/cameras/{id}/snapshot                       (live JPEG, full res)
@@ -21,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,22 @@ class ProtectAuthError(RuntimeError):
 
 class ProtectRequestError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class CameraDetails:
+    """What Protect says of a camera's hardware. A part it does not give is None."""
+
+    market_name: str | None
+    firmware_version: str | None
+    host: str | None
+
+
+def _short_text(value: Any, length: int) -> str | None:
+    """The value's text, storable and no longer than its column, or None when it holds none."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip().encode("utf-8", "replace").decode()[:length]
 
 
 class ProtectClient:
@@ -161,15 +179,8 @@ class ProtectClient:
     def _to_js_ms(dt: datetime) -> int:
         return int(dt.timestamp() * 1000)
 
-    async def get_all_camera_recording_ranges(
-        self,
-    ) -> dict[str, tuple[datetime, datetime]]:
-        """Return {camera_id: (oldest, newest)} for every camera in one bootstrap call.
-
-        Walks `bootstrap.cameras[].stats.video.recordingStart/End` (Unix ms)
-        and converts to local-time datetimes. One ~161KB round-trip covers
-        the whole NVR's cameras instead of N per-camera calls.
-        """
+    async def _bootstrap(self) -> dict[str, Any]:
+        """Protect's description of itself and every camera, about 200 KB."""
         resp = await self._request(
             "GET",
             "/proxy/protect/api/bootstrap",
@@ -180,6 +191,33 @@ class ProtectClient:
                 f"bootstrap fetch failed: HTTP {resp.status_code} - {resp.text[:200]}"
             )
         data = resp.json()
+        if not isinstance(data, dict):
+            raise ProtectRequestError("bootstrap fetch failed: not an object")
+        return data
+
+    async def get_camera_details(self) -> dict[str, CameraDetails]:
+        """{camera_id: its model, firmware and address} for every camera Protect lists."""
+        cameras = (await self._bootstrap()).get("cameras")
+        return {
+            cam["id"]: CameraDetails(
+                market_name=_short_text(cam.get("marketName"), 64),
+                firmware_version=_short_text(cam.get("firmwareVersion"), 64),
+                host=_short_text(cam.get("host"), 255),
+            )
+            for cam in (cameras if isinstance(cameras, list) else [])
+            if isinstance(cam, dict) and isinstance(cam.get("id"), str)
+        }
+
+    async def get_all_camera_recording_ranges(
+        self,
+    ) -> dict[str, tuple[datetime, datetime]]:
+        """Return {camera_id: (oldest, newest)} for every camera in one bootstrap call.
+
+        Walks `bootstrap.cameras[].stats.video.recordingStart/End` (Unix ms)
+        and converts to local-time datetimes. One ~161KB round-trip covers
+        the whole NVR's cameras instead of N per-camera calls.
+        """
+        data = await self._bootstrap()
         ranges: dict[str, tuple[datetime, datetime]] = {}
         for cam in data.get("cameras", []):
             cid = cam.get("id")

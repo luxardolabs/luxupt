@@ -248,7 +248,10 @@ Click a camera's name to view detailed information:
 - **Today's captures**: Captures since midnight
 - **Timelapse count**: Number of timelapse videos created
 - **Latest capture**: Preview with timestamp
+- **Model**: The camera's model, such as G5 Bullet
 - **Quick actions**: Links to view images or timelapses for this camera
+
+A camera's model is shown here, and its model, firmware version and IP address in the panel its card opens. UniFi Protect gives them only to a signed-in account, so they are left out until a Protect username and password are saved (**Capture Settings → API Connection**). They are read when the settings are saved and once an hour.
 
 ______________________________________________________________________
 
