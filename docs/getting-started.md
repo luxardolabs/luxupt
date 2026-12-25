@@ -32,7 +32,7 @@ Create a `compose.yml` file:
 ```yaml
 services:
   luxupt:
-    image: ghcr.io/luxardolabs/luxupt:2026.12.5
+    image: ghcr.io/luxardolabs/luxupt:2026.12.6
     container_name: luxupt
     restart: always
     ports:
