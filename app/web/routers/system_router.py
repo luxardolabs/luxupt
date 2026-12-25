@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Res
 from fastapi.responses import HTMLResponse
 
 from app.core import config
-from app.web.auth import get_current_user, require_admin
+from app.web.auth import get_current_user, require_admin, require_admin_locked
 from app.web.deps import SystemViewDep, TemplatesDep, UsersViewDep
 from app.web.main import get_start_time
 from app.web.query_params import IntFilter, PageNumber, StoredInt
@@ -229,7 +229,7 @@ async def create_user(
     password: Annotated[str, Form()],
     confirm_password: Annotated[str, Form()],
     is_admin: Annotated[bool, Form()] = False,  # an unticked box is omitted
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Create a new user."""
     logger.debug(
@@ -285,7 +285,7 @@ async def update_user(
     password: Annotated[str, Form()] = "",
     confirm_password: Annotated[str, Form()] = "",
     is_admin: Annotated[bool, Form()] = False,  # an unticked box is omitted
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Update an existing user."""
     # Validate via view service
@@ -354,7 +354,7 @@ async def delete_user(
     request: Request,
     templates: TemplatesDep,
     view_service: UsersViewDep,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Delete a user."""
     # Delete via view service (handles last-user check)

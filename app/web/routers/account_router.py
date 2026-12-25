@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.services.views.account_view_service import AccountViewService
 from app.services.views.admin_bootstrap_view_service import AdminBootstrapViewService
-from app.web.auth import get_current_user
+from app.web.auth import current_user_locked, get_current_user
 from app.web.deps import DbSession, TemplatesDep
 from app.web.rate_limit import LOGIN_RATE, limiter
 
@@ -42,7 +42,7 @@ async def change_password_submit(
     request: Request,
     templates: TemplatesDep,
     db: DbSession,
-    user: Annotated[str, Depends(get_current_user)],
+    user: Annotated[str, Depends(current_user_locked)],
     current_password: Annotated[str, Form()],
     new_password: Annotated[str, Form()],
     confirm_password: Annotated[str, Form()],

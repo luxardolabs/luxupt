@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
 from app.core.session_secret import session_secret
+from app.crud import admin_bootstrap_crud
 from app.crud.user_crud import user_crud
 from app.db.database import get_db_context
 from app.models.user_model import User
@@ -33,6 +34,7 @@ from app.services.core.admin_bootstrap_core_service import (
 )
 from app.services.views.admin_bootstrap_view_service import AdminBootstrapViewService
 from app.utils.password_hash import hash_password, verify_password
+from app.web.deps import DbSession
 from app.web.rate_limit import client_ip
 
 logger = logging.getLogger(__name__)
@@ -139,17 +141,70 @@ async def session_user(db: AsyncSession, token: str) -> User | None:
     return user
 
 
-def require_admin(request: Request) -> str:
-    """The signed-in username, refusing a user who is not an admin.
+def _session_ended() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Your session has ended. Sign in again.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
-    Guards everything that changes state: a non-admin only views, and changes their own password.
-    """
-    username = get_current_user(request)
-    if not getattr(request.state, "session_is_admin", False):
+
+def _refuse_non_admin(*, is_admin: bool) -> None:
+    if not is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Administrators only"
         )
+
+
+async def require_admin(request: Request) -> str:
+    """The signed-in username, refusing a user who is not an admin.
+
+    Guards everything that changes state: a non-admin only views, and changes their own password.
+    The session gate (AuthRedirectMiddleware) runs before the body arrives, and a client may hold
+    the body back for as long as it likes. So a request that changes something has its session read
+    again here, once the body is in. The read is closed before the route runs: a route that calls
+    Protect holds no lock while it waits. A route that changes a credential uses
+    `require_admin_locked`.
+    """
+    username = get_current_user(request)
+    is_admin = getattr(request.state, "session_is_admin", False)
+    if request.method not in {"GET", "HEAD"}:
+        async with get_db_context(read_only=True) as db:
+            user = await session_user(db, request.cookies[COOKIE_NAME])
+        if user is None:
+            raise _session_ended()
+        is_admin = user.is_admin
+    _refuse_non_admin(is_admin=is_admin)
     return username
+
+
+async def signed_in_locked(request: Request, db: AsyncSession) -> User:
+    """The session's user, read again under the write lock of the request's own transaction.
+
+    A password reset or change either committed before this read, which then refuses the session,
+    or waits until this request has committed. For the routes that check, create or change a
+    credential.
+    """
+    claims = AuthService.decode_session(request.cookies.get(COOKIE_NAME, ""))
+    if claims is None:
+        raise _session_ended()
+    username, version = claims
+    user = await admin_bootstrap_crud.get_by_login_for_update(db, username)
+    if user is None or user.session_version != version:
+        raise _session_ended()
+    return user
+
+
+async def current_user_locked(request: Request, db: DbSession) -> str:
+    """`get_current_user` for a route that checks or changes the user's own credential."""
+    return (await signed_in_locked(request, db)).username
+
+
+async def require_admin_locked(request: Request, db: DbSession) -> str:
+    """`require_admin` for a route that creates, changes or removes a credential."""
+    user = await signed_in_locked(request, db)
+    _refuse_non_admin(is_admin=user.is_admin)
+    return user.username
 
 
 def get_current_user(request: Request) -> str:

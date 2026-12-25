@@ -63,11 +63,12 @@ enabled = true
 [session]
 no_nesting = true
 
-# JWT auth: get_current_user (app/web/auth.py:229) is the single dependency that establishes
-# identity, so every mutating route must carry it.
+# JWT auth (app/web/auth.py): get_current_user establishes identity. The routes that check, create
+# or change a credential use the _locked dependencies, which read the session's user again under the
+# request's write lock and answer 401 once a password reset or change has ended the session.
 [auth]
 # require_api_key (app/api/deps.py) is the JSON API's: a machine caller's key, never the session.
-deps = ["get_current_user", "require_api_key"]
+deps = ["get_current_user", "current_user_locked", "require_admin_locked", "require_api_key"]
 
 # Who calls the JSON API (fw.api_contract_paths): the automations that trigger clips.
 [api]
@@ -77,7 +78,7 @@ consumers = ["home-assistant"]
 # these is an administrator's.
 [rbac]
 admin_url_patterns = ["/users", "/api-keys", "/backup-settings", "/fetch-settings", "/scheduler", "/delete", "/settings"]
-require_names = ["require_admin"]
+require_names = ["require_admin", "require_admin_locked"]
 
 # Templates are the display edge; data-shaping/arithmetic there belongs in the view service.
 [templates]

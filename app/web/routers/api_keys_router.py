@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
-from app.web.auth import require_admin
+from app.web.auth import require_admin, require_admin_locked
 from app.web.deps import ApiKeysViewDep, TemplatesDep
 from app.web.query_params import StoredInt
 
@@ -67,7 +67,7 @@ async def create_key(
     name: Annotated[str, Form()],
     all_cameras: Annotated[bool, Form()] = False,  # an unticked box is omitted
     camera_ids: Annotated[list[str] | None, Form()] = None,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Create a key and show it, once."""
     context, status_code = await view_service.create_key(
@@ -89,7 +89,7 @@ async def revoke_key(
     request: Request,
     templates: TemplatesDep,
     view_service: ApiKeysViewDep,
-    user: str = Depends(require_admin),
+    user: str = Depends(require_admin_locked),
 ) -> Response:
     """Revoke a key; it stops working at once."""
     context = await view_service.revoke_key(api_key_id)

@@ -468,7 +468,7 @@ ______________________________________________________________________
 
 1. **Wait** up to 15 minutes, then enter the right current password. If you are still locked out, someone else may be signed in as you and guessing: reset the password
 
-1. **Reset the password** as in [Forgot Password](#forgot-password), then sign in with the temporary one. This ends the lockout and signs out everyone using the account
+1. **Reset the password** as in [Forgot Password](#forgot-password), then sign in with the temporary one. This ends the lockout and signs out everyone using the account. If someone else was signed in as an administrator, also check the **Users** and **API Keys** pages for anything they added
 
 ______________________________________________________________________
 
