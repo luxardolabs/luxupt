@@ -368,7 +368,8 @@ class CameraManager:
         unreadable = len(read) - len(all_cameras)
         if unreadable != self._unreadable:
             logger.warning(
-                "Protect listed cameras without a usable id", extra={"count": unreadable}
+                "Protect listed cameras without a usable id",
+                extra={"count": unreadable},
             )
             self._unreadable = unreadable
         if not all_cameras and self.cameras:

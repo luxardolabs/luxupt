@@ -192,6 +192,7 @@ async def test_an_admins_reset_lets_the_user_in_during_a_strangers_lockout(
                 "username": "b2-reset",
                 "password": TEMPORARY,
                 "confirm_password": TEMPORARY,
+                "current_password": "test-password-123",
             },
         )
         assert reset.status_code == 200, reset.text[:300]

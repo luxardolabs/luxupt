@@ -153,6 +153,7 @@ async def test_an_admins_password_reset_revokes_the_users_device_cookies(
             "username": "adv-reset",
             "password": TEMPORARY,
             "confirm_password": TEMPORARY,
+            "current_password": "test-password-123",
         },
     )
     assert reset.status_code == 200, reset.text[:300]
