@@ -1,4 +1,4 @@
-# luxarch:exception-handler asset v13 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit exception-handler`.
+# luxarch:exception-handler asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit exception-handler`.
 # luxarch:exception-handler example v1 - emitted asset, re-emit to update; do not hand-edit.
 """Canonical fleet exception handler — ONE content-negotiating handler for UNEXPECTED errors.
 
@@ -84,14 +84,21 @@ slowapi's own answer while the repo has neither template. ``web_error`` is never
 path, a 422 or a 500: those answers are the standard's.
 
 Every answer the handlers build (a 500, a 422, an ``HTTPException`` on an API path or off it, a status
-with no body, a 429) is then shown to ``on_error(request, exc, status, route)``, the second ``EDIT
+with no body, a 429) is then shown to ``on_error(request, exc, status, route)``, the last ``EDIT
 THIS`` region, once per request: ``status`` is the answer's own status and ``route`` the matched route's
 template (``(no route)`` for a path no route matches). It is where an app counts its errors
 (``exceptions_total{exception_type, endpoint}``); it returns nothing and cannot change the answer. An
 observer that raises is logged as ``error_observer_failed`` with its type only, and the answer still
 goes out; ``install_error_handlers`` refuses an ``async def on_error``.
 
-Every JSON error body, at 422, 429, 500 or any ``HTTPException`` status, has the same four keys:
+An API version its consumers already read keeps the errors it released: ``FROZEN_API_VERSIONS`` names
+it once a later version is served beside it, and ``frozen_error(request, exc, response)`` gives its
+answer from the one built here (its status, its headers, the exception); a header it does not set is the
+built one's. Every other version answers the
+one error model. ``fw.api_contract_errors`` holds each version named to a committed baseline and a later
+version.
+
+Every JSON error body of those, at 422, 429, 500 or any ``HTTPException`` status, has the same four keys:
 ``error``, ``message``, ``errors`` and ``request_id``. That is ``ErrorResponse`` in ``luxarch --emit
 api-envelope`` (``app/schemas/envelope_schema.py``), the model the app publishes for every 4XX and 5XX
 answer in its OpenAPI spec (``FastAPI(responses=ERROR_RESPONSES)``). This module builds the body as a
@@ -169,6 +176,19 @@ def web_error(request: Request, exc: Exception, status: int) -> Response | None:
         collections.abc.Callable[[Request, Exception, int], Response | None] | None
     ) = getattr(request.app.state, "web_error_page", None)
     return page(request, exc, status) if page is not None else None
+
+
+# --- EDIT THIS: the API versions the app froze, each served beside a later one and held to its
+# committed baseline (openapi/v<N>.json), and the error answer each released: from the one the handlers
+# built, its own shape at the same status, or None to leave it as built. Called for those versions'
+# paths alone. A plain `def`.
+FROZEN_API_VERSIONS: tuple[str, ...] = ()
+
+
+def frozen_error(
+    request: Request, exc: Exception, response: Response
+) -> Response | None:
+    return None
 
 
 # --- EDIT THIS: the app's observer of every error answer the handlers build (a counter such as
@@ -299,9 +319,8 @@ def _route_template(request: HTTPConnection) -> str:
     return prefix + template
 
 
-def _is_api(request: Request) -> bool:
-    """An `/api` path, or one under `/api/`, below the proxy's root path: `/apiary` is not one, and
-    a sub-app mounted at `/api` is."""
+def _below_root(request: Request) -> str:
+    """The request's path below the proxy's root path."""
     scope = request.scope
     path = str(scope.get("path") or "")
     base = scope.get("app_root_path")
@@ -313,7 +332,43 @@ def _is_api(request: Request) -> bool:
         path = path[len(below) :]
     if root.endswith("/"):
         path = "/" + path.lstrip("/")
+    return path
+
+
+def _is_api(request: Request) -> bool:
+    """An `/api` path, or one under `/api/`, below the proxy's root path: `/apiary` is not one, and
+    a sub-app mounted at `/api` is."""
+    path = _below_root(request)
     return path == "/api" or path.startswith("/api/")
+
+
+def _as_released(request: Request, exc: Exception, response: Response) -> Response:
+    """The answer in the shape its API version released, for a version the app froze, with every
+    header of the built one it does not set itself (the app's own, a 500's floor, ``Retry-After``,
+    ``WWW-Authenticate``). A region that raises is logged by its type only, and the answer goes out as
+    built."""
+    if not _below_root(request).startswith(
+        tuple(f"/api/{v}/" for v in FROZEN_API_VERSIONS)
+    ):
+        return response
+    failure = None
+    try:
+        own = frozen_error(request, exc, response)
+    except Exception as err:
+        own, failure = None, type(err).__qualname__
+    if failure is not None:
+        logger.error("frozen_error_failed", extra={"failure": failure})
+    if own is None:
+        return response
+    # the body is the region's, so are its length and type
+    unset = [
+        (name, value)
+        for name, value in response.headers.items()
+        if name not in own.headers and name not in ("content-length", "content-type")
+    ]
+    for name, value in unset:
+        own.headers.append(name, value)
+    return own
 
 
 def _accepted(accept: str) -> set[str]:
@@ -466,6 +521,7 @@ def _observed(request: Request, exc: Exception, response: Response) -> Response:
     """Tell the app's ``on_error`` about the answer, once per request: a 500 below a mount passes
     through each app's handler on its way out. An observer that raises is logged by its type only (its
     text can quote the request) and the answer still goes out."""
+    response = _as_released(request, exc, response)
     if request.scope.get(_OBSERVED):
         return response
     request.scope[_OBSERVED] = True
@@ -1027,11 +1083,16 @@ def install_error_handlers(
     in one warning. Templates are looked up when a request fails, on the sub-app and then on this
     app, so the order of ``app.state.templates`` and this call does not matter. Each sub-app also
     records the template of its mount for the log line. It raises ``TypeError`` when ``web_error``,
-    ``on_error`` or ``headers`` is an ``async def``, or ``headers`` is not callable."""
+    ``frozen_error``, ``on_error`` or ``headers`` is an ``async def``, or ``headers`` is not callable."""
     if inspect.iscoroutinefunction(web_error):
         raise TypeError(
             "web_error must be a plain `def`: slowapi calls the 429 handler synchronously, so a "
             "coroutine would be returned as the response"
+        )
+    if _is_coroutine_callable(frozen_error):
+        raise TypeError(
+            "frozen_error must be a plain `def`: the handlers call it synchronously, so a coroutine "
+            "would be returned as the response"
         )
     if _is_coroutine_callable(on_error):
         raise TypeError(

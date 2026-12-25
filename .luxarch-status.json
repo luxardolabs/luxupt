@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.390.0",
+  "guard_version": "0.391.0",
   "repo": "/repo",
   "targets": [
     {
@@ -418,7 +418,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (13 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
+          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (14 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -1917,7 +1917,7 @@
           "unjudged": [
             ".",
             "Makefile",
-            "compose.yml:106"
+            "compose.yml:108"
           ],
           "fix": "",
           "example": ""
@@ -2593,7 +2593,7 @@
         "XPASS": 0,
         "INERT": 35
       },
-      "unrendered_bodies": 48
+      "unrendered_bodies": 42
     }
   ],
   "shared": {
@@ -3460,13 +3460,13 @@
       },
       {
         "rule": "repo.compose_file_mounts_fail_closed",
-        "status": "INERT",
+        "status": "PASS",
         "since": "0.390.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": true,
-        "inert_reason": "judged nothing at 2 site(s) it could not read, and found no violation where it could: compose.yml: NOT JUDGED: service `nginx` mounts `${CERT_ROOT:?set CERT_ROOT in .env.<env>}`, `/path/to/certs` by what the repo commits, a path on the deploy's machine that may be its checkout; compose.yml: NOT JUDGED: service `nginx-dev` mounts `${CERT_ROOT:?set CERT_ROOT in .env.<env>}`, `/path/to/certs` by what the repo commits, a path on the deploy's machine that may be its checkout",
+        "inert": false,
+        "inert_reason": "",
         "unjudged": [
           "compose.yml",
           "compose.yml"
@@ -3476,16 +3476,14 @@
       },
       {
         "rule": "repo.front_upstream_pinned",
-        "status": "INERT",
+        "status": "PASS",
         "since": "0.390.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": true,
-        "inert_reason": "judged nothing at 1 site(s) it could not read, and found no violation where it could: compose.yml: NOT JUDGED: the front `nginx` (its image is `nginx`) joins `luxupt-network`, which other projects' containers join, and its nginx reads what the repo does not show (`/etc/nginx/nginx.conf`), so where it sends requests cannot be read. A front that sends any on runs the stock nginx image, started as it starts itself, with each configuration file bind-mounted from the repo by its path, or leaves the shared network; an nginx that only serves its own files has nothing to change",
-        "unjudged": [
-          "compose.yml"
-        ],
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3790,20 +3788,20 @@
       }
     ],
     "summary": {
-      "PASS": 81,
+      "PASS": 83,
       "FAIL": 0,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 10
+      "INERT": 8
     }
   },
   "summary": {
-    "PASS": 244,
+    "PASS": 246,
     "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 45
+    "INERT": 43
   },
-  "commit": "f56f62ea8e31033aceebc0c3d0e4e689da74340f",
-  "generated_at": "2026-12-23T22:09:55Z"
+  "commit": "0d22158d5462d35b7225b7ae8e069085d3d372e4",
+  "generated_at": "2026-12-25T21:26:19Z"
 }

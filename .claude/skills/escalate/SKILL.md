@@ -3,7 +3,7 @@ name: escalate
 description: Escalate a fleet guard (luxarch, luxlint, luxaudit, luxios) the fleet way when a red is genuinely wrong or a guard conflicts with a standard — search LuxPM first, file a self-contained fleet-escalation in this repo's project with a repro and numbers, and leave the red lit while it is open.
 ---
 
-<!-- luxarch:escalate-skill asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit escalate-skill`. -->
+<!-- luxarch:escalate-skill asset v13 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit escalate-skill`. -->
 
 # Escalate a guard
 
@@ -24,6 +24,8 @@ The test before filing: could the maintainer answer "apply the remedy in the fix
 **What the guards emit or prescribe is escalated, never patched or replaced.** A real defect in an emitted asset (unedited) or in text copied word for word from a playbook remedy or a rule's fix text, found by an `/adversarial` round or anywhere else, is an escalation: `asset-defect` for an emitted asset, `remedy-fails` for a prescribed remedy. Never patch that text locally, and never clear the red with a mechanism of your own (a start-command switch, a parser, a new dependency) while the prescribed one exists: a remedy that does not fit this repo is `remedy-fails`.
 
 **Work that belongs to someone else is a request to them, never an escalation.** A step the standard gives to infra (an edge map line, an upstream), to the owner (a data copy, a hold, a token), or to another repo's agent goes to them as the standard says, while you do the rest. A guard escalation says the guard is wrong; it is not how to hand off a step.
+
+**A blocker is an escalation of its own.** A guard defect that holds a site is filed under its own key, whatever issue you found it in: a line in a burn-down issue, a comment or a close summary is read by no maintainer's sweep. The issue it holds names that key.
 
 Every escalation declares its kind, on a `Kind:` line:
 

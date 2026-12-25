@@ -2559,7 +2559,7 @@ mypy: ## mypy — MOUNT-ONLY (fleet typed deps baked); applies the [mypy].baseli
 # Architecture guard (luxarch) — pinned. LUXARCH_REGISTRY comes from Makefile.local (gitignored);
 # empty on a clean public clone (guard-version-check + the guard runs skip cleanly when unset).
 LUXARCH_REGISTRY ?=
-LUXARCH_VERSION   := 0.390.0
+LUXARCH_VERSION   := 0.391.0
 LUXARCH_IMAGE    ?= $(LUXARCH_REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
 
 .PHONY: arch
@@ -2741,7 +2741,7 @@ status: ## Regenerate committed guard-status files (.lux*-status.json) — commi
 CHECK_LEGS := lint mypy test db-verify api-contract arch audit gitleaks
 
 .PHONY: check
-# luxarch:check-gate asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
+# luxarch:check-gate asset v16 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
 # ── The fleet gate: every leg runs, then the gate fails naming each red leg ───────────────────────
 # Emitted by `luxarch --emit check-gate`; it replaces a hand-written `check:` line. A gate written as a
 # prerequisite list (`check: … lint mypy test arch …`) stops at the FIRST failing leg: one ruff finding
@@ -2802,7 +2802,7 @@ CHECK_LEGS := lint mypy test db-verify api-contract arch audit gitleaks
 # (Makefile.local included), the build arguments every image build passes (OS_UPGRADE_DATE, which
 # changes each UTC day, and BUILD_ARGS, as make expands them, less the build's time stamp), and the
 # image ID the docker daemon holds for each guard image the makefile names (LUXARCH, LUXLINT,
-# LUXAUDIT, their _IMAGE forms and GITLEAKS_IMAGE): a leg that builds the image tested yesterday's OS
+# LUXAUDIT, their _IMAGE forms and GITLEAKS_IMAGE), or its reference where that pins a digest: a leg that builds the image tested yesterday's OS
 # layer, and one that runs a guard ran the image it found, so a new day or a re-tagged image is a new
 # key. The key holds what changes the content a leg tests. The time stamp (`--build-arg
 # BUILD_TIMESTAMP=…` and the `--label org.opencontainers.image.created=…` it feeds) names when an
@@ -2925,9 +2925,12 @@ unexport LUXARCH_LAND_GATE_RUN
 # alone (v12).
 override check_legs = $(if $(and $(land_gate_alone),$(filter override,$(origin land_test_leg)),$(filter test-affected,$(land_test_leg))),$(patsubst test,test-affected,$(CHECK_LEGS)),$(CHECK_LEGS))
 unexport check_legs
-# The guard images the record is keyed on (their image IDs, as the docker daemon holds them).
+# The guard images the record is keyed on: one pinned by digest by its reference, which names its content
+# whether or not this machine holds it now, any other by the image ID the docker daemon holds for it.
 override gate_images = $(sort $(foreach v,LUXARCH LUXLINT LUXAUDIT LUXARCH_IMAGE LUXLINT_IMAGE LUXAUDIT_IMAGE GITLEAKS_IMAGE,$($(v))))
 unexport gate_images
+override gate_tagged_images = $(foreach i,$(gate_images),$(if $(findstring @sha256:,$(i)),,$(i)))
+unexport gate_tagged_images
 # The build arguments the record is keyed on: BUILD_ARGS less the build's time stamp (both spellings).
 override gate_build_args = $(filter-out --build-arg=BUILD_TIMESTAMP=% --label=org.opencontainers.image.created=%,$(subst --label org.opencontainers.image.created=,--label=org.opencontainers.image.created=,$(subst --build-arg BUILD_TIMESTAMP=,--build-arg=BUILD_TIMESTAMP=,$(strip $(BUILD_ARGS)))))
 unexport gate_build_args
@@ -2951,7 +2954,7 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	$(if $(and $(value guard_slice),$(wildcard /sys/fs/cgroup/cgroup.controllers)),$(if $(guard_slice),,printf '%s\n' 'make check: this machine has no $(subst ','\'',$(FLEET_CI_SLICE)) (systemd gives it no cgroup: systemctl show -p ControlGroup $(subst ','\'',$(FLEET_CI_SLICE))), so each container is capped alone and nothing bounds them together: install it (luxarch --doc FLEET-AGENT-CONDUCT-STANDARD, "Shared machine")' >&2;)) \
 	$(MAKE) --no-print-directory guard-version-check || exit 2; $(MAKE) --no-print-directory honest || exit 2; \
 	D=$$(mktemp -d) || exit 2; pids=; slots=; running=; trap 'trap "" HUP INT TERM; [ -z "$$pids" ] || kill $$pids 2>/dev/null || :; rm -rf "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	gate_in() { printf '%s\n' '$(subst ','\'',$(CHECK_LEGS))' 'OS_UPGRADE_DATE=$(subst ','\'',$(OS_UPGRADE_DATE))' "BUILD_ARGS=$$1" 'NARROWING=$(subst ','\'',$(gate_narrowing))'; $(if $(strip $(gate_images)),docker image inspect --format '{{.Id}}' -- $(foreach i,$(gate_images),'$(subst ','\'',$(i))') 2>&1 < /dev/null || :;) cat -- $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))'); }; \
+	gate_in() { printf '%s\n' '$(subst ','\'',$(CHECK_LEGS))' 'OS_UPGRADE_DATE=$(subst ','\'',$(OS_UPGRADE_DATE))' "BUILD_ARGS=$$1" 'NARROWING=$(subst ','\'',$(gate_narrowing))' 'PINNED=$(subst ','\'',$(filter-out $(gate_tagged_images),$(gate_images)))'; $(if $(strip $(gate_tagged_images)),docker image inspect --format '{{.Id}}' -- $(foreach i,$(gate_tagged_images),'$(subst ','\'',$(i))') 2>&1 < /dev/null || :;) cat -- $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))'); }; \
 	gate_key() { s=$$(git -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null 8<&- 9<&-) && [ -z "$$s" ] && t=$$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) && c=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && k=$$({ printf '%s\n' "$$t"; gate_in '$(subst ','\'',$(gate_build_args))'; } | git hash-object --stdin) && printf '%s/luxarch-gate/%s\n' "$$c" "$$k"; }; \
 	test_key() { c=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && t=$$(git ls-tree -r --full-tree HEAD 2>/dev/null | awk -F '\t' '$$2 !~ /^[.]lux(arch|lint|audit)-status[.]json$$/') && [ -n "$$t" ] && k=$$({ printf 'tests\n%s\n' "$$t"; git -c core.fsmonitor=false ls-files --others --ignored --exclude-standard --directory 2>/dev/null 8<&- 9<&- | grep -vE '(^|/)([.]claude|__pycache__|htmlcov|[.](pytest|ruff|mypy)_cache)/|[.]pyc$$|(^|/)[.]coverage[^/]*$$'; gate_in '$(subst ','\'',$(gate_test_args))'; } | git hash-object --stdin) && printf '%s/luxarch-gate/%s\n' "$$c" "$$k"; }; \
 	pick_key() { b=$${LUXARCH_LAND_BASE:-}; [ -n "$$b" ] || b='$(subst ','\'',$(gate_test_base))'; case "$$b" in ''|-*) return 1;; esac; b=$$(git rev-parse -q --verify "$$b^{commit}" 2>/dev/null) && b=$$(git merge-base HEAD "$$b" 2>/dev/null) && c=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && m=$$({ cat -- "$$c/luxarch-test-map.json" 2>/dev/null || echo none; } | git hash-object --stdin) && printf 'test-affected.%s.%s\n' "$$b" "$$m"; }; \
@@ -3003,7 +3006,7 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	done; pids=; \
 	if [ -n "$$R" ] && [ -n "$$passed" ] && [ "$$(gate_key)" = "$$R" ] && mkdir -p "$$R"; then for n in $$passed; do : > "$$R/$$n"; done; fi; \
 	if [ -n "$$T" ] && [ -n "$$tpassed" ] && [ "$$(gate_key)" = "$$R" ] && [ "$$(test_key)" = "$$T" ] && { [ "$$tpassed" = test ] || [ "$$(pick_key)" = "$$tpassed" ]; } && mkdir -p "$$T"; then printf '%s\n' "$$gc" > "$$T/$$tpassed"; fi; \
-	case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) ;; *) gw=; gk=; if [ -z "$$R" ]; then gw='the checkout had uncommitted changes when it started'; elif [ -n '$(gate_narrowed)' ]; then gw='$(gate_narrowed) from the environment narrowed it: unset it'; elif [ "$$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$$gc" ]; then gw='HEAD moved while it ran'; elif ! gk=$$(gate_key) || [ -z "$$gk" ]; then gw="a leg left files git sees as changes (remove them, or add them to .gitignore): $$(git -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null 8<&- 9<&- | head -n 5 | tr '\n' ';')"; elif ! { mkdir -p "$$gk" && printf 'commit %s\nran%s\nfailed%s\n' "$$gc" "$$ran" "$$failed" > "$$gk/.gate.$$$$" && mv -f "$$gk/.gate.$$$$" "$$gk/.gate"; }; then gw='its record could not be written'; fi; [ -z "$$gw" ] || printf '\ngate: NOT RECORDED: %s. worktree.py ready and land will ask for this gate again\n' "$$gw" >&2;; esac; \
+	case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) ;; *) gw=; gk=; if [ -z "$$R" ]; then gw='the checkout had uncommitted changes when it started'; elif [ -n '$(gate_narrowed)' ]; then gw='$(gate_narrowed) from the environment narrowed it: unset it'; elif [ "$$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$$gc" ]; then gw='HEAD moved while it ran'; elif ! gk=$$(gate_key) || [ -z "$$gk" ]; then gw="a leg left files git sees as changes (remove them, or add them to .gitignore): $$(git -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null 8<&- 9<&- | head -n 5 | tr '\n' ';')"; elif ! { mkdir -p "$$gk" && printf 'commit %s\nran%s\nfailed%s\n' "$$gc" "$$ran" "$$failed" > "$$gk/.gate.$$$$" && mv -f "$$gk/.gate.$$$$" "$$gk/.gate"; }; then gw='its record could not be written'; fi; [ -z "$$gw" ] || printf '\ngate: NOT RECORDED: %s. worktree.py ready and land will ask for this gate again\n' "$$gw" >&2; [ -z "$$R" ] || [ -z "$$gk" ] || [ "$$gk" = "$$R" ] || printf '\ngate: its passes were not kept, so the next gate on this tree runs every leg again: a guard image it found by its tag was removed or re-tagged while it ran\n' >&2;; esac; \
 	if [ -n "$$R" ]; then for d in "$${R%/*}"/*/; do [ ! -d "$$d" ] || [ -n "$$(find "$$d" -type f -mmin -1440 2>/dev/null)" ] || find "$$d" -depth -delete 2>/dev/null || :; done; fi; \
 	if [ -n "$$first" ]; then printf '\n✗ make check FAILED:%s (every leg ran that runs first, up to this one; the others were not run)\n' "$$first"; exit 1; fi; \
 	if [ -n "$$failed" ]; then printf '\n✗ make check FAILED:%s (every leg ran%s; each one is above)\n' "$$failed" "$${skipped:+ that the change can reach; skipped:$$skipped}"; exit 1; fi; \
@@ -5589,7 +5592,7 @@ TEST_ENV      :=
 TEST_MIGRATIONS := tests/migrations
 
 .PHONY: test
-# luxarch:test-block asset v22 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
+# luxarch:test-block asset v23 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
 # ── Test: THE suite, in the test image, against an isolated stack of real services ───────────────
 # Emitted by `luxarch --emit test-block`; paste below the build core (`luxarch --emit build-core`, v4:
 # it builds with the core's `img_*` helpers and TEST_IMAGE, and the repo's BUILD_ARGS, and quotes every
@@ -5697,7 +5700,7 @@ TEST_MIGRATIONS := tests/migrations
 #     that runs OFF fails that suite). `coverage` belongs in the dev dependency group.
 #   - WORKERS (v17): the main run is spread over pytest-xdist workers, as many as the suite container's
 #     own caps allow: its CPUs (the cgroup's CPU quota when it has one, `HEAVY_CPUS`; never the host's
-#     core count, which `-n auto` reads), and one worker per 800 MiB of its memory cap (`HEAVY_MEMORY`;
+#     core count, which `-n auto` reads), and one worker per TEST_WORKER_MIB (800) of its memory cap (`HEAVY_MEMORY`;
 #     a worker the cap's OOM killer takes fails its test). It prints the count and what set it. Each
 #     worker has a database of its own (`<db>_gw0`, ..., the test-db-bound block's) and a Redis
 #     database of its own (v22): the block's plugin `luxarch_worker_redis` moves every setting of
@@ -5711,6 +5714,17 @@ TEST_MIGRATIONS := tests/migrations
 #     `--maxprocesses`) are the block's: they are dropped, saying so, and PYTEST_ARGS holding nothing
 #     else is the whole suite (`make test PYTEST_ARGS='-n auto'` judges the floor and runs the
 #     migration tests).
+#   - ELSEWHERE (v23): where this host has a runner (`.luxarch-remote/remote_run.py` in the directory that
+#     holds the repositories), the whole suite, and `make test-one` with TEST_REMOTE_FILES files or more,
+#     run on a machine rented for the run: the checkout's files go there as they are, uncommitted ones too
+#     and none that git ignores, with each private image the test services name, and this recipe runs
+#     there unchanged. Its exit 0 or 2 is the verdict. Exit 75 means nothing is known (no machine to be had,
+#     the month's hours used, a lost connection, a test image that did not build there or services that
+#     did not start), 1 a runner that broke, and the suite runs here. A host
+#     with no runner runs it here, as do `make test-fast`, PYTEST_ARGS of your own and a TEST_SUITES given
+#     for one run. The runner asks make on both sides what it would run: a registry, directory, host,
+#     domain, port or tag of a makefile git ignores goes by value, and any other difference (a setting
+#     given for one run, another goal, a file git does not hold) runs here, saying which.
 #   - SERVICE MEMORY: the test services (TEST_SERVICES and each service compose starts for them)
 #     and the suite share the run's HEAVY_MEMORY. The services take half of it, evenly, with no
 #     flat ceiling (a suite's database grows with the suite): they are created first
@@ -5858,7 +5872,7 @@ TEST_FLOOR ?= .luxlint.toml
 # block's IMAGES: its test image is the `test` stage of `<name>_DOCKERFILE` in `<name>_BUILD_CONTEXT`,
 # tagged from `<name>_IMAGE_NAME`. A suite's own settings are `<name>_TEST_SERVICES`, `_TEST_ENV`,
 # `_TEST_WORKDIR`, `_TEST_COV`, `_TEST_FLOOR`, `_TEST_MIGRATIONS`, `_TEST_MOUNTS`,
-# `_TEST_OVERLAY_COV`, `_TEST_WORKERS`; one it leaves unset is the TEST_* value. Every
+# `_TEST_OVERLAY_COV`, `_TEST_WORKERS`, `_TEST_WORKER_MIB`; one it leaves unset is the TEST_* value. Every
 # suite has a floor of its own: the run refuses two that name the same file. For example
 #   TEST_SUITES          := backend agent
 #   backend_TEST_WORKDIR := apps/backend
@@ -5879,6 +5893,11 @@ TEST_OVERLAY_COV ?=
 # Setting: how many pytest-xdist workers the main run uses: `auto`, as many as the suite container's
 # CPU and memory caps and the test Redis's databases allow. Leave it (repo.test_suite_parallel) ------
 TEST_WORKERS ?= auto
+# Setting: the memory one worker of this suite needs at its peak, in MiB (800 to 4096), where a heavy
+# test is seen to need more than 800: the workers stay as many as the caps hold at that figure -------
+TEST_WORKER_MIB ?= 800
+# Setting: how many test files make `make test-one` a heavy run, one that goes to a rented machine -
+TEST_REMOTE_FILES ?= 10
 # The date the test image's build passes as `--build-arg OS_UPGRADE_DATE` (v17), the image block's:
 # today's UTC date, so a stage that declares `ARG OS_UPGRADE_DATE` above its `apt-get upgrade`
 # (repo.os_packages_refreshed) is tested on the OS packages the day's release ships, not on a
@@ -6599,7 +6618,20 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	  PYTEST_ARGS="$$files$${PYTEST_ARGS:+ $$PYTEST_ARGS}"; export PYTEST_ARGS; fi; \
 	ow=; nw=; set -- $${PYTEST_ARGS:-}; while [ $$# -gt 0 ]; do case "$$1" in (-n|--numprocesses|--maxprocesses) ow="$$ow $$1 $${2:-}"; shift; [ $$# -eq 0 ] || shift;; (-n?*|--numprocesses=*|--maxprocesses=*) ow="$$ow $$1"; shift;; (*) nw=1; shift;; esac; done; \
 	[ -z "$$ow" ] || { if [ -n "$$nw" ]; then printf 'PYTEST_ARGS:%s sets workers, which the block sizes itself from the suite container'"'"'s caps (TEST_WORKERS): not used\n' "$$ow"; else printf 'PYTEST_ARGS:%s sets workers only, which the block sizes itself from the suite container'"'"'s caps (TEST_WORKERS): not used, and this is the whole suite\n' "$$ow"; PYTEST_ARGS=; fi; }; \
+	away=; stay=$(call sq,$(filter test-fast,$(MAKECMDGOALS))$(findstring command,$(origin TEST_SUITES))$(findstring environment,$(origin TEST_SUITES))); \
+	if [ -z "$${LUXARCH_THERE:-}$$stay" ] && command -v python3 >/dev/null 2>&1; then \
+	  if [ -z "$$one" ]; then [ -n "$${PYTEST_ARGS:-}" ] || away=1; elif [ "$$PYTEST_ARGS" = "$$files" ]; then set -- $$files; if [ $$# -ge $(call sq,$(TEST_REMOTE_FILES)) ] 2>/dev/null; then away=1; fi; fi; fi; \
+	if [ -n "$$away" ]; then away=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || away=; away=$${away%/*/*}/.luxarch-remote/remote_run.py; [ -f "$$away" ] || away=; fi; \
+	if [ -n "$$away" ]; then sv=$(call sq,$(sort $(foreach s,$(test_suites),$(call test_suite,$(s),SERVICES)))); set --; im=; \
+	  [ -z "$$sv" ] || im=$$($(call sqw,$(TEST_COMPOSE)) --env-file $(call sq,$(or $(TEST_ENV_FILE),/dev/null)) --profile $(call sq,$(TEST_PROFILE)) config --no-env-resolution --no-consistency --images $$sv 2>/dev/null) || { echo "remote-run: not run there: compose cannot name the images of the test services ($$sv)"; away=; }; fi; \
+	if [ -n "$$away" ]; then for i in $$(printf '%s\n' "$$im" | sort -u); do \
+	    case "$${i%%/*}" in ("$$i"|docker.io|ghcr.io|gcr.io|quay.io) ;; (*.*|*:*) set -- "$$@" --image "$$i";; esac; done; \
+	  set -- "$$@" --goals $(call sq,$(MAKECMDGOALS)) --makefiles $(call sq,$(if $(LUXARCH_THERE),,$(strip $(MAKEFILE_LIST)))); \
+	  if [ -z "$$one" ]; then set -- "$$@" test; else set -- "$$@" test-one "FILES=$$files"; [ -z "$$suite" ] || set -- "$$@" "SUITE=$$suite"; fi; \
+	  python3 "$$away" "$$@" & kid=$$!; trap 'kill -TERM "$$kid"; while kill -0 "$$kid" 2>/dev/null; do wait "$$kid"; done; exit 143' HUP INT TERM; \
+	  c=0; wait "$$kid" || c=$$?; trap - HUP INT TERM; case "$$c" in (1|75|126|127) ;; (*) exit "$$c";; esac; fi; \
 	$(if $(value guard_caps),,$(error REFUSING: the suite runs under the guard-run block's memory and CPU caps (v6), which this makefile does not define: re-emit luxarch --emit guard-run above it))\
+	unready() { case "$${LUXARCH_THERE:-}" in (/*) : > "$$LUXARCH_THERE";; esac; }; \
 	D=$$(mktemp -d "$${TMPDIR:-/tmp}/luxarch-test.XXXXXXXXXXXX") || { echo "REFUSING: could not make this run's directory"; exit 2; }; \
 	tok=$$(basename "$$D" | sed 's/^luxarch-test\.//' | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9'); \
 	[ $${#tok} -ge 8 ] || { echo "REFUSING: could not make a unique name for this run"; rm -rf "$$D"; exit 2; }; \
@@ -6625,7 +6657,7 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	mkdir "$$D/cfg" && chmod 711 "$$D/cfg" || exit 2; \
 	bg docker run --rm --init $(guard_caps) $(test_labels) --label "luxarch.test-block.checkout=$$co" -v $(call sq,$(CURDIR)):/repo $(call sq,$(LUXLINT)) --emit-config pytest > "$$D/cfg/pytest.ini" || exit 2; \
 	chmod 644 "$$D/cfg/pytest.ini"; mkdir "$$D/cfg/py" && chmod 755 "$$D/cfg/py" || exit 2; failed=; \
-	printf '%s\n' '"""The test block (v17): how many pytest-xdist workers the caps of this container allow, as pytest words."""' 'import os' 'import sys' 'from importlib.util import find_spec' '' '' 'def _words(path):' '    try:' '        with open(path, encoding="ascii") as f:' '            return f.read().split()' '    except OSError:' '        return []' '' '' 'def _workers(want):' '    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1' '    why = [f"{n} CPUs"]' '    q = _words("/sys/fs/cgroup/cpu.max") or _words("/sys/fs/cgroup/cpu/cpu.cfs_quota_us") + _words("/sys/fs/cgroup/cpu/cpu.cfs_period_us")' '    if len(q) == 2 and q[0].isdigit() and q[1].isdigit() and int(q[1]) > 0:' '        c = max(-(-int(q[0]) // int(q[1])), 1)' '        why.append(f"a CPU quota of {c}")' '        n = min(n, c)' '    m = _words("/sys/fs/cgroup/memory.max") or _words("/sys/fs/cgroup/memory/memory.limit_in_bytes")' '    if m and m[0].isdigit() and int(m[0]) < 1 << 60:' '        k = max(int(m[0]) // 838860800, 1)' '        why.append(f"a memory cap for {k} at 800 MiB each")' '        n = min(n, k)' '    if want != "auto":' '        why.append(f"TEST_WORKERS {want}")' '        n = min(n, int(want))' '    return max(n, 1), ", ".join(why)' '' '' 'def main():' '    n, why = _workers(os.environ.get("LUXARCH_TEST_WORKERS", "auto"))' '    if n > 1:' '        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "py"))' '        from luxarch_worker_redis import fit' '' '        n, more = fit(os.environ, n)' '        why += more' '    xdist = find_spec("xdist") is not None' '    if n > 1 and not xdist:' '        print(f"FAIL  the suite runs on {n} pytest-xdist workers ({why}), and the test image has no pytest-xdist: add it to the dev dependency group", file=sys.stderr)' '        return 4' '    many = "s" if n > 1 else ""' '    print(f"suite: {n} worker{many} ({why})", file=sys.stderr)' '    print(f"-n {n} -p luxarch_worker_redis -p luxarch_cov_worker" if n > 1 else "-n 0" if xdist else "")' '    return 0' '' '' 'if __name__ == "__main__":' '    sys.exit(main())' > "$$D/cfg/luxarch_workers.py" && chmod 644 "$$D/cfg/luxarch_workers.py" || exit 2; \
+	printf '%s\n' '"""The test block (v17): how many pytest-xdist workers the caps of this container allow, as pytest words."""' 'import os' 'import sys' 'from importlib.util import find_spec' '' '' 'def _words(path):' '    try:' '        with open(path, encoding="ascii") as f:' '            return f.read().split()' '    except OSError:' '        return []' '' '' 'def _workers(want, mib=800):' '    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1' '    why = [f"{n} CPUs"]' '    q = _words("/sys/fs/cgroup/cpu.max") or _words("/sys/fs/cgroup/cpu/cpu.cfs_quota_us") + _words("/sys/fs/cgroup/cpu/cpu.cfs_period_us")' '    if len(q) == 2 and q[0].isdigit() and q[1].isdigit() and int(q[1]) > 0:' '        c = max(-(-int(q[0]) // int(q[1])), 1)' '        why.append(f"a CPU quota of {c}")' '        n = min(n, c)' '    m = _words("/sys/fs/cgroup/memory.max") or _words("/sys/fs/cgroup/memory/memory.limit_in_bytes")' '    if m and m[0].isdigit() and int(m[0]) < 1 << 60:' '        k = max(int(m[0]) // (mib << 20), 1)' '        why.append(f"a memory cap for {k} at {mib} MiB each")' '        n = min(n, k)' '    if want != "auto":' '        why.append(f"TEST_WORKERS {want}")' '        n = min(n, int(want))' '    return max(n, 1), ", ".join(why)' '' '' 'def main():' '    n, why = _workers(os.environ.get("LUXARCH_TEST_WORKERS", "auto"), int(os.environ.get("LUXARCH_TEST_WORKER_MIB", "800")))' '    if n > 1:' '        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "py"))' '        from luxarch_worker_redis import fit' '' '        n, more = fit(os.environ, n)' '        why += more' '    xdist = find_spec("xdist") is not None' '    if n > 1 and not xdist:' '        print(f"FAIL  the suite runs on {n} pytest-xdist workers ({why}), and the test image has no pytest-xdist: add it to the dev dependency group", file=sys.stderr)' '        return 4' '    many = "s" if n > 1 else ""' '    print(f"suite: {n} worker{many} ({why})", file=sys.stderr)' '    print(f"-n {n} -p luxarch_worker_redis -p luxarch_cov_worker" if n > 1 else "-n 0" if xdist else "")' '    return 0' '' '' 'if __name__ == "__main__":' '    sys.exit(main())' > "$$D/cfg/luxarch_workers.py" && chmod 644 "$$D/cfg/luxarch_workers.py" || exit 2; \
 	printf '%s\n' "$$LUXARCH_TEST_AFFECTED_PY" > "$$D/cfg/luxarch_affected.py" && chmod 644 "$$D/cfg/luxarch_affected.py" || exit 2; \
 	printf '%s\n' '"""The test block (v17): coverage.py in each pytest-xdist worker, from its first import, as coverage run measures the controller."""' 'import os' '' 'import coverage' 'import pytest' '' '_cov = None' 'if os.environ.get("PYTEST_XDIST_WORKER") and coverage.Coverage.current() is None:' '    _omit = [w for w in os.environ.get("LUXARCH_TEST_OMIT", "").split(",") if w]' '    _cov = coverage.Coverage(branch=True, source=os.environ["LUXARCH_TEST_COV"].split(","), omit=_omit or None, data_suffix=True)' '    _cov.start()' '' '' '@pytest.hookimpl(trylast=True)' 'def pytest_unconfigure(config):' '    if _cov is not None:' '        _cov.stop()' '        _cov.save()' > "$$D/cfg/py/luxarch_cov_worker.py" && chmod 644 "$$D/cfg/py/luxarch_cov_worker.py" || exit 2; \
 	printf '%s\n' "$$LUXARCH_TEST_MAP_PY" > "$$D/cfg/py/luxarch_test_map.py" && chmod 644 "$$D/cfg/py/luxarch_test_map.py" || exit 2; \
@@ -6637,6 +6669,7 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	  trap 'trap "" HUP INT TERM; ok=; for t in 1 2 3; do ( trap - HUP INT TERM; dc down --volumes --remove-orphans ) >/dev/null 2>&1; ( trap - HUP INT TERM; exec docker network rm "$$p-suite" ) >/dev/null 2>&1; [ -z "$$(trap - HUP INT TERM; docker network ls -q --filter "label=com.docker.compose.project=$$p"; docker volume ls -q --filter "label=com.docker.compose.project=$$p")" ] && { ok=1; break; }; done; if [ -n "$$ok" ]; then ( trap - HUP INT TERM; exec docker rmi -f "$$img" ) >/dev/null 2>&1; else printf "FAIL  the test stack %s did not come down (its networks or volumes remain): make test-reap removes it once they are free\n" "$$p"; exit 1; fi' EXIT; \
 	  trap '[ -z "$$kid" ] || tree "$$kid"' TERM; \
 	  mkdir "$$out" && chmod 733 "$$out" || exit 2; \
+	  wm=$(call sq,$(strip $(call test_suite,$(s),WORKER_MIB))); case "$$wm" in ([89][0-9][0-9]|[123][0-9][0-9][0-9]|40[0-8][0-9]|409[0-6]) ;; (*) printf 'REFUSING: %s is %s: the MiB one worker needs at its peak, from 800 to 4096\n' $(call sq,$(call test_suite_var,$(s),WORKER_MIB)) "$$wm"; exit 2;; esac; \
 	  wk=$(call sq,$(strip $(call test_suite,$(s),WORKERS))); case "$$wk" in (auto) ;; (''|0*|*[!0-9]*) printf 'REFUSING: %s is %s: auto (as many pytest-xdist workers as the suite container'"'"'s CPU and memory caps allow) or the most workers, a whole number from 1\n' $(call sq,$(call test_suite_var,$(s),WORKERS)) "$$wk"; exit 2;; esac; \
 	  mig=$(call sq,$(call test_suite,$(s),MIGRATIONS)); mig=$${mig%/}; \
 	  if [ -n "$$mig" ]; then case "/$$mig/" in (//*|*/../*|*/./*) mig=;; esac; case "$$mig" in (migrations|*/migrations) ;; (*) mig=;; esac; \
@@ -6665,7 +6698,7 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	    mnt="$$mnt -v $$src:$$dst$${opt:+:$$opt}"; [ -n "$$own" ] || omit="$$omit,$$dst,$$dst/*"; shift 2; done; omit=$${omit#,}; \
 	  $(if $(filter -,$(s)),,printf '── suite %s (%s)\n' $(call sq,$(s)) $(call sq,$(call test_suite,$(s),WORKDIR));) \
 	  bg docker build --load --target test $(test_labels) --label "luxarch.test-block.checkout=$$co" --label "luxarch.test-block.project=$$p" $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(call test_suite_image,$(s)))) -t "$$img" $(call sq,$(call img_context,$(call test_suite_image,$(s)))) >/dev/null \
-	    || { printf 'FAIL  the test image did not build: the test stage of %s\n' $(call sq,$(call img_dockerfile,$(call test_suite_image,$(s)))); exit 1; }; \
+	    || { unready; printf 'FAIL  the test image did not build: the test stage of %s\n' $(call sq,$(call img_dockerfile,$(call test_suite_image,$(s)))); exit 1; }; \
 	  nx=; for w in $(call sqw,$(call test_suite,$(s),ENV)); do v=; if [ -n "$$nx" ]; then v=$$w; else case "$$w" in (-e|--env|--env-file) nx=$$w; continue;; (--env-file=*) nx=--env-file; v=$${w#*=};; (--env=*) nx=--env; v=$${w#*=};; (-e?*) nx=-e; v=$${w#-e};; \
 	    (*) printf 'REFUSING: %s holds %s: TEST_ENV is the suite'"'"'s environment and nothing else: -e NAME=value and --env-file <file> (or their = forms). Any other docker option could join another network or reach the host and undo the suite'"'"'s isolation\n' $(call sq,$(call test_suite_var,$(s),ENV)) "$$w"; exit 2;; esac; fi; \
 	    if [ "$$nx" = --env-file ]; then case "$$v" in (/*|..|../*|*/..|*/../*|*'$$'*) bad=1;; (*) bad=; d=$$(CDPATH= cd -P -- "$$(dirname -- "$$v")" 2>/dev/null && pwd -P) || d=; case "$$d/" in ("$$(pwd -P)"/*) ;; (*) bad=1;; esac; [ ! -L "$$v" ] || bad=1;; esac; \
@@ -6678,7 +6711,7 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	  if [ -n $(call sq,$(strip $(call test_suite,$(s),SERVICES))) ]; then \
 	    if [ -n "$$cap" ]; then \
 	      bg dc create $(call sqw,$(call test_suite,$(s),SERVICES)) >/dev/null \
-	        || { printf 'FAIL  the test services could not be created: %s\n' $(call sq,$(call test_suite,$(s),SERVICES)); exit 1; }; \
+	        || { unready; printf 'FAIL  the test services could not be created: %s\n' $(call sq,$(call test_suite,$(s),SERVICES)); exit 1; }; \
 	      ids=$$(dc ps -a -q); k=$$(printf '%s\n' $$ids | grep -c .); [ "$$k" -ge 1 ] || k=1; \
 	      per=$$(awk -v m="$$cap" -v k="$$k" 'BEGIN { p = int(m / 2 / k); if (p < 6) p = 6; printf "%d\n", p * 1048576 }'); used=0; \
 	      for cid in $$ids; do have=$$(docker inspect -f '{{.HostConfig.Memory}}' "$$cid" 2>/dev/null); case "$$have" in (''|0|*[!0-9]*) have=$$per;; esac; [ "$$have" -le "$$per" ] || have=$$per; \
@@ -6687,7 +6720,7 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	        used=$$((used + have)); done; \
 	      smib=$$(awk -v m="$$cap" -v u="$$used" 'BEGIN { w = m - int((u + 1048575) / 1048576); if (w < 6) w = 6; print w }'); fi; \
 	    bg dc up -d --wait --wait-timeout 120 $(call sqw,$(call test_suite,$(s),SERVICES)) \
-	      || { printf 'FAIL  the test services did not become healthy: %s\n' $(call sq,$(call test_suite,$(s),SERVICES)); exit 1; }; \
+	      || { unready; printf 'FAIL  the test services did not become healthy: %s\n' $(call sq,$(call test_suite,$(s),SERVICES)); exit 1; }; \
 	    printf '%s\n' 'SELECT 1 / (CASE WHEN pg_catalog.inet_server_addr() IS NULL AND pg_catalog.rtrim(pg_catalog.pg_read_file('"'"'postmaster.pid'"'"'), E'"'"'\n'"'"') = :'"'"'pm'"'"' THEN 1 ELSE 0 END) AS its_own_server;' "CREATE ROLE luxarch_test_server_$$tok NOLOGIN;" > "$$D/mark.sql" || exit 2; \
 	    for sv in $(call sqw,$(call test_suite,$(s),SERVICES)); do \
 	      sid=$$(dc ps -q "$$sv" | head -n 1); full=$$(docker inspect -f '{{.Id}}' "$$sid" 2>/dev/null); why=; pmode=$$(docker inspect -f '{{.HostConfig.PidMode}}' "$$sid" 2>/dev/null); case "$$pmode" in (''|private) ;; (*) why="its pid namespace is shared ($$pmode)";; esac; pgd=$$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$sid" 2>/dev/null | sed -n 's/^PGDATA=//p' | head -n 1); pgd=$${pgd:-/var/lib/postgresql/data}; res=$$(dc exec -T "$$sv" sh -c 'for d in "$${PGDATA:-/var/lib/postgresql/data}" /var/run/postgresql; do (cd "$$d" 2>/dev/null && pwd -P); done' 2>/dev/null </dev/null); [ -n "$$why" ] || why=$$(docker inspect -f '{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Destination}}{{println}}{{end}}' "$$sid" 2>/dev/null | while IFS='|' read -r mt mn md; do [ -n "$$md" ] || continue; hit=; for dd in "$$pgd" /var/run/postgresql $$res; do case "$$dd/" in ("$$md"/*) hit=1;; esac; case "$$md/" in ("$$dd"/*) hit=1;; esac; done; [ -n "$$hit" ] || continue; case "$$mt" in (tmpfs) ;; (volume) vd=$$(docker volume inspect -f '{{.Driver}}|{{json .Options}}' "$$mn" 2>/dev/null); case "$$vd" in ('local|null'|'local|{}') ;; (*) echo "$$md is the volume $$mn, whose driver or options put its data elsewhere ($$vd)"; break;; esac; [ "$$(docker volume inspect -f '{{index .Labels "com.docker.compose.project"}}' "$$mn" 2>/dev/null)" = "$$p" ] && continue; others=$$(docker ps -aq --no-trunc --filter "volume=$$mn" | grep -v -x "$$full"); if printf '%s\n' "$$mn" | grep -qx '[0-9a-f]\{64\}' && [ -z "$$others" ]; then continue; fi; echo "$$md is the volume $$mn, which is not this run's own (it outlives the run, or another container uses it)"; break;; (*) echo "$$md is a $$mt mount, not this run's own"; break;; esac; done | head -n 1); \
@@ -6696,7 +6729,7 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	    for cid in $$(dc ps -q); do sv=$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$$cid" 2>/dev/null); \
 	      [ -n "$$sv" ] && docker network connect --alias "$$sv" "$$p-suite" "$$cid" >/dev/null \
 	        || { printf 'FAIL  %s (%s) could not join the suite network %s, so the suite cannot reach it\n' "$${sv:-a container}" "$$cid" "$$p-suite"; exit 1; }; done; fi; \
-	  bg docker run --rm --init $(if $(test_cap_mib),$(call guard_caps_at,$${smib}),$(guard_caps)) $(test_labels) --label "luxarch.test-block.checkout=$$co" -e TINI_KILL_PROCESS_GROUP=1 --network "$$p-suite" $(call sqw,$(call test_suite,$(s),ENV)) -e PYTEST_ADDOPTS="$${PYTEST_ARGS:-}" -e LUXARCH_TEST_RUN="$$tok" -e LUXARCH_TEST_MIGRATIONS="$$mig" -e LUXARCH_TEST_FAST="$$fast" -e LUXARCH_TEST_WORKERS="$$wk" \
+	  bg docker run --rm --init $(if $(test_cap_mib),$(call guard_caps_at,$${smib}),$(guard_caps)) $(test_labels) --label "luxarch.test-block.checkout=$$co" -e TINI_KILL_PROCESS_GROUP=1 --network "$$p-suite" $(call sqw,$(call test_suite,$(s),ENV)) -e PYTEST_ADDOPTS="$${PYTEST_ARGS:-}" -e LUXARCH_TEST_RUN="$$tok" -e LUXARCH_TEST_MIGRATIONS="$$mig" -e LUXARCH_TEST_FAST="$$fast" -e LUXARCH_TEST_WORKERS="$$wk" -e LUXARCH_TEST_WORKER_MIB="$$wm" \
 	    -e LUXARCH_TEST_COV=$(call sq,$(call test_suite,$(s),COV)) -e LUXARCH_TEST_OMIT="$$omit" -e COVERAGE_CORE=sysmon -e LUXARCH_TEST_MAP="$$tmap" -e COVERAGE_FILE=/tmp/luxarch-coverage/.coverage -e PYTHONDONTWRITEBYTECODE=1 \
 	    -v $(call sq,$(CURDIR)):/repo:ro $$mnt -v "$$D/cfg":/cfg:ro -v "$$out":/out -w /repo/$(call sq,$(call test_suite,$(s),WORKDIR)) "$$img" \
 	    sh -c 'm=$${LUXARCH_TEST_MIGRATIONS:-}; o=$${LUXARCH_TEST_OMIT:-}; unset LUXARCH_TEST_DB_REFUSALS LUXARCH_TEST_DB_TARGET; p=; if [ -e luxarch_test_db ]; then PYTHONPATH="$$PWD/luxarch_test_db/children$${PYTHONPATH:+:$$PYTHONPATH}"; PYTHONPYCACHEPREFIX=/tmp/luxarch-pycache; export PYTHONPATH PYTHONPYCACHEPREFIX; p=1; fi; mkdir -p /tmp/luxarch-coverage || exit 2; w=$$(python /cfg/luxarch_workers.py) || exit 2; LUXARCH_TEST_DB_SCOPE=suite PYTHONPATH="$${PYTHONPATH:+$$PYTHONPATH:}/cfg/py" python -m coverage run --branch --parallel-mode --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider -p luxarch_test_map $${p:+-p luxarch_test_db.identity -p luxarch_test_db.bound} $${m:+"--ignore=$$m"} $$w; s=$$?; if [ -n "$$m" ] && [ -z "$${LUXARCH_TEST_FAST:-}" ]; then PYTEST_ADDOPTS= LUXARCH_TEST_DB_SCOPE=server PYTHONPATH="$${PYTHONPATH:+$$PYTHONPATH:}/cfg/py" python -m coverage run --branch --parallel-mode --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider -p luxarch_test_map $${p:+-p luxarch_test_db.identity} --confcutdir="$$m" "$$m"; ms=$$?; [ "$$ms" = 0 ] || echo "FAIL  the migration tests in $$m failed (exit $$ms)"; [ "$$s" != 0 ] || s=$$ms; fi; python -m coverage combine -q; python -m coverage report --show-missing --precision=2 > /out/coverage.txt; echo $$? > /out/coverage.rc; python -m coverage json -q -o - > /out/coverage.json; [ -z "$${LUXARCH_TEST_MAP:-}" ] || [ "$$s" != 0 ] || python /cfg/luxarch_affected.py map /tmp/luxarch-map /out/test-map.json "$${PWD#/repo}" || echo "test map: not written for this suite; the next make test-affected runs the whole suite"; cat /out/coverage.txt; exit $$s'; \
@@ -7311,7 +7344,7 @@ API_IMPORT_ROOT := /app/luxupt
 # release's, or the committed spec would go stale at every release.
 API_ENV := -e ALLOWED_HOSTS=api-spec.invalid -e BUILD_VERSION=v1
 
-# luxarch:api-contract asset v2 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit api-contract`.
+# luxarch:api-contract asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit api-contract`.
 # ── The JSON API's contract: a committed OpenAPI spec the code generates, and no break within a version ──
 # Emitted by `luxarch --emit api-contract`; paste it below the build core (`luxarch --emit build-core`,
 # whose `img_context`, `img_dockerfile` and `sq` it uses) and the guard-run block, and add
@@ -7330,7 +7363,8 @@ API_ENV := -e ALLOWED_HOSTS=api-spec.invalid -e BUILD_VERSION=v1
 #                      required, a removed route, a narrowed type: each is red until it ships as the
 #                      next version (app/api/v<N+1>/) instead. A baseline only grows: the code and
 #                      the baseline are also checked against the baseline as the repo's history held
-#                      it before this change (the default branch's merge base on a branch), and a
+#                      it before this change (the default branch's merge base on a branch; on the
+#                      default branch, the newest release tag that holds one), and a
 #                      baseline the default branch holds may not be removed. A version path outside
 #                      /api/v<N>/ is red, because no baseline's check sees it. It needs a git checkout.
 #   make api-baseline V=v<N>
@@ -7371,7 +7405,7 @@ override api_gen = mkdir -p "$$D/$(1)"; chmod 777 "$$D/$(1)"; \
 	docker build --load -q --iidfile "$$D/$(1).iid" $(BUILD_ARGS) --build-arg OS_UPGRADE_DATE=$(OS_UPGRADE_DATE) -f $(call sq,$(call img_dockerfile,$(call api_img,$(1)))) $(call sq,$(call img_context,$(call api_img,$(1)))) >/dev/null \
 	  || { echo "FAIL  the image of API $(1) did not build"; exit 1; }; \
 	img=$$(cat "$$D/$(1).iid"); imgs="$$imgs $$img"; \
-	docker run --rm --network none $(if $(value guard_caps),$(guard_caps)) $(call sqw,$(API_ENV)) -e PYTHONPATH=$(call sq,$(API_IMPORT_ROOT)) -w $(call sq,$(API_IMPORT_ROOT)) -v "$$D/$(1)":/out "$$img" \
+	docker run --rm --init $${LUXARCH_LAND_RUN:+--label "fleet.land-run=$$LUXARCH_LAND_RUN"} --network none $(if $(value guard_caps),$(guard_caps)) $(call sqw,$(API_ENV)) -e PYTHONPATH=$(call sq,$(API_IMPORT_ROOT)) -w $(call sq,$(API_IMPORT_ROOT)) -v "$$D/$(1)":/out "$$img" \
 	  python -c 'import importlib, json, sys; m, _, a = sys.argv[1].partition(":"); app = getattr(importlib.import_module(m), a); open(sys.argv[2], "w", encoding="utf-8").write(json.dumps(app.openapi(), indent=2, sort_keys=True, ensure_ascii=False) + "\n")' $(call sq,$(call api_app,$(1))) /out/openapi.json \
 	  || { echo "FAIL  the app of API $(1) ($(call api_app,$(1))) did not import, or app.openapi() raised"; exit 1; };
 override api_clean = trap 'trap "" HUP INT TERM; for i in $$imgs; do docker image rm "$$i" >/dev/null 2>&1 || true; done; rm -rf "$$D"' EXIT; trap 'exit 1' HUP INT TERM;
@@ -7382,19 +7416,21 @@ override api_clean = trap 'trap "" HUP INT TERM; for i in $$imgs; do docker imag
 #                              or silently ignored) are errors, not oasdiff's default info / warning.
 #   prev PATH                  the baseline as the repo's history held it before this change: on the
 #                              default branch's merge base when this is a branch; on the default branch,
-#                              as HEAD holds it when the working tree changed it, else as it was before
-#                              the last commit that changed it.
+#                              as HEAD holds it when the working tree changed it, else as the newest
+#                              release tag (`v1.2.3`, `2026.12.1`) that holds one does: what a consumer can have read, never a
+#                              baseline that stood between two commits of one landing. A repo with no
+#                              tag is held to the baseline before the last commit that changed it.
 #   published PATH             the newest commit of the default branch (origin's HEAD, main, master:
 #                              each that exists) or of a tag that holds PATH: what a consumer can
 #                              have read. Every ref's history only when no default branch resolves.
 override api_tools = git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
 	  || { echo "REFUSING: the breaking check reads each baseline as the repo's history holds it: run it in a git checkout"; exit 2; }; \
 	printf 'response-optional-property-removed err\nrequest-property-removed err\n' > "$$D/levels.txt"; \
-	od() { docker run --rm --network none $(if $(value guard_caps),$(guard_caps)) -v "$$D":/run:ro -v "$$(cd "$$(dirname "$$1")" && pwd -P)":/base:ro -v "$$(cd "$$(dirname "$$2")" && pwd -P)":/rev:ro $(OASDIFF_IMAGE) breaking "/base/$$(basename "$$1")" "/rev/$$(basename "$$2")" --match-path "^/api/$$3/" --severity-levels /run/levels.txt --fail-on ERR; }; \
+	od() { docker run --rm --init $${LUXARCH_LAND_RUN:+--label "fleet.land-run=$$LUXARCH_LAND_RUN"} --network none $(if $(value guard_caps),$(guard_caps)) -v "$$D":/run:ro -v "$$(cd "$$(dirname "$$1")" && pwd -P)":/base:ro -v "$$(cd "$$(dirname "$$2")" && pwd -P)":/rev:ro $(OASDIFF_IMAGE) breaking "/base/$$(basename "$$1")" "/rev/$$(basename "$$2")" --match-path "^/api/$$3/" --severity-levels /run/levels.txt --fail-on ERR; }; \
 	head=$$(git rev-parse -q --verify HEAD || true); base=; pubrefs=; \
 	for c in $$(git symbolic-ref -q --short refs/remotes/origin/HEAD || true) main master; do git rev-parse -q --verify "$$c^{commit}" >/dev/null || continue; pubrefs="$$pubrefs $$c"; [ -n "$$base" ] || base=$$(git merge-base HEAD "$$c" || true); done; \
 	published() { if [ -n "$$pubrefs" ]; then git log -1 --format=%H $$pubrefs --tags -- "$$1" 2>/dev/null; else git log --all -1 --format=%H -- "$$1" 2>/dev/null; fi; }; \
-	prev() { if [ -n "$$base" ] && [ "$$base" != "$$head" ]; then git show "$$base:./$$1" 2>/dev/null; elif ! git diff --quiet HEAD -- "$$1" 2>/dev/null; then git show "HEAD:./$$1" 2>/dev/null; else c=$$(git log -1 --format=%H -- "$$1" 2>/dev/null); [ -n "$$c" ] && git show "$$c^:./$$1" 2>/dev/null; fi; };
+	prev() { if [ -n "$$base" ] && [ "$$base" != "$$head" ]; then git show "$$base:./$$1" 2>/dev/null; elif ! git diff --quiet HEAD -- "$$1" 2>/dev/null; then git show "HEAD:./$$1" 2>/dev/null; elif tags=$$(git tag --merged HEAD --sort=-creatordate 2>/dev/null | grep -E '^v?[0-9]+([.][0-9]+)+$$' || true); [ -n "$$tags" ]; then for c in $$tags; do git show "$$c:./$$1" 2>/dev/null && break; done; else c=$$(git log -1 --format=%H -- "$$1" 2>/dev/null); [ -n "$$c" ] && git show "$$c^:./$$1" 2>/dev/null; fi; };
 # Fails (sets `fail`) when API $(1)'s generated spec breaks a baseline (as committed now, and as the
 # history held it before this change), when a baseline was rewritten over a break or removed, and
 # when the code serves a version path outside /api/v<N>/, where no baseline's check sees it.
