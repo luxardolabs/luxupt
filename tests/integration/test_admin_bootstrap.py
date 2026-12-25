@@ -214,8 +214,44 @@ async def test_a_locked_change_says_it_is_locked_even_for_the_right_password(
 
     assert locked.status_code == 429
     assert locked.headers["retry-after"] == "900"
-    assert "too many wrong current passwords" in locked.text
+    assert "Too many wrong current passwords" in locked.text
+    assert "up to 15 minutes" in locked.text
+    assert (
+        "docker exec &lt;container&gt; python -m app.cli reset-password &lt;username&gt;"
+        in locked.text
+    )
     assert "not correct" not in locked.text
+
+
+async def test_a_recovery_reset_ends_the_change_lockout(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    await user_crud.create_user(
+        db, username="owner", password=PASSWORD, must_change_password=True
+    )
+    await _login(client, "owner", PASSWORD)
+    new = "the-owners-own-password"
+
+    async def change(current: str) -> int:
+        limiter.reset()
+        answer = await client.post(
+            "/account/password",
+            data={
+                "current_password": current,
+                "new_password": new,
+                "confirm_password": new,
+            },
+        )
+        return answer.status_code
+
+    for _ in range(5):
+        assert await change("not-it-at-all-123") == 403
+    assert await change(PASSWORD) == 429
+
+    temporary = await AdminBootstrapCoreService().reset_password(db, "owner")
+    await _login(client, "owner", temporary)
+
+    assert await change(temporary) == 303
 
 
 async def test_the_change_form_needs_the_current_password(

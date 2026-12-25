@@ -458,6 +458,20 @@ Another administrator can also set you a new password on the **Users** page.
 
 ______________________________________________________________________
 
+### Locked Out of the Password Change Page
+
+**Symptom:** "Too many wrong current passwords" on the **Change your password** page, even with the right password.
+
+**Cause:** The current password was wrong five times within 15 minutes. If your password was set for you, every other page sends you back to this one until you change it.
+
+**Solutions:**
+
+1. **Wait** up to 15 minutes, then enter the right current password
+
+1. **Reset the password** as in [Forgot Password](#forgot-password), then sign in with the temporary one. The lockout doesn't carry over to it
+
+______________________________________________________________________
+
 ### Login Rate Limited
 
 **Symptom:** "Too many login attempts" error.

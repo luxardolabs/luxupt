@@ -148,7 +148,12 @@ async def current_password_attempt(db: AsyncSession, login: str, stored: str) ->
     ]
     if len(recent) >= CHANGE_ATTEMPTS:
         _change_checks[stored] = recent
-        return "too many wrong current passwords: try again later"
+        return (
+            "Too many wrong current passwords. Wait up to "
+            f"{CHANGE_WINDOW_SECONDS / 60:.0f} minutes and try again, or reset the password "
+            "on the machine LuxUPT runs on: docker exec <container> "
+            "python -m app.cli reset-password <username>"
+        )
     _change_checks[stored] = [*recent, now]
     return ""
 
