@@ -8,6 +8,8 @@ from fastapi import Request
 
 from app.services.core.admin_bootstrap_core_service import (
     MIN_PASSWORD_LENGTH,
+    CurrentPasswordError,
+    CurrentPasswordLockedError,
     login_policy_problem,
 )
 from app.services.core.user_core_service import UserCoreService
@@ -142,8 +144,7 @@ class UsersViewService:
         """Validate user update input. Returns list of error messages."""
         errors = []
 
-        # This form asks for no current password, so a stolen session could use it to take over
-        # its own account. Only the account page checks the current password, under a lockout.
+        # Your own password is changed in one place, the account page.
         if password and self._is_own_account(user_id):
             account_page = self.path("account.change_password_page")
             return [f"Change your own password at {account_page}"]
@@ -168,6 +169,44 @@ class UsersViewService:
             errors.append(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
 
         return errors
+
+    async def confirm_new_user(
+        self, acting_admin: str, current_password: str
+    ) -> tuple[list[str], int]:
+        """Check the acting administrator's own password before a user is created.
+
+        A stolen session can use this form, and a new administrator would outlive it. Returns
+        (error messages, HTTP status); no message when it may go on."""
+        if not current_password:
+            return ["Enter your own password to add a user"], 400
+        try:
+            await self.user_service.confirm_password(acting_admin, current_password)
+        except CurrentPasswordLockedError as exc:
+            return [str(exc)], 429
+        except CurrentPasswordError:
+            return ["Your own password is not correct"], 403
+        return [], 200
+
+    async def confirm_user_edit(
+        self,
+        user_id: int,
+        *,
+        password: str,
+        is_admin: bool,
+        acting_admin: str,
+        current_password: str,
+    ) -> tuple[list[str], int]:
+        """`confirm_new_user` for an edit, asked only when it sets a password or makes someone an
+        administrator."""
+        if not await self.user_service.gives_access(
+            user_id, password=password, is_admin=is_admin
+        ):
+            return [], 200
+        if not current_password:
+            return [
+                "Enter your own password to set a password or make someone an administrator"
+            ], 400
+        return await self.confirm_new_user(acting_admin, current_password)
 
     def _is_own_account(self, user_id: int) -> bool:
         """Whether this row is the signed-in user's, by the id the session check resolved.

@@ -43,7 +43,12 @@ def _client_with(cookie: str) -> AsyncClient:
 
 
 def _new_user(username: str) -> dict[str, str]:
-    return {"username": username, "password": PASSWORD, "confirm_password": PASSWORD}
+    return {
+        "username": username,
+        "password": PASSWORD,
+        "confirm_password": PASSWORD,
+        "current_password": PASSWORD,
+    }
 
 
 async def test_control_a_live_session_works(
@@ -181,7 +186,10 @@ async def test_a_non_admin_cannot_manage_users(
 async def test_an_unticked_admin_box_creates_a_non_admin(
     auth_client: AsyncClient, db: AsyncSession
 ) -> None:
-    await auth_client.post("/system/users", data=_new_user("plain"))
+    await auth_client.post(
+        "/system/users",
+        data={**_new_user("plain"), "current_password": "test-password-123"},
+    )
     plain = await user_crud.get_by_username(db, "plain")
     assert plain is not None
     assert not plain.is_admin

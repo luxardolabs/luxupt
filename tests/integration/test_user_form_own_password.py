@@ -1,7 +1,6 @@
 """An admin changes their own password only through the form that checks the current one.
 
-The user form sets a password with no current password. For another user that is an admin's job. For
-the admin's own account it would let a stolen session take the account over, past the lockout on
+The user form sets another user's password, which is an admin's job. Their own is changed in one place,
 `/account/password`.
 """
 
@@ -165,6 +164,7 @@ async def test_an_admin_can_still_set_another_users_password(
             "username": "second",
             "password": NEW_PASSWORD,
             "confirm_password": NEW_PASSWORD,
+            "current_password": PASSWORD,
         },
     )
 

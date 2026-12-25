@@ -190,7 +190,12 @@ async def test_a_stored_login_resubmitted_unchanged_stays_editable(
     version = other.session_version
 
     resp = await admin_client.post(
-        f"/system/users/{other.id}", data={"username": submitted, "is_admin": "true"}
+        f"/system/users/{other.id}",
+        data={
+            "username": submitted,
+            "is_admin": "true",
+            "current_password": PASSWORD,
+        },
     )
 
     await db.refresh(other)

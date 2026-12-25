@@ -743,8 +743,9 @@ Shows all users with their username, creation date, and last login time.
 Click **Add User** button to create a new account:
 
 1. Enter username (must be unique)
-1. Enter password (minimum 8 characters recommended)
+1. Enter password (at least 12 characters)
 1. Confirm password
+1. Enter your own password, the one you sign in with
 1. Click Create
 
 #### Edit User
@@ -753,6 +754,8 @@ Click the edit icon next to any user to modify:
 
 - Change username
 - Change another user's password. Your own password is changed at `/account/password`, which asks for the current one
+- Make someone an administrator, or stop them being one
+- Setting a password or making someone an administrator asks for your own password, so someone who finds your browser signed in can't give themselves an account. Five wrong tries lock it for up to 15 minutes. See [Locked Out of the Password Change Page](troubleshooting.md#locked-out-of-the-password-change-page)
 - Changes take effect immediately
 
 #### Delete User

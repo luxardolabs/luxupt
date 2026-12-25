@@ -37,6 +37,7 @@ NEW_ADMIN = {
     "password": PASSWORD,
     "confirm_password": PASSWORD,
     "is_admin": "true",
+    "current_password": PASSWORD,
 }
 
 

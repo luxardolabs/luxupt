@@ -488,6 +488,11 @@
             "title": "Confirm Password",
             "type": "string"
           },
+          "current_password": {
+            "default": "",
+            "title": "Current Password",
+            "type": "string"
+          },
           "is_admin": {
             "default": false,
             "title": "Is Admin",
@@ -547,6 +552,11 @@
           "confirm_password": {
             "default": "",
             "title": "Confirm Password",
+            "type": "string"
+          },
+          "current_password": {
+            "default": "",
+            "title": "Current Password",
             "type": "string"
           },
           "is_admin": {
@@ -5156,7 +5166,7 @@
         ]
       },
       "post": {
-        "description": "Create a new user.",
+        "description": "Create a new user. Asks for the acting administrator's own password.",
         "operationId": "system_create_user_system_users_post",
         "requestBody": {
           "content": {
@@ -5263,7 +5273,7 @@
         ]
       },
       "post": {
-        "description": "Update an existing user.",
+        "description": "Update an existing user. Setting a password or granting administrator asks for the acting\nadministrator's own password.",
         "operationId": "system_update_user_system_users__user_id__post",
         "parameters": [
           {

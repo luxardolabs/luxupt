@@ -229,9 +229,10 @@ async def create_user(
     password: Annotated[str, Form()],
     confirm_password: Annotated[str, Form()],
     is_admin: Annotated[bool, Form()] = False,  # an unticked box is omitted
+    current_password: Annotated[str, Form()] = "",
     user: str = Depends(require_admin_locked),
 ) -> Response:
-    """Create a new user."""
+    """Create a new user. Asks for the acting administrator's own password."""
     logger.debug(
         "Create user request",
         extra={
@@ -245,12 +246,17 @@ async def create_user(
         username, password, confirm_password
     )
 
+    status_code = 400
+    if not errors:
+        errors, status_code = await view_service.confirm_new_user(
+            user, current_password
+        )
     if errors:
         return templates.TemplateResponse(
             request,
             "partials/system/user_form_result.html",
             view_service.form_result_context(success=False, errors=errors),
-            status_code=400,
+            status_code=status_code,
         )
 
     # Create via view service
@@ -285,20 +291,31 @@ async def update_user(
     password: Annotated[str, Form()] = "",
     confirm_password: Annotated[str, Form()] = "",
     is_admin: Annotated[bool, Form()] = False,  # an unticked box is omitted
+    current_password: Annotated[str, Form()] = "",
     user: str = Depends(require_admin_locked),
 ) -> Response:
-    """Update an existing user."""
+    """Update an existing user. Setting a password or granting administrator asks for the acting
+    administrator's own password."""
     # Validate via view service
     errors = await view_service.validate_user_update(
         user_id, username, password, confirm_password
     )
 
+    status_code = 400
+    if not errors:
+        errors, status_code = await view_service.confirm_user_edit(
+            user_id,
+            password=password,
+            is_admin=is_admin,
+            acting_admin=user,
+            current_password=current_password,
+        )
     if errors:
         return templates.TemplateResponse(
             request,
             "partials/system/user_form_result.html",
             view_service.form_result_context(success=False, errors=errors),
-            status_code=400,
+            status_code=status_code,
         )
 
     # Update via view service

@@ -370,6 +370,7 @@ class TestUserPosts:
                 "password": "smoke-password-123",
                 "confirm_password": "smoke-password-123",
                 "is_admin": "false",
+                "current_password": "test-password-123",
             },
         )
         _ran(created, "POST /system/users")

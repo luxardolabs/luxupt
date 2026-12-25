@@ -144,6 +144,7 @@ async def test_an_admin_set_password_and_its_session_end_are_stored_together(
                 "username": "target",
                 "password": NEW_PASSWORD,
                 "confirm_password": NEW_PASSWORD,
+                "current_password": OLD_PASSWORD,
             },
         )
 

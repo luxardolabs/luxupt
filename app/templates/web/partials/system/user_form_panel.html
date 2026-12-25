@@ -62,6 +62,16 @@
                               checked=((edit_user and edit_user.is_admin) or not edit_user)) }}
             </div>
 
+            {% if not editing_own_account %}
+            <!-- The acting administrator's own password -->
+            <div>
+                {{ text_input("current_password", label="Your own password", type="password",
+                              required=(not edit_user), autocomplete="current-password",
+                              placeholder="The password you sign in with",
+                              help="Needed to set a password or make someone an administrator" if edit_user else "Confirms it is you adding this user") }}
+            </div>
+            {% endif %}
+
             <!-- Result Area -->
             <div id="user-form-result"></div>
 
