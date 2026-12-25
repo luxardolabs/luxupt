@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import json
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -33,7 +34,7 @@ class _Console:
 
     def __init__(self) -> None:
         self.cameras: dict[str, str] = {}
-        self.odd: list[dict[str, Any]] = []
+        self.odd: list[Any] = []
         self.down = False
         self.trickles = False
 
@@ -44,15 +45,17 @@ class _Console:
             return httpx.Response(404, json={})
         if self.trickles:
             return httpx.Response(200, content=_trickle())
+        listed = [
+            *self.odd,
+            *(
+                {"id": name, "name": name, "state": state, "isRecording": True}
+                for name, state in self.cameras.items()
+            ),
+        ]
         return httpx.Response(
             200,
-            json=[
-                *self.odd,
-                *(
-                    {"id": name, "name": name, "state": state}
-                    for name, state in self.cameras.items()
-                ),
-            ],
+            content=json.dumps(listed),
+            headers={"Content-Type": "application/json"},
         )
 
 
@@ -146,6 +149,8 @@ async def test_a_camera_that_comes_back_is_captured_without_a_restart(
     ]
     async with durable_db() as db:
         said = set((await db.scalars(select(Activity.message))).all())
+        shed = (await db.scalars(select(Camera).where(Camera.name == "Shed"))).one()
+        assert not shed.is_recording
     assert {
         "Gate came online",
         "Porch went offline",
@@ -187,6 +192,110 @@ async def test_a_disconnected_camera_is_asked_about_on_every_check(
     assert _captured_from(service) == ({"Gate"} if active else set())
 
 
+async def test_a_camera_left_out_of_one_answer_is_asked_about_on_every_check(
+    durable_db: async_sessionmaker[AsyncSession],
+    console: _Console,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    both = {"Gate": "CONNECTED", "Porch": "CONNECTED"}
+    console.cameras = {"Gate": "CONNECTED", "Porch": "CONNECTED"}
+    service = await _started(durable_db, console)
+    console.cameras = {"Gate": "CONNECTED"}
+    await service._sync_cameras_to_db()
+    assert _captured_from(service) == {"Gate"}
+
+    console.cameras = both
+    await _one_check(service, monkeypatch)
+
+    assert _captured_from(service) == {"Gate", "Porch"}
+
+
+async def test_cameras_are_stored_soon_after_a_start_without_the_console(
+    durable_db: async_sessionmaker[AsyncSession],
+    console: _Console,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    console.down = True
+    service = await _started(durable_db, console)
+    assert await _stored(durable_db) == []
+
+    console.cameras, console.down = {"Gate": "CONNECTED"}, False
+    await _one_check(service, monkeypatch)
+
+    assert await _stored(durable_db) == [("Gate", True, "CONNECTED")]
+
+
+async def test_an_outage_is_logged_when_it_starts_and_ends(
+    durable_db: async_sessionmaker[AsyncSession],
+    console: _Console,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    console.cameras = {"Gate": "DISCONNECTED"}
+    service = await _started(durable_db, console)
+    caplog.set_level("INFO")
+    caplog.clear()
+
+    console.down = True
+    for _ in range(3):
+        await service._sync_cameras_to_db()
+    console.down = False
+    for _ in range(2):
+        await service._sync_cameras_to_db()
+
+    assert [
+        (record.levelname, record.getMessage())
+        for record in caplog.records
+        if record.name.startswith("app.")
+    ] == [
+        ("WARNING", "Cameras cannot be looked up"),
+        ("INFO", "Cameras can be looked up again"),
+    ]
+
+
+async def test_a_camera_that_loses_its_name_keeps_the_stored_one(
+    durable_db: async_sessionmaker[AsyncSession], console: _Console
+) -> None:
+    console.odd = [{"id": "66f0a1", "name": "Front Door", "state": "CONNECTED"}]
+    service = await _started(durable_db, console)
+
+    console.odd = [{"id": "66f0a1", "name": None, "state": "CONNECTED"}]
+    await service._sync_cameras_to_db()
+
+    assert await _stored(durable_db) == [("Front Door", True, "CONNECTED")]
+    # The folder its pictures go to
+    assert [c.safe_name for c in service.camera_manager.cameras] == ["Front_Door"]
+
+
+@pytest.mark.parametrize(
+    "field", ["isRecording", "modelKey", "videoMode", "hdrType", "mac", "flags"]
+)
+@pytest.mark.parametrize("value", [None, {"a": 1}])
+async def test_an_odd_field_of_a_known_camera_does_not_stop_the_others(
+    durable_db: async_sessionmaker[AsyncSession],
+    console: _Console,
+    field: str,
+    value: object,
+) -> None:
+    known = {"id": "x", "name": "x", "state": "CONNECTED"}
+    console.cameras, console.odd = {"Gate": "DISCONNECTED"}, [known]
+    service = await _started(durable_db, console)
+
+    flags = dict.fromkeys(
+        ["supportFullHdSnapshot", "hasHdr", "hasMic", "hasSpeaker", "smartDetectTypes"],
+        value,
+    )
+    console.cameras = {"Gate": "CONNECTED"}
+    console.odd = [
+        known | ({"featureFlags": flags} if field == "flags" else {field: value})
+    ]
+    await service._sync_cameras_to_db()
+
+    assert await _stored(durable_db) == [
+        ("Gate", True, "CONNECTED"),
+        ("x", True, "CONNECTED"),
+    ]
+
+
 @pytest.mark.parametrize("down", [True, False])
 async def test_a_console_that_names_no_camera_changes_nothing(
     durable_db: async_sessionmaker[AsyncSession],
@@ -217,12 +326,21 @@ async def test_a_console_that_names_no_camera_changes_nothing(
         ),
         ({"id": "", "name": "x", "state": "CONNECTED"}, []),
         ({"name": "x", "state": "CONNECTED"}, []),
+        ("x", []),
+        (None, []),
+        ({"id": "x", "name": 5, "state": "CONNECTED"}, [("x", True, "CONNECTED")]),
+        (
+            {"id": "x", "name": "x\ud800", "state": "CONNECTED"},
+            [("x?", True, "CONNECTED")],
+        ),
+        ({"id": "x", "name": "x", "state": None}, [("x", False, "")]),
+        ({"id": "x", "name": "x", "state": {"a": 1}}, [("x", False, "")]),
     ],
 )
 async def test_an_odd_camera_does_not_stop_the_others(
     durable_db: async_sessionmaker[AsyncSession],
     console: _Console,
-    odd: dict[str, Any],
+    odd: object,
     stored: list[Row],
 ) -> None:
     console.cameras, console.odd = {"Gate": "CONNECTED"}, [odd]

@@ -97,13 +97,19 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
     async def upsert_from_dict(
         self, db: AsyncSession, *, data: dict[str, Any]
     ) -> Camera:
-        """Create or update a camera from a dictionary."""
+        """Create or update a camera from a dictionary.
+
+        A camera Protect gave no name arrives named by its id: a stored one keeps its name, which
+        its pictures are filed under.
+        """
         camera_id = data.get("camera_id")
         if not camera_id:
             raise ValueError("camera_id is required")
 
         existing = await self.get_by_camera_id(db, camera_id)
         if existing:
+            if data.get("name") == camera_id:
+                data = {k: v for k, v in data.items() if k not in ("name", "safe_name")}
             return await self.update(db, db_obj=existing, obj_in=data)
         return await self.create_from_dict(db, data=data)
 

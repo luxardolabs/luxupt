@@ -8,11 +8,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app.clients.camera_manager import Camera as ApiCamera
 from app.clients.camera_manager import (
     CameraManager,
     CameraManagerSettings,
     CaptureResult,
+    ProtectApiUnavailableError,
     calculate_consecutive_offsets,
 )
 from app.core import config
@@ -62,6 +65,8 @@ class FetchService:
 
         # When the camera list was last asked for (time.monotonic), whatever came back
         self._last_camera_sync = time.monotonic()
+        # Whether the last look-up failed: an outage is logged when it starts and when it ends
+        self._sync_failed = False
         # Cameras first listed while not connected: what they can do is still to be asked
         self._unprobed: set[str] = set()
 
@@ -232,7 +237,8 @@ class FetchService:
                                 camera_safe_name=camera.safe_name,
                             )
 
-                    await camera_crud.upsert_from_dict(db, data=camera_data)
+                    stored = await camera_crud.upsert_from_dict(db, data=camera_data)
+                    camera.name = stored.name
 
                 # An empty list is a console that is starting, not one whose cameras are all gone.
                 if cameras:
@@ -248,6 +254,9 @@ class FetchService:
                         )
 
                 await db.commit()
+                if self._sync_failed:
+                    logger.info("Cameras can be looked up again")
+                    self._sync_failed = False
                 logger.debug(
                     "Synced cameras to database", extra={"camera_count": len(cameras)}
                 )
@@ -347,6 +356,21 @@ class FetchService:
                     await db.commit()
                     logger.info("Capability detection complete")
 
+        except (httpx.HTTPError, TimeoutError, ProtectApiUnavailableError) as e:
+            # No console: said once, with the trace, for as long as it lasts
+            if self._sync_failed:
+                logger.debug(
+                    "Cameras still cannot be looked up",
+                    extra={"error_type": type(e).__name__},
+                    exc_info=True,
+                )
+            else:
+                logger.warning(
+                    "Cameras cannot be looked up",
+                    extra={"error_type": type(e).__name__},
+                    exc_info=True,
+                )
+            self._sync_failed = True
         except Exception as e:
             logger.warning(
                 "Failed to sync cameras to database",
@@ -559,18 +583,17 @@ class FetchService:
         return results
 
     async def _camera_refresh_is_due(self, interval: int) -> bool:
-        """Whether to look the cameras up now: on the setting, or while one is not connected.
+        """Whether to look the cameras up now: on the setting, or while one is waited for.
 
-        Only cameras listed as connected are captured, so one that is waited for is asked about on
-        every check and not left out until the interval has passed.
+        Only cameras listed as connected are captured. So while an active camera is not among them,
+        or there is no list yet, every check asks: none is left out until the interval has passed.
         """
         if time.monotonic() - self._last_camera_sync >= interval:
             return True
+        cameras = self.camera_manager.cameras
+        connected = {camera.id for camera in cameras if camera.is_connected}
         active = await self._load_camera_settings()
-        return any(
-            camera.id in active and not camera.is_connected
-            for camera in self.camera_manager.cameras
-        )
+        return not cameras or not active.keys() <= connected
 
     async def _monitor_interval_changes(self) -> None:
         """Monitor for changes to global intervals and API settings, update tasks accordingly."""

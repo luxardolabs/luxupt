@@ -90,6 +90,14 @@ class CaptureResult:
     capture_duration_ms: int | None = None
 
 
+def _text(data: dict[str, Any], field: str, default: str) -> str:
+    """The field's text, storable as UTF-8, or the default when it holds none."""
+    value = data.get(field)
+    if not isinstance(value, str) or not value:
+        return default
+    return value.encode("utf-8", "replace").decode()
+
+
 @dataclass
 class Camera:
     """Data class representing a camera."""
@@ -110,27 +118,37 @@ class Camera:
     smart_detect_types: list[str] | None = None
 
     @classmethod
-    def from_api_response(cls, camera_data: dict[str, Any]) -> Camera:
-        """Create Camera instance from API response data."""
-        # Extract feature flags
-        feature_flags = camera_data.get("featureFlags") or {}
-        camera_id = camera_data["id"]
+    def from_api_response(cls, camera_data: Any) -> Camera | None:
+        """One entry of Protect's camera list, or None when it does not say which camera it is.
+
+        A field that is missing, null or of another type takes its default; a camera with no name
+        is called by its id.
+        """
+        if not isinstance(camera_data, dict):
+            return None
+        camera_id = _text(camera_data, "id", "")
+        if not camera_id:
+            return None
+        flags = camera_data.get("featureFlags")
+        feature_flags = flags if isinstance(flags, dict) else {}
+        detects = feature_flags.get("smartDetectTypes")
+        state = _text(camera_data, "state", "")
 
         return cls(
             id=camera_id,
-            name=camera_data.get("name") or camera_id,
-            state=camera_data.get("state") or "",
-            mac=camera_data.get("mac", ""),
-            model_key=camera_data.get("modelKey", "camera"),
-            video_mode=camera_data.get("videoMode", "default"),
-            hdr_type=camera_data.get("hdrType", "auto"),
-            is_connected=camera_data.get("state") == "CONNECTED",
-            is_recording=camera_data.get("isRecording", False),
-            supports_full_hd_snapshot=feature_flags.get("supportFullHdSnapshot", False),
-            has_hdr=feature_flags.get("hasHdr", False),
-            has_mic=feature_flags.get("hasMic", False),
-            has_speaker=feature_flags.get("hasSpeaker", False),
-            smart_detect_types=feature_flags.get("smartDetectTypes", []),
+            name=_text(camera_data, "name", camera_id),
+            state=state,
+            mac=_text(camera_data, "mac", ""),
+            model_key=_text(camera_data, "modelKey", "camera"),
+            video_mode=_text(camera_data, "videoMode", "default"),
+            hdr_type=_text(camera_data, "hdrType", "auto"),
+            is_connected=state == "CONNECTED",
+            is_recording=bool(camera_data.get("isRecording")),
+            supports_full_hd_snapshot=bool(feature_flags.get("supportFullHdSnapshot")),
+            has_hdr=bool(feature_flags.get("hasHdr")),
+            has_mic=bool(feature_flags.get("hasMic")),
+            has_speaker=bool(feature_flags.get("hasSpeaker")),
+            smart_detect_types=detects if isinstance(detects, list) else [],
         )
 
     @property
@@ -232,6 +250,9 @@ class CameraManager:
         self.cameras: list[Camera] = []
         self.last_camera_refresh: datetime | None = None
 
+        # How many entries of the last list named no camera
+        self._unreadable = 0
+
         # Distribution settings — recalculated when camera count changes
         self._locked_total_cameras = 0
         self._locked_use_distribution = False
@@ -292,7 +313,7 @@ class CameraManager:
 
     async def refresh_cameras(self, force: bool = False) -> list[Camera]:
         """
-        Refresh the list of cameras from the API.
+        Refresh the list of cameras from the API. A failure is the caller's to log.
         """
         now = datetime.now(UTC)
 
@@ -306,133 +327,118 @@ class CameraManager:
         ):
             return self.cameras
 
-        try:
-            url = f"{self.settings.base_url}/cameras"
+        url = f"{self.settings.base_url}/cameras"
 
-            # On the whole answer: the client's own limit is on each part of it.
-            async with asyncio.timeout(self.settings.request_timeout):
-                response = await self.client.get(
-                    url, headers=self.settings.get_json_headers()
-                )
-            response.raise_for_status()
-            cameras_data = _protect_json(response)
-
-            # Convert API response to Camera objects
-            all_cameras = [
-                Camera.from_api_response(cam_data)
-                for cam_data in cameras_data
-                if cam_data.get("id")
-            ]
-            if len(all_cameras) < len(cameras_data):
-                logger.warning(
-                    "Protect listed cameras without an id",
-                    extra={"count": len(cameras_data) - len(all_cameras)},
-                )
-            if not all_cameras and self.cameras:
-                # A console that is starting lists none: the ones it had are still there.
-                logger.warning("Protect listed no camera, keeping the earlier list")
-                return self.cameras
-
-            self.cameras = all_cameras
-            self.last_camera_refresh = now
-
-            logger.log(
-                logging.DEBUG
-                if len(all_cameras) == self._locked_total_cameras
-                else logging.INFO,
-                "Camera discovery complete",
-                extra={"camera_count": len(all_cameras)},
+        # On the whole answer: the client's own limit is on each part of it.
+        async with asyncio.timeout(self.settings.request_timeout):
+            response = await self.client.get(
+                url, headers=self.settings.get_json_headers()
             )
+        response.raise_for_status()
+        cameras_data = _protect_json(response)
 
-            # Log all discovered camera names for debugging
-            if all_cameras:
-                camera_names = [camera.name for camera in all_cameras]
-                logger.debug("Available cameras", extra={"cameras": camera_names})
-
-                # Log camera details
-                for camera in all_cameras:
-                    logger.debug(
-                        "Camera status",
-                        extra={
-                            "camera": camera.name,
-                            "connected": camera.is_connected,
-                            "state": camera.state,
-                            "model": camera.model_key,
-                            "hd_support": camera.supports_full_hd_snapshot,
-                        },
-                    )
-
-                # Recalculate distribution when camera count changes
-                camera_count = len(all_cameras)
-                if camera_count != self._locked_total_cameras:
-                    if self._locked_total_cameras > 0:
-                        logger.info(
-                            "Camera count changed, recalculating distribution",
-                            extra={
-                                "old": self._locked_total_cameras,
-                                "new": camera_count,
-                            },
-                        )
-                    self._locked_total_cameras = camera_count
-                    self._locked_use_distribution = self.should_use_camera_distribution(
-                        camera_count
-                    )
-                    self._locked_optimal_offset = self.calculate_optimal_offset_seconds(
-                        camera_count
-                    )
-
-                    # Calculate consecutive slot offsets (sorted by UUID)
-                    if self._locked_use_distribution:
-                        self._camera_offsets = calculate_consecutive_offsets(
-                            all_cameras, self._locked_optimal_offset
-                        )
-                    else:
-                        self._camera_offsets = {}
-
-                    logger.info(
-                        "Distribution settings updated",
-                        extra={
-                            "total_cameras": self._locked_total_cameras,
-                            "distribution_enabled": self._locked_use_distribution,
-                            "offset_seconds": (
-                                self._locked_optimal_offset
-                                if self._locked_use_distribution
-                                else None
-                            ),
-                        },
-                    )
-
-                # Log camera distribution information using LOCKED settings
-                if self._locked_use_distribution:
-                    logger.debug(
-                        "Camera distribution enabled",
-                        extra={
-                            "cameras": self._locked_total_cameras,
-                            "offset_seconds": self._locked_optimal_offset,
-                            "rate_limit": self.settings.rate_limit,
-                            "effective_rate_limit": self.settings.effective_rate_limit,
-                            "concurrent_limit": self.calculate_effective_concurrent_limit(),
-                        },
-                    )
-                else:
-                    logger.debug(
-                        "Camera distribution disabled",
-                        extra={"cameras": self._locked_total_cameras},
-                    )
-
+        # Convert API response to Camera objects
+        read = [Camera.from_api_response(cam_data) for cam_data in cameras_data]
+        all_cameras = [camera for camera in read if camera is not None]
+        unreadable = len(read) - len(all_cameras)
+        if unreadable != self._unreadable:
+            logger.warning(
+                "Protect listed cameras without an id", extra={"count": unreadable}
+            )
+            self._unreadable = unreadable
+        if not all_cameras and self.cameras:
+            # A console that is starting lists none: the ones it had are still there.
+            logger.warning("Protect listed no camera, keeping the earlier list")
             return self.cameras
 
-        except httpx.RequestError as e:
-            logger.exception(
-                "Failed to fetch cameras", extra={"error_type": type(e).__name__}
-            )
-            raise
-        except Exception as e:
-            logger.exception(
-                "Unexpected error fetching cameras",
-                extra={"error_type": type(e).__name__},
-            )
-            raise
+        self.cameras = all_cameras
+        self.last_camera_refresh = now
+
+        logger.log(
+            logging.DEBUG
+            if len(all_cameras) == self._locked_total_cameras
+            else logging.INFO,
+            "Camera discovery complete",
+            extra={"camera_count": len(all_cameras)},
+        )
+
+        # Log all discovered camera names for debugging
+        if all_cameras:
+            camera_names = [camera.name for camera in all_cameras]
+            logger.debug("Available cameras", extra={"cameras": camera_names})
+
+            # Log camera details
+            for camera in all_cameras:
+                logger.debug(
+                    "Camera status",
+                    extra={
+                        "camera": camera.name,
+                        "connected": camera.is_connected,
+                        "state": camera.state,
+                        "model": camera.model_key,
+                        "hd_support": camera.supports_full_hd_snapshot,
+                    },
+                )
+
+            # Recalculate distribution when camera count changes
+            camera_count = len(all_cameras)
+            if camera_count != self._locked_total_cameras:
+                if self._locked_total_cameras > 0:
+                    logger.info(
+                        "Camera count changed, recalculating distribution",
+                        extra={
+                            "old": self._locked_total_cameras,
+                            "new": camera_count,
+                        },
+                    )
+                self._locked_total_cameras = camera_count
+                self._locked_use_distribution = self.should_use_camera_distribution(
+                    camera_count
+                )
+                self._locked_optimal_offset = self.calculate_optimal_offset_seconds(
+                    camera_count
+                )
+
+                # Calculate consecutive slot offsets (sorted by UUID)
+                if self._locked_use_distribution:
+                    self._camera_offsets = calculate_consecutive_offsets(
+                        all_cameras, self._locked_optimal_offset
+                    )
+                else:
+                    self._camera_offsets = {}
+
+                logger.info(
+                    "Distribution settings updated",
+                    extra={
+                        "total_cameras": self._locked_total_cameras,
+                        "distribution_enabled": self._locked_use_distribution,
+                        "offset_seconds": (
+                            self._locked_optimal_offset
+                            if self._locked_use_distribution
+                            else None
+                        ),
+                    },
+                )
+
+            # Log camera distribution information using LOCKED settings
+            if self._locked_use_distribution:
+                logger.debug(
+                    "Camera distribution enabled",
+                    extra={
+                        "cameras": self._locked_total_cameras,
+                        "offset_seconds": self._locked_optimal_offset,
+                        "rate_limit": self.settings.rate_limit,
+                        "effective_rate_limit": self.settings.effective_rate_limit,
+                        "concurrent_limit": self.calculate_effective_concurrent_limit(),
+                    },
+                )
+            else:
+                logger.debug(
+                    "Camera distribution disabled",
+                    extra={"cameras": self._locked_total_cameras},
+                )
+
+        return self.cameras
 
     async def get_cameras(self, force_refresh: bool = False) -> list[Camera]:
         """

@@ -25,7 +25,7 @@ from app.crud.user_crud import user_crud
 from app.models import Activity, Camera, Capture
 from app.utils.timezones import business_day
 from app.web.main import app
-from app.web.rate_limit import PREVIEWS_PER_MINUTE
+from app.web.rate_limit import PREVIEWS_PER_MINUTE, preview_allowed
 
 CAMERA_ID = "preview-camera"
 HX = {"HX-Request": "true"}
@@ -335,6 +335,8 @@ async def test_previews_are_limited(
     assert 'id="lightbox-backdrop"' in refused.text
     assert "Too many previews" in refused.text
     assert len(asked) == PREVIEWS_PER_MINUTE
+    # Another account has its own
+    assert preview_allowed("someone-else")
 
 
 async def test_only_an_administrator_gets_a_preview(
