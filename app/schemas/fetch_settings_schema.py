@@ -15,7 +15,7 @@ class FetchSettingsBase(BaseModel):
     default_capture_method: CaptureMethod = CaptureMethod.AUTO
     default_rtsp_quality: str = Field(default="high", max_length=16)
 
-    # API Connection (null = use env var)
+    # API Connection (an env var, when set, is used instead)
     base_url: str | None = Field(default=None, max_length=512)
     verify_ssl: bool | None = None
 

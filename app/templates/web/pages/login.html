@@ -33,6 +33,11 @@
                     </p>
                 </div>
 
+                <!-- Shown by plain-http-notice.js: the browser knows its own scheme, a proxy may not pass it on -->
+                <div id="plain-http-notice" role="alert" hidden class="mb-6 rounded-lg border border-warning-500/30 bg-warning-500/10 px-4 py-3 text-sm text-warning-400">
+                    This page is open over plain HTTP, so signing in will not work. Open LuxUPT with an address that starts with https://.
+                </div>
+
                 {% if success %}
                 <div class="mb-6 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
                     {{ success }}
@@ -63,5 +68,7 @@
             </div>
         </div>
     </div>
+
+    <script src="/static/js/plain-http-notice.js?v={{ static_version }}"></script>
 </body>
 </html>

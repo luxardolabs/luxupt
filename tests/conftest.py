@@ -372,7 +372,7 @@ UNRENDERED: dict[str, int] = {
     "app/templates/web/partials/cameras/camera_panel.html": 3,
     "app/templates/web/partials/cameras/camera_settings_panel.html": 7,
     "app/templates/web/partials/cameras/capture_stats_charts.html": 9,
-    "app/templates/web/partials/cameras/fetch_settings_panel.html": 8,
+    "app/templates/web/partials/cameras/fetch_settings_panel.html": 2,
     "app/templates/web/partials/errors/error.html": 1,
     "app/templates/web/partials/images/lightbox_content.html": 2,
     "app/templates/web/partials/system/user_delete_confirm.html": 1,

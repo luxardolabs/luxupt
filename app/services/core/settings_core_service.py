@@ -146,7 +146,7 @@ class SettingsCoreService:
             - base_url: effective base URL (env or db)
             - api_key: effective API key (env or db)
             - verify_ssl: effective SSL verification setting
-            - from_env: True if settings come from environment variables
+            - from_env: True if the base URL, and with it verify_ssl, comes from the environment
             - has_api_key: True if API key is configured
             - has_base_url: True if base URL is configured
         """
@@ -293,6 +293,7 @@ def _effective_api_config(settings: FetchSettings) -> dict[str, Any]:
         "has_base_url": bool(effective_base_url),
         "has_username": bool(effective_username),
         "has_password": bool(effective_password),
+        "api_key_from_env": bool(config.UNIFI_PROTECT_API_KEY),
         "username_from_env": bool(config.UNIFI_PROTECT_USERNAME),
         "password_from_env": bool(config.UNIFI_PROTECT_PASSWORD),
     }

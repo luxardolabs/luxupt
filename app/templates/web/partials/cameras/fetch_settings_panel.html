@@ -70,7 +70,7 @@
 
                 <!-- ===== API CONNECTION SECTION ===== -->
                 {% set api_badge %}
-                    {% if api_config.has_api_key and api_config.has_base_url and not has_saved_api_key and not settings.base_url %}
+                    {% if api_config.api_key_from_env and api_config.from_env %}
                     <span class="inline-flex items-center gap-1.5 text-xs text-success-400 bg-success-500/10 px-2 py-1 rounded-lg">
                         {{ icon('check-circle', 'w-4 h-4') }}
                         Using ENV
@@ -82,60 +82,59 @@
                     </span>
                     {% endif %}
                 {% endset %}
+                {# An environment value always wins over a saved one, so its field takes no input. #}
+                {% macro env_value(variable, shown) %}
+                <div class="flex items-center gap-2 rounded-lg border border-surface-500 bg-surface-700/50 px-3 py-2 text-sm text-surface-200">
+                    {{ icon('lock-closed', 'w-4 h-4 text-surface-200 shrink-0') }}
+                    <span class="truncate">{{ shown }}</span>
+                </div>
+                <p class="text-xs text-surface-200 mt-1">Set by {{ variable }} in the environment</p>
+                {% endmacro %}
                 {% call section_card('API Connection', 'Saved values stay until you replace or remove them', api_badge, highlight=needs_api) %}
                 <div class="space-y-4">
-                    <!-- Base URL -->
+                    {% if api_config.from_env or api_config.api_key_from_env or api_config.username_from_env or api_config.password_from_env %}
+                    <p class="text-xs text-surface-200">A value set by the environment is used instead of one saved here. To change it, change it there, then run <code>docker compose up -d</code>.</p>
+                    {% endif %}
+                    <!-- Base URL. An empty base_url or username clears the saved one, so a saved value
+                         the environment hides goes back with the form. -->
                     <div>
-                        <label for="base_url" class="block text-sm font-medium text-white mb-1.5">Base URL</label>
-                        {% if api_config.has_base_url and not settings.base_url %}
-                        <div class="flex items-center gap-2 rounded-lg border border-surface-500 bg-surface-700/50 px-3 py-2 text-sm text-surface-200">
-                            {{ icon('lock-closed', 'w-4 h-4 text-surface-200 shrink-0') }}
-                            <span class="truncate">{{ api_config.base_url_display }}</span>
-                            <span class="text-xs text-surface-200 shrink-0">(from ENV)</span>
-                        </div>
-                        <div class="mt-2">
-                            {{ text_input("base_url", type="url", placeholder="Enter to override...") }}
-                        </div>
+                        {% if api_config.from_env %}
+                        <span class="block text-sm font-medium text-white mb-1.5">Base URL</span>
+                        {{ env_value("UNIFI_PROTECT_BASE_URL", api_config.base_url_display) }}
+                        <input type="hidden" name="base_url" value="{{ settings.base_url or '' }}">
                         {% else %}
+                        <label for="base_url" class="block text-sm font-medium text-white mb-1.5">Base URL</label>
                         {{ text_input("base_url", type="url", value=settings.base_url or '', placeholder="https://unifi.local/proxy/protect/integration/v1") }}
                         {% endif %}
                     </div>
 
                     <!-- API Key -->
                     <div>
-                        <label for="api_key" class="block text-sm font-medium text-white mb-1.5">API Key</label>
-                        {% if api_config.has_api_key and not has_saved_api_key %}
-                        <div class="flex items-center gap-2 rounded-lg border border-surface-500 bg-surface-700/50 px-3 py-2 text-sm text-surface-200">
-                            {{ icon('lock-closed', 'w-4 h-4 text-surface-200 shrink-0') }}
-                            <span>••••••••••••••••</span>
-                            <span class="text-xs text-surface-200 shrink-0">(from ENV)</span>
-                        </div>
-                        <div class="mt-2">
-                            {{ text_input("api_key", type="password", placeholder="Enter to override...", autocomplete="new-password") }}
-                        </div>
+                        {% if api_config.api_key_from_env %}
+                        <span class="block text-sm font-medium text-white mb-1.5">API Key</span>
+                        {{ env_value("UNIFI_PROTECT_API_KEY", "••••••••••••••••") }}
                         {% else %}
+                        <label for="api_key" class="block text-sm font-medium text-white mb-1.5">API Key</label>
                         {{ text_input("api_key", type="password", placeholder="Saved. Leave blank to keep it." if has_saved_api_key else "Enter API key...", autocomplete="new-password") }}
+                        {% endif %}
                         {% if has_saved_api_key %}
                         <div class="mt-2">
-                            {{ toggle_row("remove_api_key", "Remove saved API key") }}
+                            {{ toggle_row("remove_api_key", "Remove saved API key", description="Not in use while the environment sets one" if api_config.api_key_from_env else none) }}
                         </div>
-                        {% endif %}
                         {% endif %}
                     </div>
 
-                    <!-- Username (required for historical features — private API auth) -->
+                    <!-- Username (the private API: recordings and clips) -->
                     <div class="border-t border-surface-400/20 pt-4">
+                        {% if api_config.username_from_env %}
+                        <span class="block text-sm font-medium text-white mb-1.5">Username</span>
+                        {% else %}
                         <label for="username" class="block text-sm font-medium text-white mb-1.5">Username</label>
-                        <p class="text-xs text-surface-200 mb-2">Required for historical timelapse features. Use a local Protect user, not Ubiquiti SSO.</p>
-                        {% if api_config.username_from_env and not settings.username %}
-                        <div class="flex items-center gap-2 rounded-lg border border-surface-500 bg-surface-700/50 px-3 py-2 text-sm text-surface-200">
-                            {{ icon('lock-closed', 'w-4 h-4 text-surface-200 shrink-0') }}
-                            <span class="truncate">{{ api_config.username }}</span>
-                            <span class="text-xs text-surface-200 shrink-0">(from ENV)</span>
-                        </div>
-                        <div class="mt-2">
-                            {{ text_input("username", type="text", placeholder="Enter to override...") }}
-                        </div>
+                        {% endif %}
+                        <p class="text-xs text-surface-200 mb-2">Clips and timelapses made from recordings need this and the password. Use a local Protect user, not Ubiquiti SSO.</p>
+                        {% if api_config.username_from_env %}
+                        {{ env_value("UNIFI_PROTECT_USERNAME", api_config.username) }}
+                        <input type="hidden" name="username" value="{{ settings.username or '' }}">
                         {% else %}
                         {{ text_input("username", type="text", value=settings.username or '', placeholder="Enter Protect username...", autocomplete="off") }}
                         {% endif %}
@@ -143,23 +142,17 @@
 
                     <!-- Password -->
                     <div>
-                        <label for="password" class="block text-sm font-medium text-white mb-1.5">Password</label>
-                        {% if api_config.password_from_env and not has_saved_password %}
-                        <div class="flex items-center gap-2 rounded-lg border border-surface-500 bg-surface-700/50 px-3 py-2 text-sm text-surface-200">
-                            {{ icon('lock-closed', 'w-4 h-4 text-surface-200 shrink-0') }}
-                            <span>••••••••••••••••</span>
-                            <span class="text-xs text-surface-200 shrink-0">(from ENV)</span>
-                        </div>
-                        <div class="mt-2">
-                            {{ text_input("password", type="password", placeholder="Enter to override...", autocomplete="new-password") }}
-                        </div>
+                        {% if api_config.password_from_env %}
+                        <span class="block text-sm font-medium text-white mb-1.5">Password</span>
+                        {{ env_value("UNIFI_PROTECT_PASSWORD", "••••••••••••••••") }}
                         {% else %}
+                        <label for="password" class="block text-sm font-medium text-white mb-1.5">Password</label>
                         {{ text_input("password", type="password", placeholder="Saved. Leave blank to keep it." if has_saved_password else "Enter Protect password...", autocomplete="new-password") }}
+                        {% endif %}
                         {% if has_saved_password %}
                         <div class="mt-2">
-                            {{ toggle_row("remove_password", "Remove saved password") }}
+                            {{ toggle_row("remove_password", "Remove saved password", description="Not in use while the environment sets one" if api_config.password_from_env else none) }}
                         </div>
-                        {% endif %}
                         {% endif %}
                     </div>
 
@@ -177,10 +170,13 @@
 
                     <!-- SSL Verification -->
                     <div class="border-t border-surface-400/20 pt-4">
-                        {% call toggle_row("verify_ssl", "Verify SSL",
-                                           checked=(settings.verify_ssl or (settings.verify_ssl is none and api_config.verify_ssl))) %}
-                            Disable for self-signed certificates{% if settings.verify_ssl is none %} <span class="text-surface-200">(ENV: {{ 'enabled' if api_config.verify_ssl else 'disabled' }})</span>{% endif %}
-                        {% endcall %}
+                        {% if api_config.from_env %}
+                        <span class="block text-sm font-medium text-white mb-1.5">Verify SSL</span>
+                        {{ env_value("UNIFI_PROTECT_VERIFY_SSL", "On" if api_config.verify_ssl else "Off") }}
+                        {% if settings.verify_ssl %}<input type="hidden" name="verify_ssl" value="true">{% endif %}
+                        {% else %}
+                        {{ toggle_row("verify_ssl", "Verify SSL", description="Turn off for self-signed certificates", checked=settings.verify_ssl) }}
+                        {% endif %}
                     </div>
 
                     <!-- Camera Refresh -->

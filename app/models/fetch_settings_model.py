@@ -34,19 +34,19 @@ class FetchSettings(Base, TimestampMixin):
     )
 
     # ===========================================
-    # API Connection Settings (override env vars)
+    # API Connection Settings (an env var, when set, is used instead)
     # ===========================================
 
-    # UniFi Protect API key (null = use env var)
+    # UniFi Protect API key
     api_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
-    # UniFi Protect username (null = use env var) — required for private-API endpoints
+    # UniFi Protect username — required for private-API endpoints
     username: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
-    # UniFi Protect password (null = use env var) — required for private-API endpoints
+    # UniFi Protect password — required for private-API endpoints
     password: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
-    # UniFi Protect base URL (null = use env var)
+    # UniFi Protect base URL
     base_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     # SSL verification (default False for self-signed certs common with UniFi Protect)

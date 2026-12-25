@@ -121,10 +121,12 @@ Access via the **Capture Settings** button on the Cameras page. Configures globa
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | **Base URL**       | Your UniFi Protect API endpoint. Format: `https://[IP-or-hostname]/proxy/protect/integration/v1`. Find your IP in the UniFi Protect web interface. | —       |
 | **API Key**        | The API key you generated in UniFi Protect. Go to Control Plane → Integrations → Your API Keys to create one.                                      | —       |
+| **Username**       | A local Protect user, not a Ubiquiti SSO account. Needed for clips and for timelapses made from recordings.                                        | —       |
+| **Password**       | That user's password.                                                                                                                              | —       |
 | **Verify SSL**     | Enable to validate SSL certificates. **Disable** if using self-signed certificates (common with local UniFi installations).                        | Off     |
 | **Camera Refresh** | How often (in seconds) to check UniFi Protect for new or reconnected cameras. Lower values detect changes faster but increase API usage.           | 300s    |
 
-Shows **"Using ENV"** badge if credentials are set via environment variables. You can override ENV values by entering new values here.
+A value set by an environment variable always wins, so its field is shown as set by the environment and cannot be edited here. To change it, change the variable and run `docker compose up -d`; to manage it here instead, remove the variable and do the same. The **Using ENV** badge means the Base URL and the API key both come from the environment.
 
 A saved API key or password is never shown again. Leave the field blank to keep it, type a new value to replace it, or turn on **Remove saved API key** or **Remove saved password** to clear it.
 

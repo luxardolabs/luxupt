@@ -73,12 +73,23 @@ ______________________________________________________________________
 | `UNIFI_PROTECT_BASE_URL`   | API endpoint (e.g., `https://192.168.1.1/proxy/protect/integration/v1`) | —       |
 | `UNIFI_PROTECT_API_KEY`    | Your generated API key                                                  | —       |
 | `UNIFI_PROTECT_VERIFY_SSL` | Verify SSL certificates (`true` or `false`)                             | `false` |
-| `UNIFI_PROTECT_USERNAME`   | Local Protect user — **only** needed for historical timelapses          | —       |
+| `UNIFI_PROTECT_USERNAME`   | Local Protect user, needed for clips and historical timelapses          | —       |
 | `UNIFI_PROTECT_PASSWORD`   | That user's password                                                    | —       |
 
-The API key covers live capture. **Historical timelapses** — building a timelapse from the recordings already on your NVR — read Protect's recording stream, which the integration API key cannot reach, so they additionally need `UNIFI_PROTECT_USERNAME` / `UNIFI_PROTECT_PASSWORD`.
+The API key covers live capture. [Clips](clips.md) and **historical timelapses** (built from the recordings already on your NVR) read Protect's recordings, which the integration API key cannot reach, so they also need `UNIFI_PROTECT_USERNAME` and `UNIFI_PROTECT_PASSWORD`.
 
 That must be a **local Protect user**, not a Ubiquiti SSO account. Create one in the Protect UI with view access to the cameras you want; SSO credentials will not authenticate here.
+
+A value set here always wins over one saved in the app: **Capture Settings** shows it as set by the environment and offers no field for it. To manage a value in the app, remove its variable and run `docker compose up -d` (a plain restart keeps the old values).
+
+### A Password or Key Containing `$`
+
+Docker Compose reads `$` as the start of a variable name, so `pa$word` reaches LuxUPT as `pa`. How to write it depends on where it is:
+
+| Where                              | Write it as                                 |
+| ---------------------------------- | ------------------------------------------- |
+| `environment:` in the compose file | `pa$$word` (quotes do not help)             |
+| A file named by `env_file:`        | `'pa$word'` in single quotes, or `pa$$word` |
 
 Leave them unset if you only use live capture — the Scheduler will simply show the recordings-based source as unavailable, and tell you which setting is missing.
 

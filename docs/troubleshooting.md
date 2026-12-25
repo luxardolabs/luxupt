@@ -439,7 +439,7 @@ ______________________________________________________________________
 
 ### Login Returns to the Login Page
 
-**Symptom:** You enter the correct username and password and land back on the login page with no error.
+**Symptom:** You enter the correct username and password and land back on the login page. The page says it is open over plain HTTP.
 
 **Cause:** You are on plain HTTP. LuxUPT requires HTTPS, and browsers drop the secure session cookie on an HTTP connection.
 
