@@ -755,7 +755,7 @@ Click the edit icon next to any user to modify:
 - Change username
 - Change another user's password. Your own password is changed at `/account/password`, which asks for the current one
 - Make someone an administrator, or stop them being one
-- Setting a password or making someone an administrator asks for your own password, so someone who finds your browser signed in can't give themselves an account. Five wrong tries lock it for up to 15 minutes. See [Locked Out of the Password Change Page](troubleshooting.md#locked-out-of-the-password-change-page)
+- Setting a password or making someone an administrator asks for your own password, so a borrowed or copied session can't give itself an account without it. A browser that has your password saved may fill it in, so lock a computer you share. Five wrong tries lock it for up to 15 minutes. See [Locked Out of the Password Change Page](troubleshooting.md#locked-out-of-the-password-change-page)
 - Changes take effect immediately
 
 #### Delete User

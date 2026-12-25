@@ -14,6 +14,7 @@ from app.services.core.admin_bootstrap_core_service import (
 )
 from app.services.core.user_core_service import UserCoreService
 from app.services.views._system_tabs import system_tabs
+from app.utils.password_hash import can_hash
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,8 @@ class UsersViewService:
             errors.append("Passwords do not match")
         elif len(password) < MIN_PASSWORD_LENGTH:
             errors.append(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+        elif not can_hash(password):
+            errors.append("Password holds a character that cannot be stored")
 
         if errors:
             logger.debug(
@@ -167,6 +170,8 @@ class UsersViewService:
             errors.append("Passwords do not match")
         elif password and len(password) < MIN_PASSWORD_LENGTH:
             errors.append(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+        elif not can_hash(password):
+            errors.append("Password holds a character that cannot be stored")
 
         return errors
 

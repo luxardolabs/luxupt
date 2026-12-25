@@ -145,7 +145,8 @@ window.CaptureStats.initChart = function(el, data, options) {
                     var shown = cameras.slice(0, 6);
                     html += '<div style="margin-left: 14px; font-size: 11px; color: #94a3b8;">';
                     shown.forEach(function(cam) {
-                        var camName = cam[0].replace(/_/g, ' ');
+                        // The tooltip is markup, and this name is the console's own text
+                        var camName = echarts.format.encodeHTML(cam[0].replace(/_/g, ' '));
                         var camVal = cam[1] !== null && cam[1] !== undefined ? cam[1].toFixed(1) + unit : 'N/A';
                         html += '<div>' + camName + ': ' + camVal + '</div>';
                     });

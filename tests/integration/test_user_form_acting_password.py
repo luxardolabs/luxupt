@@ -19,6 +19,7 @@ from app.web.rate_limit import limiter
 PASSWORD = "a-long-enough-password"
 NEW_PASSWORD = "another-long-password-2"
 WRONG = "not-it-at-all-123"
+VIEWER_PASSWORD = "the-viewers-own-password"
 SET_PASSWORD = {"password": NEW_PASSWORD, "confirm_password": NEW_PASSWORD}
 
 
@@ -37,7 +38,7 @@ async def admin(client: AsyncClient, db: AsyncSession) -> User:
 @pytest.fixture
 async def viewer(admin: User, db: AsyncSession) -> User:
     return await user_crud.create_user(
-        db, username="viewer", password=PASSWORD, is_admin=False
+        db, username="viewer", password=VIEWER_PASSWORD, is_admin=False
     )
 
 
@@ -58,10 +59,12 @@ async def _guess_five_times(client: AsyncClient) -> None:
         (PASSWORD, 200, "created successfully"),
     ],
 )
+@pytest.mark.parametrize("role", [{}, {"is_admin": "true"}])
 async def test_adding_a_user_asks_for_your_own_password(
     client: AsyncClient,
     db: AsyncSession,
     admin: User,
+    role: dict[str, str],
     current_password: str,
     status: int,
     says: str,
@@ -71,6 +74,7 @@ async def test_adding_a_user_asks_for_your_own_password(
         data={
             "username": "extra",
             **SET_PASSWORD,
+            **role,
             "current_password": current_password,
         },
     )
@@ -83,7 +87,8 @@ async def test_adding_a_user_asks_for_your_own_password(
 
 @pytest.mark.parametrize("change", [SET_PASSWORD, {"is_admin": "true"}])
 @pytest.mark.parametrize(
-    ("current_password", "status"), [("", 400), (WRONG, 403), (PASSWORD, 200)]
+    ("current_password", "status"),
+    [("", 400), (WRONG, 403), (VIEWER_PASSWORD, 403), (PASSWORD, 200)],
 )
 async def test_giving_a_user_access_asks_for_your_own_password(
     client: AsyncClient,
@@ -199,14 +204,36 @@ async def test_guesses_sent_together_get_five_comparisons(
     assert (codes.count(403), codes.count(429)) == (5, 7)
 
 
-async def test_text_utf8_cannot_hold_is_a_wrong_password(
-    client: AsyncClient, admin: User
+SURROGATE = b"+2AA-aaaaaaaaaaaa"  # UTF-7 for a lone surrogate, then ASCII
+
+
+@pytest.mark.parametrize(
+    ("changed", "status", "says"),
+    [
+        ({"current_password": SURROGATE}, 403, "Your own password is not correct"),
+        (
+            {"password": SURROGATE, "confirm_password": SURROGATE},
+            400,
+            "cannot be stored",
+        ),
+    ],
+)
+@pytest.mark.parametrize("edit", [False, True])
+async def test_text_utf8_cannot_hold_is_refused(
+    client: AsyncClient,
+    viewer: User,
+    changed: dict[str, bytes],
+    status: int,
+    says: str,
+    *,
+    edit: bool,
 ) -> None:
     fields = {
-        "username": b"extra",
+        "username": b"viewer" if edit else b"extra",
         "password": NEW_PASSWORD.encode(),
         "confirm_password": NEW_PASSWORD.encode(),
-        "current_password": b"+2AA-aaaaaaaaaaaa",  # UTF-7 for a lone surrogate, then ASCII
+        "current_password": PASSWORD.encode(),
+        **changed,
     }
     body = b"".join(
         b'--b\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
@@ -215,12 +242,13 @@ async def test_text_utf8_cannot_hold_is_a_wrong_password(
     )
 
     resp = await client.post(
-        "/system/users",
+        f"/system/users/{viewer.id}" if edit else "/system/users",
         content=body + b"--b--\r\n",
         headers={"Content-Type": "multipart/form-data; boundary=b; charset=utf-7"},
     )
 
-    assert resp.status_code == 403
+    assert resp.status_code == status
+    assert says in resp.text
 
 
 async def test_the_right_password_clears_the_count(

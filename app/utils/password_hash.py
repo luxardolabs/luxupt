@@ -29,6 +29,16 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 _hasher = PasswordHasher()
 
 
+def can_hash(password: str) -> bool:
+    """Whether UTF-8 can hold this password. A form in another charset can carry a lone surrogate,
+    which it cannot."""
+    try:
+        password.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def hash_password(password: str) -> str:
     """Hash a password with Argon2id."""
     return _hasher.hash(password)
@@ -39,8 +49,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
     Returns False rather than raising on a wrong password OR an unreadable stored hash: the
     caller is an auth path whose only correct answer is "no". A malformed hash must not
-    become a 500 on the login route. Nor must text UTF-8 cannot hold (a lone surrogate, which a
-    form in another charset can carry): no stored hash was made from it.
+    become a 500 on the login route. Nor must text `can_hash` refuses: no stored hash was made
+    from it.
     """
     try:
         return _hasher.verify(hashed_password, plain_password)
