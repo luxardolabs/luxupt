@@ -382,12 +382,12 @@ class ClipCoreService:
         if clip_retention_days == 0:
             return 0
         now = datetime.now(UTC)
-        expired = await clip_crud.count_expired(
+        expired = await clip_crud.count_ended_before(
             self.db, now - timedelta(days=clip_retention_days)
         )
         present = await self.get_clip_retention_days()
         if present:
-            expired -= await clip_crud.count_expired(
+            expired -= await clip_crud.count_ended_before(
                 self.db, now - timedelta(days=present)
             )
         return max(0, expired)

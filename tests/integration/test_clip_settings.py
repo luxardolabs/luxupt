@@ -139,12 +139,12 @@ async def test_a_shorter_time_deletes_nothing_until_that_very_number_is_agreed(
         await _clip(db, folder, age)
     # Already past the present limit: the new one is not what deletes it
     await _clip(db, folder, 100)
-    # Never deleted by age while it is being saved
+    # Being saved now, and past the new limit as soon as it is
     await _clip(db, folder, 60, ClipStatus.EXPORTING)
 
     asked = await auth_client.post(URL, data={"clip_retention_days": "30"})
     assert asked.status_code == 409
-    assert "deletes 2 clips you have now" in re.sub(r"\s+", " ", asked.text)
+    assert "deletes 3 clips you have now" in re.sub(r"\s+", " ", asked.text)
     assert re.search(r'name="confirmed_days"\s+value="30"', asked.text)
     assert await _stored(db) is None
 

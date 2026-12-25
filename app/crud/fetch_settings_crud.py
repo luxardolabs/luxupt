@@ -66,10 +66,10 @@ class CRUDFetchSettings:
 
     async def get_clip_retention_days(self, db: AsyncSession) -> int:
         """Days a saved clip is kept: the saved setting, else CLIP_RETENTION_DAYS. 0 keeps every
-        clip. Held to a century, which a date can still go back."""
+        clip. Held to what a date can go back, and never below 0, which would delete new clips."""
         stored = (await self.get_settings(db)).clip_retention_days
         days = config.CLIP_RETENTION_DAYS if stored is None else stored
-        return min(days, config.MAX_CLIP_RETENTION_DAYS)
+        return max(0, min(days, config.MAX_CLIP_RETENTION_DAYS))
 
     async def is_enabled(self, db: AsyncSession) -> bool:
         """Check if fetch is enabled."""
