@@ -127,6 +127,8 @@ class BackupCoreService:
         """Synchronous SQLite backup using the backup API."""
         # Under another name until it is whole: a part of one would count as a backup to keep
         part = Path(f"{dest_path}.part")
+        for left in part.parent.glob("timelapse_*.db.part*"):
+            left.unlink(missing_ok=True)  # by a backup that was killed
         try:
             with (
                 closing(sqlite3.connect(source_path)) as source,
