@@ -123,7 +123,7 @@ class BackupCoreService:
                     "size_mb": round(size / 1024 / 1024, 2),
                 },
             )
-            await self._prune_backups(settings.backup_dir, settings.retention)
+            await self._prune_to_setting(settings.backup_dir)
         except Exception as e:
             logger.exception(
                 "Database backup failed", extra={"error_type": type(e).__name__}
@@ -192,19 +192,26 @@ class BackupCoreService:
                     exc_info=True,
                 )
 
-    async def _prune_backups(self, backup_dir: str, retention: int) -> None:
-        """Delete old backups beyond the retention limit; 0 (the schedule is off) keeps them all.
+    async def _prune_to_setting(self, backup_dir: str) -> None:
+        """Delete the backups beyond the number to keep, as it is stored now.
 
-        A backup is good whether or not the old ones could be deleted, so a failure is only logged.
+        A backup takes a while, and a save meanwhile that keeps more must not lose the older ones.
+        With the schedule off nothing is deleted. The new backup is good either way, so a failure
+        here is only logged.
         """
-        if retention <= 0:
-            return
         try:
-            await asyncio.to_thread(self._prune_backups_sync, backup_dir, retention)
-        except OSError as e:
+            async with get_db_context(read_only=True) as session:
+                settings = await backup_settings_crud.get_settings(session)
+            if settings.enabled:
+                await self._prune_backups(backup_dir, settings.retention)
+        except Exception as e:
             logger.exception(
                 "Could not delete old backups", extra={"error_type": type(e).__name__}
             )
+
+    async def _prune_backups(self, backup_dir: str, retention: int) -> None:
+        """Delete old backups beyond retention limit."""
+        await asyncio.to_thread(self._prune_backups_sync, backup_dir, retention)
 
     def start_backup(self) -> BackupRunRead:
         """Start a backup, unless one is already running, and return at once."""
