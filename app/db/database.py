@@ -209,6 +209,12 @@ class DatabaseNotMigratedError(RuntimeError):
         )
 
 
+def is_a_known_revision(revision: str) -> bool:
+    """Whether this build has the migration a database is at, and so can upgrade it."""
+    script = ScriptDirectory(str(Path(__file__).parent / "migrations"))
+    return revision in {r.revision for r in script.walk_revisions()}
+
+
 def _check_revision(found: str | None) -> None:
     """Refuse a database this build's migrations have not reached.
 
@@ -218,7 +224,7 @@ def _check_revision(found: str | None) -> None:
     script = ScriptDirectory(str(migrations))
     if found == script.get_current_head():
         return
-    if found is None or found in {r.revision for r in script.walk_revisions()}:
+    if found is None or is_a_known_revision(found):
         raise DatabaseNotMigratedError(found)
     logger.warning(
         "The database was migrated by a newer version", extra={"revision": found}

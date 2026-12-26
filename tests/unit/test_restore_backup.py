@@ -1,0 +1,209 @@
+"""`restore` puts a backup in the database's place, or leaves everything as it was."""
+
+import fcntl
+import shutil
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+import app.cli.commands as cli
+import app.main as cli_main
+from app.db import restore
+from app.db.restore import RestoreRefusedError, restore_database
+
+# The files here are the test's own, opened as a restore opens them
+pytestmark = pytest.mark.usefixtures("real_commits")
+
+HEAD = "e5c9b2d7a814"
+OLDER = "e1b6d4f7a902"
+
+
+def _database(path: Path, mark: str, revision: str = HEAD) -> Path:
+    """A database with what a restore reads of LuxUPT's, and a mark to know it by."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(
+            "PRAGMA journal_mode = WAL;"
+            "CREATE TABLE alembic_version (version_num);"
+            "CREATE TABLE captures (id); CREATE TABLE timelapses (id);"
+            "CREATE TABLE jobs (status, error, pid, completed_at);"
+            "CREATE TABLE marks (mark);"
+        )
+        db.execute("INSERT INTO alembic_version VALUES (?)", (revision,))
+        db.execute("INSERT INTO marks VALUES (?)", (mark,))
+        db.commit()
+    return path
+
+
+def _read(path: Path, sql: str = "SELECT mark FROM marks") -> list[tuple[str, ...]]:
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute(sql).fetchall()
+
+
+@pytest.fixture
+def live(tmp_path: Path) -> Path:
+    return _database(tmp_path / "timelapse.db", "live")
+
+
+def _restore(backup: Path, live: Path) -> Path | None:
+    return restore_database(backup, live, live.with_name("nightly.lock"))
+
+
+def _left(live: Path) -> set[str]:
+    return {p.name for p in live.parent.iterdir() if p.is_file()} - {"nightly.lock"}
+
+
+@pytest.mark.parametrize("revision", [HEAD, OLDER])
+def test_the_backup_takes_the_place_and_the_database_is_kept(
+    live: Path, revision: str
+) -> None:
+    backup = _database(live.parent / "backups" / "b.db", "backup", revision)
+    kept = _restore(backup, live)
+    assert kept
+    assert _read(live) == [("backup",)]
+    assert _read(kept) == [("live",)]
+    assert _read(backup) == [("backup",)]
+
+
+def test_a_second_restore_keeps_the_first_database_and_either_undoes(
+    live: Path,
+) -> None:
+    first = _restore(_database(live.parent / "backups" / "b1.db", "b1"), live)
+    _restore(_database(live.parent / "backups" / "b2.db", "b2"), live)
+    assert first
+    assert _read(live) == [("b2",)]
+    assert _read(first) == [("live",)]
+    _restore(first, live)
+    assert _read(live) == [("live",)]
+
+
+def test_what_a_killed_luxupt_left_in_the_log_is_kept_with_it(live: Path) -> None:
+    writer = sqlite3.connect(live)
+    writer.execute("UPDATE marks SET mark = 'only in the log'")
+    writer.commit()
+    folder = live.parent / "killed"
+    folder.mkdir()
+    for name in ("timelapse.db", "timelapse.db-wal"):
+        shutil.copy(live.with_name(name), folder / name)
+    writer.close()
+
+    killed = folder / "timelapse.db"
+    kept = _restore(_database(live.parent / "backups" / "b.db", "backup"), killed)
+
+    assert kept
+    assert _read(killed) == [("backup",)]
+    assert _read(kept) == [("only in the log",)]
+
+
+def test_live_jobs_of_the_backup_are_ended(live: Path) -> None:
+    """At its start LuxUPT removes the unrecorded video of a job it finds live."""
+    backup = _database(live.parent / "backups" / "b.db", "backup")
+    with closing(sqlite3.connect(backup)) as db:
+        db.executemany(
+            "INSERT INTO jobs (status, pid) VALUES (?, 7)",
+            [("running",), ("pending",), ("completed",)],
+        )
+        db.commit()
+    _restore(backup, live)
+    rows = _read(live, "SELECT status, pid, error IS NULL FROM jobs ORDER BY rowid")
+    assert rows == [("failed", None, 0), ("failed", None, 0), ("completed", 7, 1)]
+
+
+def _cut_short(path: Path) -> Path:
+    whole = path.read_bytes()
+    path.write_bytes(whole[: len(whole) // 2])
+    return path
+
+
+def _other_program(path: Path) -> Path:
+    path.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE other (id)")
+    return path
+
+
+def _text(path: Path) -> Path:
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("not a database, but long enough to be read as one" * 100)
+    return path
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda path: path,
+        lambda path: _cut_short(_database(path, "backup")),
+        _other_program,
+        _text,
+        lambda path: _database(path, "backup", "fffffffffff0"),
+        lambda path: path.parent.parent / "timelapse.db",
+    ],
+    ids=["missing", "cut-short", "another", "text", "newer", "itself"],
+)
+def test_an_unusable_backup_changes_nothing(live: Path, make: object) -> None:
+    assert callable(make)
+    with pytest.raises(RestoreRefusedError):
+        _restore(make(live.parent / "backups" / "b.db"), live)
+    assert _read(live) == [("live",)]
+    assert _left(live) == {"timelapse.db"}
+
+
+def test_a_full_disk_changes_nothing(
+    live: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(_copy: sqlite3.Connection) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(restore, "_end_live_jobs", full)
+    with pytest.raises(RestoreRefusedError, match="disk is full"):
+        _restore(_database(live.parent / "backups" / "b.db", "backup"), live)
+    assert _read(live) == [("live",)]
+    assert _left(live) == {"timelapse.db"}
+
+
+def test_a_running_luxupt_is_not_restored_under(live: Path) -> None:
+    backup = _database(live.parent / "backups" / "b.db", "backup")
+    with live.with_name("nightly.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(RestoreRefusedError, match="Stop it first"):
+            _restore(backup, live)
+    assert _read(live) == [("live",)]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        ([], 2),
+        (["--backup"], 2),
+        (["output/b.db"], 2),
+        (["--backup", ""], 2),
+        (["--backup", "missing.db"], 1),
+        (["--backup=missing.db"], 1),
+    ],
+)
+async def test_the_command_says_when_it_did_nothing(
+    live: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str], code: int
+) -> None:
+    monkeypatch.setattr(cli, "DATABASE_PATH", live)
+    monkeypatch.setattr(cli.sys, "argv", ["app.main", "restore", *arguments])
+    monkeypatch.setattr(cli_main, "configure_logging", lambda **_kw: None)
+    with pytest.raises(SystemExit) as exited:
+        await cli_main.main()
+    assert exited.value.code == code
+    assert _read(live) == [("live",)]
+
+
+async def test_the_command_restores_and_names_the_kept_file(
+    live: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backup = _database(live.parent / "backups" / "b.db", "backup")
+    monkeypatch.setattr(cli, "DATABASE_PATH", live)
+    monkeypatch.setattr(
+        cli.sys, "argv", ["app.main", "restore", "--backup", str(backup)]
+    )
+    monkeypatch.setattr(cli_main, "configure_logging", lambda **_kw: None)
+    await cli_main.main()
+    assert "timelapse_replaced_" in capsys.readouterr().out
+    assert _read(live) == [("backup",)]

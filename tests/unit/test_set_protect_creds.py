@@ -1,6 +1,13 @@
 """`set-protect-creds` takes the password where no other program or user can read it."""
 
+import fcntl
 import io
+import os
+import pty
+import select
+import subprocess
+import sys
+import termios
 
 import pytest
 
@@ -59,7 +66,11 @@ async def test_the_argument_still_works(
 
 @pytest.mark.parametrize(
     "arguments",
-    [(), ("--username",), ("--username", "admin")],
+    [
+        (),
+        ("--username",),
+        ("--username", "admin"),
+    ],
     ids=["nothing", "no-value", "empty-password"],
 )
 async def test_an_unusable_call_exits_2(
@@ -72,3 +83,43 @@ async def test_an_unusable_call_exits_2(
         await cli_main.main()
     assert exited.value.code == 2
     assert stored == []
+
+
+async def test_a_flag_is_never_taken_for_the_username(
+    monkeypatch: pytest.MonkeyPatch, stored: list[tuple[str, str]]
+) -> None:
+    _run_with(monkeypatch, io.StringIO("piped\n"), "--username", "--password", "given")
+    with pytest.raises(SystemExit) as exited:
+        await cli_main.main()
+    assert exited.value.code == 2
+    assert stored == []
+
+
+def test_ctrl_c_at_the_prompt_ends_the_command_at_once() -> None:
+    """Without waiting for Enter, and not as if it had stored something."""
+    main_end, terminal = pty.openpty()
+    program = (
+        "import sys, asyncio, app.main as m\n"
+        "m.configure_logging = lambda **_: None\n"
+        "sys.argv = ['app.main', 'set-protect-creds', '--username', 'admin']\n"
+        "asyncio.run(m.main())\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", program],
+        stdin=terminal,
+        stdout=terminal,
+        stderr=terminal,
+        start_new_session=True,
+        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+    ) as command:
+        os.close(terminal)
+        said = b""
+        while b"Protect password:" not in said:
+            assert select.select([main_end], [], [], 30)[0], said
+            said += os.read(main_end, 1024)
+        os.write(main_end, b"\x03")
+        try:
+            assert command.wait(10) == 130
+        finally:
+            command.kill()
+            os.close(main_end)

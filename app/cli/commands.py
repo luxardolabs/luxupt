@@ -5,6 +5,7 @@
 import asyncio
 import getpass
 import logging
+import signal
 import sys
 import tempfile
 from datetime import UTC, date, datetime
@@ -18,13 +19,14 @@ from app.clients.camera_manager import (
     ProtectApiUnavailableError,
 )
 from app.core.startup import print_banner, print_configuration
-from app.db.database import get_db_context, init_db
+from app.db.database import DATABASE_PATH, get_db_context, init_db
+from app.db.restore import RestoreRefusedError, restore_database
 from app.schemas.retention_schema import PruneCounts
 from app.services.core.settings_core_service import SettingsCoreService
 from app.utils.timezones import business_day
 from app.web.main import start_web_server
 from app.workers.fetch_service import FetchService
-from app.workers.nightly_timelapse_service import NightlyTimelapseService
+from app.workers.nightly_timelapse_service import LOCK_FILE, NightlyTimelapseService
 from app.workers.retention_service import (
     PruneRefusedError,
     count_older,
@@ -193,7 +195,7 @@ async def set_protect_creds(username: str, password: str) -> None:
         )
     logger.info(
         "Stored Protect credentials in fetch_settings",
-        extra={"username": username, "password_len": len(password)},
+        extra={"username": username},
     )
 
 
@@ -282,6 +284,24 @@ async def _run_prune(argv: list[str]) -> None:
         sys.exit(1)
 
 
+def _restore(argv: list[str]) -> None:
+    """Put a backup in the database's place. A wrong flag exits 2, a refusal 1."""
+    flags = argv if len(argv) != 1 else argv[0].split("=", 1)
+    if len(flags) != 2 or flags[0] != "--backup" or not flags[1]:
+        sys.stderr.write("Usage: restore --backup output/backups/timelapse_….db\n")
+        sys.exit(2)
+    try:
+        kept = restore_database(
+            Path(flags[1]), DATABASE_PATH, DATABASE_PATH.with_name(LOCK_FILE)
+        )
+    except RestoreRefusedError as e:
+        sys.stderr.write(f"Nothing was restored: {e}\n")
+        sys.exit(1)
+    sys.stdout.write(f"Restored {flags[1]}\n")
+    if kept:
+        sys.stdout.write(f"The database it replaced is kept as {kept}\n")
+
+
 def _parse_kv_args(argv: list[str]) -> dict[str, str]:
     """Parse --key=value or --key value pairs from argv. Stops at first non-flag."""
     out: dict[str, str] = {}
@@ -297,7 +317,7 @@ def _parse_kv_args(argv: list[str]) -> dict[str, str]:
             i += 1
         else:
             key = arg[2:]
-            if i + 1 >= len(argv):
+            if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
                 raise ValueError(f"flag --{key} expects a value")
             out[key] = argv[i + 1]
             i += 2
@@ -307,10 +327,19 @@ def _parse_kv_args(argv: list[str]) -> dict[str, str]:
 def _read_password() -> str:
     """The Protect password, typed unseen, or the first line of what is piped in.
 
-    An argument would stay in the shell's history and show in the machine's process list.
+    An argument would stay in the shell's history and show in the machine's process list. Ctrl-C
+    ends the command at once: asyncio's own handler would wait for Enter.
     """
     if sys.stdin.isatty():
-        return getpass.getpass("Protect password: ")
+        before = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            return getpass.getpass("Protect password: ")
+        except KeyboardInterrupt:
+            sys.stderr.write("\nNothing was stored\n")
+            sys.exit(130)
+        finally:
+            signal.signal(signal.SIGINT, before)
+    sys.stderr.write("Reading the Protect password from standard input\n")
     return sys.stdin.readline().rstrip("\r\n")
 
 
@@ -329,6 +358,7 @@ def show_help() -> None:
                 "web": "Run only the web interface (dev)",
                 "set-protect-creds": "Store the Protect login (--username X). It asks for the password, or reads it from a pipe",
                 "prune": "Remove old captures and activity log entries (--before YYYY-MM-DD [--only captures|activities] [--apply yes])",
+                "restore": "Put a backup in the database's place, with LuxUPT stopped (--backup FILE)",
                 "help": "Show this help message",
             },
         },
@@ -387,7 +417,7 @@ async def handle_cli_command(command: str) -> bool:
         username = kv.get("username")
         password = kv.get("password")
         if username and not password:
-            password = await asyncio.to_thread(_read_password)
+            password = _read_password()
         if not username or not password:
             logger.error(
                 "set-protect-creds needs --username and a password",
@@ -401,6 +431,10 @@ async def handle_cli_command(command: str) -> bool:
 
     elif command == "prune":
         await _run_prune(sys.argv[2:])
+        return True
+
+    elif command == "restore":
+        _restore(sys.argv[2:])
         return True
 
     elif command in ["help", "-h", "--help"]:
