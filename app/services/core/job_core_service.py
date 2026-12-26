@@ -5,6 +5,7 @@ import logging
 import os
 import signal
 import subprocess
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import config
 from app.crud import job_crud, scheduler_settings_crud, timelapse_crud
 from app.db.database import get_db_context
-from app.models.enum_model import HistoricalFailure, JobType
+from app.models.enum_model import HistoricalFailure, JobStatus, JobType
 from app.models.job_model import Job
 from app.schemas.job_schema import JobRead
 from app.services.core.historical_fetch_core_service import (
@@ -486,8 +487,21 @@ class JobProcessor:
                 )
 
                 # Two jobs for one day's video share its files: a cancelled job that is still ending
-                # must be gone before the job that replaces it encodes.
-                async with self._video_lock(camera, interval, date_str):
+                # must be gone before the job that replaces it encodes. A combined video's files
+                # carry its job's id, so it waits for none.
+                async with (
+                    nullcontext()
+                    if job_obj.job_type == JobType.HISTORICAL_COMBINED
+                    else self._video_lock(camera, interval, date_str)
+                ):
+                    async with get_db_context(read_only=True) as db:
+                        current = await job_crud.get_by_job_id(db, job_id)
+                    if current is None or current.status != JobStatus.RUNNING:
+                        logger.info(
+                            "Job ended before its encode", extra={"job_id": job_id}
+                        )
+                        return
+
                     if job_obj.job_type == "historical_combined":
                         # Multi-day combined assembly — globs across the date range
                         success = (
@@ -642,11 +656,12 @@ class JobProcessor:
                     "Output file failed decode validation; failing job",
                     extra={"job_id": job_id, "output": str(checked_path)},
                 )
-                # Delete the corrupt file and any partial thumbnail. Best-effort: a failure
-                # here must not mask the decode failure being reported, but it is logged --
-                # a leftover corrupt file is worth knowing about.
+                # Delete a corrupt new encode. A video that was already there stays with its
+                # record: a slow disk fails this check too. Best-effort: a failure here must not
+                # mask the decode failure being reported, but it is logged -- a leftover corrupt
+                # file is worth knowing about.
                 try:
-                    await async_fs.path_unlink(checked_path, missing_ok=True)
+                    await timelapse_service.discard()
                 except OSError as unlink_error:
                     logger.warning(
                         "Could not delete corrupt output file",
@@ -660,7 +675,9 @@ class JobProcessor:
                     await job_crud.fail_job(
                         db,
                         job_id,
-                        error="Output file is corrupted (decode validation failed). The file has been deleted.",
+                        error="Output file is corrupted (decode validation failed). The file has been deleted."
+                        if encoded
+                        else "The day's existing video could not be read to its end. It was left as it is.",
                     )
                     await db.commit()
                 return False
@@ -697,6 +714,10 @@ class JobProcessor:
                 ):
                     # The video there was is kept, and so is its record
                     return True
+                if not encoded and not await async_fs.path_exists(output_path):
+                    raise RuntimeError(
+                        "The day's video was deleted while the job was checking it"
+                    )
                 await timelapse_crud.delete_day_video(
                     db,
                     camera_safe_name=camera_safe_name,

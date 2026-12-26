@@ -309,6 +309,7 @@ class TimelapseService:
             job_id=job_id,
         )
         if success:
+            await self._refuse_if_images_went(image_files, partial_path)
             self._unpublished = (partial_path, output_path)
 
         if success and not keep_images:
@@ -328,6 +329,30 @@ class TimelapseService:
                 )
 
         return success
+
+    async def _refuse_if_images_went(
+        self, image_files: list[Path], partial_path: Path
+    ) -> None:
+        """Raise when an image was deleted during the encode, by another job or by its age.
+
+        ffmpeg ends its input at the first missing file and reports success, so the video would be
+        short, and every listed image would then be deleted as if the video had it.
+        """
+
+        def count_missing() -> int:
+            present: set[Path] = set()
+            for folder in {path.parent for path in image_files}:
+                if folder.is_dir():
+                    present.update(folder.iterdir())
+            return len(set(image_files) - present)
+
+        missing = await asyncio.to_thread(count_missing)
+        if missing:
+            await async_fs.path_unlink(partial_path, missing_ok=True)
+            raise RuntimeError(
+                f"{missing} of {len(image_files)} images were deleted while the video was being "
+                "made, so it was not kept. The other images are still there."
+            )
 
     @staticmethod
     def _delete_ranges(
@@ -835,6 +860,7 @@ class TimelapseService:
             frame_files=all_frames,
         )
         if success:
+            await self._refuse_if_images_went(all_frames, partial_path)
             self._unpublished = (partial_path, output_path)
 
         if success and not keep_images:

@@ -667,7 +667,10 @@ class CaptureStats {
 		if (period) params.set('period', period);
 		params.set('offset', '0');  // Always reset to current when changing filters
 
-		const url = document.getElementById('capture-stats-content').dataset.url + '?' + params.toString();
+		const content = document.getElementById('capture-stats-content');
+		// The panel's own first load must not land over the filter chosen since
+		htmx.trigger(content, 'htmx:abort');
+		const url = content.dataset.url + '?' + params.toString();
 		htmx.ajax('GET', url, {target: '#capture-stats-content', swap: 'innerHTML', replaces: 'capture-stats'});
 	}
 }
