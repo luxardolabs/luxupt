@@ -86,25 +86,6 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
         result = await db.execute(query)
         return result.scalar() or 0
 
-    async def get_by_camera_date_interval(
-        self,
-        db: AsyncSession,
-        *,
-        camera_id: str,
-        timelapse_date: date,
-        interval: int,
-    ) -> Timelapse | None:
-        """Get one day's timelapse by camera, date, and interval; never a combined range's."""
-        result = await db.execute(
-            select(Timelapse).where(
-                Timelapse.camera_id == camera_id,
-                Timelapse.timelapse_date == timelapse_date,
-                Timelapse.interval == interval,
-                Timelapse.end_date.is_(None),
-            )
-        )
-        return result.scalar_one_or_none()
-
     async def get_day_videos(
         self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
     ) -> list[Timelapse]:
@@ -124,20 +105,6 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
         """Delete these records; their files stay."""
         await db.execute(delete(Timelapse).where(Timelapse.id.in_(ids)))
 
-    async def get_latest_by_camera(
-        self,
-        db: AsyncSession,
-        camera_id: str,
-    ) -> Timelapse | None:
-        """Get the latest completed timelapse for a camera."""
-        result = await db.execute(
-            select(Timelapse)
-            .where(Timelapse.camera_id == camera_id, Timelapse.status == "completed")
-            .order_by(Timelapse.timelapse_date.desc())
-            .limit(1)
-        )
-        return result.scalar_one_or_none()
-
     async def get_available_dates(
         self,
         db: AsyncSession,
@@ -155,25 +122,6 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
 
         query = query.order_by(Timelapse.timelapse_date.desc())
         # unbounded-reads: DISTINCT: one row per day with a video, 365 a year (added 2026-12-26)
-        result = await db.execute(query)
-        return [row[0] for row in result.fetchall()]
-
-    async def get_available_cameras(
-        self,
-        db: AsyncSession,
-        *,
-        status: str | None = None,
-    ) -> list[str]:
-        """Get list of cameras with timelapses."""
-        query = select(Timelapse.camera_id).distinct()
-
-        # Filter out empty/null camera_ids (legacy data)
-        query = query.where(Timelapse.camera_id.isnot(None), Timelapse.camera_id != "")
-
-        if status:
-            query = query.where(Timelapse.status == status)
-
-        query = query.order_by(Timelapse.camera_id)
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
 

@@ -139,14 +139,6 @@ class JobCoreService:
         """Get all active (pending or running) jobs."""
         return [JobRead.model_validate(j) for j in await job_crud.get_active(self.db)]
 
-    async def get_pending(self) -> list[Job]:
-        """Get all pending jobs."""
-        return await job_crud.get_pending(self.db)
-
-    async def get_running(self) -> list[Job]:
-        """Get all running jobs."""
-        return await job_crud.get_running(self.db)
-
     async def get_completed(
         self, limit: int = config.DEFAULT_PAGE_SIZE
     ) -> list[JobRead]:

@@ -321,7 +321,7 @@ async def test_an_admin_demoted_while_watching_gets_a_message_in_the_panel(
 ) -> None:
     await admin.post(START)
     async with durable_db() as db:
-        user = await user_crud.get_by_username(db, "backup-admin")
+        user = await user_crud.get_by_login(db, "backup-admin")
         assert user is not None
         user.is_admin = False
         await db.commit()

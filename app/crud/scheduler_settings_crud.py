@@ -82,20 +82,5 @@ class CRUDSchedulerSettings:
         db.add(settings)
         await db.flush()
 
-    async def get_enabled_cameras(self, db: AsyncSession) -> list[str] | None:
-        """Get list of enabled cameras, or None for all."""
-        settings = await self.get_settings(db)
-        return settings.enabled_cameras
-
-    async def get_enabled_intervals(self, db: AsyncSession) -> list[int] | None:
-        """Get list of enabled intervals, or None for all."""
-        settings = await self.get_settings(db)
-        return settings.enabled_intervals
-
-    async def is_enabled(self, db: AsyncSession) -> bool:
-        """Check if scheduler is enabled."""
-        settings = await self.get_settings(db)
-        return settings.enabled
-
 
 scheduler_settings_crud = CRUDSchedulerSettings()

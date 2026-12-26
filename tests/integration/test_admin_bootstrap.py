@@ -44,7 +44,7 @@ def _token_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 async def _user(db: AsyncSession, username: str) -> User | None:
-    return await user_crud.get_by_username(db, username)
+    return await user_crud.get_by_login(db, username)
 
 
 async def _login(client: AsyncClient, username: str, password: str) -> str:
@@ -298,7 +298,7 @@ async def test_the_change_form_needs_the_current_password(
     user = await _user(db, "owner")
     assert user is not None
     assert not user.must_change_password
-    assert await user_crud.authenticate(db, "owner", new) is not None
+    assert await AdminBootstrapCoreService().sign_in(db, "owner", new) is not None
 
 
 async def test_an_admin_assigned_password_must_be_changed(db: AsyncSession) -> None:
@@ -338,7 +338,9 @@ async def test_reset_password_recovers_an_account(db: AsyncSession) -> None:
         await db.execute(select(User).where(User.username == "legacy"))
     ).scalar_one()
     assert user.must_change_password
-    assert await user_crud.authenticate(db, "legacy", temporary) is not None
+    assert (
+        await AdminBootstrapCoreService().sign_in(db, "legacy", temporary) is not None
+    )
 
 
 async def test_reset_password_refuses_an_unknown_user(db: AsyncSession) -> None:

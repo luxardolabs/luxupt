@@ -50,10 +50,5 @@ class CRUDBackupSettings:
         await db.refresh(settings)
         return settings
 
-    async def is_enabled(self, db: AsyncSession) -> bool:
-        """Check if backup is enabled (retention > 0)."""
-        settings = await self.get_settings(db)
-        return settings.enabled
-
 
 backup_settings_crud = CRUDBackupSettings()

@@ -174,22 +174,6 @@ class ImageCoreService:
             )
             return None
 
-    def get_thumbnail_path(
-        self,
-        camera_safe_name: str,
-        timestamp: int,
-        interval: int,
-        capture_date: date,
-        size: int | None = None,
-    ) -> Path | None:
-        """Get the path to a thumbnail if it exists."""
-        if size is None:
-            size = config.THUMBNAIL_SIZE_DEFAULT
-        thumb_path = self.build_thumbnail_path(
-            camera_safe_name, interval, capture_date, timestamp, size
-        )
-        return thumb_path if thumb_path.exists() else None
-
 
 # Global instance
 image_service = ImageCoreService()

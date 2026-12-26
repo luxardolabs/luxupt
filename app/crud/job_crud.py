@@ -46,26 +46,6 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         )
         return result.scalar() or 0
 
-    async def get_pending(self, db: AsyncSession) -> list[Job]:
-        """Get all pending jobs."""
-        # unbounded-reads: the jobs still waiting: they leave this state as they are made (added 2026-12-26)
-        result = await db.execute(
-            select(Job)
-            .where(Job.status == JobStatus.PENDING)
-            .order_by(Job.created_at.asc())
-        )
-        return list(result.scalars().all())
-
-    async def get_running(self, db: AsyncSession) -> list[Job]:
-        """Get all running jobs."""
-        # unbounded-reads: the jobs being made now: the concurrent-jobs setting starts them, so a few (added 2026-12-26)
-        result = await db.execute(
-            select(Job)
-            .where(Job.status == JobStatus.RUNNING)
-            .order_by(Job.started_at.asc())
-        )
-        return list(result.scalars().all())
-
     async def get_running_with_pids(self, db: AsyncSession) -> list[Job]:
         """Get all running jobs that have PIDs (for process cleanup)."""
         result = await db.execute(

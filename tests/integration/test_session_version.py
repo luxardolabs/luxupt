@@ -144,7 +144,7 @@ async def test_an_admin_set_password_and_its_session_end_are_stored_together(
     assert answer == 500
 
     async with durable_db() as session:
-        stored = await user_crud.get_by_username(session, "target")
+        stored = await user_crud.get_by_login(session, "target")
     assert stored is not None
     assert stored.session_version == target.session_version
     assert verify_password(OLD_PASSWORD, stored.password_hash)

@@ -88,26 +88,6 @@ class CRUDActivity(CRUDBase[Activity, ActivityCreate, ActivityUpdate]):
         await db.refresh(activity)
         return activity
 
-    async def log_capture_success(
-        self,
-        db: AsyncSession,
-        *,
-        camera_id: str,
-        camera_safe_name: str,
-        interval: int,
-        file_path: str | None = None,
-    ) -> Activity:
-        """Log a successful capture."""
-        return await self.log(
-            db,
-            activity_type=ActivityType.CAPTURE_SUCCESS,
-            message=f"Captured image from {camera_safe_name}",
-            camera_id=camera_id,
-            camera_safe_name=camera_safe_name,
-            interval=interval,
-            details={"file_path": file_path} if file_path else None,
-        )
-
     async def log_capture_failed(
         self,
         db: AsyncSession,

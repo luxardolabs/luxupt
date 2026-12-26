@@ -132,7 +132,7 @@ async def test_deleted_user_session_is_dead(
 
     await client.post("/system/users", data=_new_user("intruder"))
 
-    assert await user_crud.get_by_username(db, "intruder") is None
+    assert await user_crud.get_by_login(db, "intruder") is None
 
 
 async def test_an_old_session_cannot_skip_the_setup_token(
@@ -147,7 +147,7 @@ async def test_an_old_session_cannot_skip_the_setup_token(
 
     await client.post("/system/users", data=_new_user("intruder"))
 
-    assert await user_crud.get_by_username(db, "intruder") is None
+    assert await user_crud.get_by_login(db, "intruder") is None
 
 
 async def test_forced_change_holds_every_page(
@@ -180,7 +180,7 @@ async def test_a_non_admin_cannot_manage_users(
     )
 
     assert resp.status_code == 403
-    assert await user_crud.get_by_username(db, "escalated") is None
+    assert await user_crud.get_by_login(db, "escalated") is None
     assert (await client.get("/system/users")).status_code == 403
 
 
@@ -191,7 +191,7 @@ async def test_an_unticked_admin_box_creates_a_non_admin(
         "/system/users",
         data={**_new_user("plain"), "current_password": "test-password-123"},
     )
-    plain = await user_crud.get_by_username(db, "plain")
+    plain = await user_crud.get_by_login(db, "plain")
     assert plain is not None
     assert not plain.is_admin
 
@@ -202,7 +202,7 @@ async def test_the_last_admin_cannot_be_demoted_or_deleted(
     other = await user_crud.create_user(
         db, username="other", password=PASSWORD, is_admin=False
     )
-    me = await user_crud.get_by_username(db, "testadmin")
+    me = await user_crud.get_by_login(db, "testadmin")
     assert me is not None
 
     demote = await auth_client.post(
@@ -222,7 +222,7 @@ async def test_the_last_admin_cannot_be_demoted_or_deleted(
 async def test_a_renamed_user_signs_in_again(
     auth_client: AsyncClient, db: AsyncSession
 ) -> None:
-    me = await user_crud.get_by_username(db, "testadmin")
+    me = await user_crud.get_by_login(db, "testadmin")
     assert me is not None
     await auth_client.post(
         f"/system/users/{me.id}",

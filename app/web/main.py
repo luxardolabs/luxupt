@@ -568,19 +568,6 @@ def create_app() -> FastAPI:
     return app
 
 
-def get_camera_manager(request: Request) -> CameraManager:
-    """Get the camera manager from app state."""
-    camera_manager: CameraManager | None = getattr(
-        request.app.state, "camera_manager", None
-    )
-    if camera_manager is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Camera manager not initialized",
-        )
-    return camera_manager
-
-
 def get_start_time(request: Request) -> datetime:
     """Get the application start time from app state."""
     return getattr(request.app.state, "start_time", datetime.now(UTC))

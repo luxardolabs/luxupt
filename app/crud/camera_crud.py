@@ -88,16 +88,6 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         )
         return list(result.scalars().all())
 
-    async def get_connected(self, db: AsyncSession) -> list[Camera]:
-        """Get all connected cameras."""
-        # unbounded-reads: the cameras Protect has ever listed to this install: a handful (added 2026-12-26)
-        result = await db.execute(
-            select(Camera)
-            .where(Camera.is_active.is_(True), Camera.is_connected == True)  # noqa: E712
-            .order_by(Camera.name)
-        )
-        return list(result.scalars().all())
-
     async def upsert_from_dict(
         self, db: AsyncSession, *, data: dict[str, Any]
     ) -> Camera:
@@ -173,34 +163,6 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
             camera.state = "DISCONNECTED"
         await db.flush()
         return gone
-
-    async def update_status(
-        self,
-        db: AsyncSession,
-        camera_id: str,
-        *,
-        is_connected: bool | None = None,
-        is_recording: bool | None = None,
-        state: str | None = None,
-    ) -> Camera | None:
-        """Update camera status fields."""
-        camera = await self.get_by_camera_id(db, camera_id)
-        if not camera:
-            return None
-
-        update_data: dict[str, Any] = {}
-        if is_connected is not None:
-            update_data["is_connected"] = is_connected
-            if is_connected:
-                update_data["last_seen_at"] = datetime.now(UTC)
-        if is_recording is not None:
-            update_data["is_recording"] = is_recording
-        if state is not None:
-            update_data["state"] = state
-
-        if update_data:
-            return await self.update(db, db_obj=camera, obj_in=update_data)
-        return camera
 
     async def get_camera_stats(
         self,
@@ -411,48 +373,6 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
         if update_data:
             return await self.update(db, db_obj=camera, obj_in=update_data)
-        return camera
-
-    async def get_cameras_for_interval(
-        self,
-        db: AsyncSession,
-        interval: int,
-    ) -> list[Camera]:
-        """Get all active cameras that have the specified interval enabled.
-
-        A camera has an interval enabled if:
-        - enabled_intervals is None (use all intervals), OR
-        - the interval is in the enabled_intervals list
-        """
-        # unbounded-reads: the cameras Protect has ever listed to this install: a handful (added 2026-12-26)
-        result = await db.execute(
-            select(Camera).where(Camera.is_active.is_(True)).order_by(Camera.name)
-        )
-        cameras = list(result.scalars().all())
-
-        # Filter by interval
-        return [
-            cam
-            for cam in cameras
-            if cam.enabled_intervals is None or interval in cam.enabled_intervals
-        ]
-
-    async def set_first_discovered(
-        self,
-        db: AsyncSession,
-        camera_id: str,
-    ) -> Camera | None:
-        """Set the first_discovered_at timestamp if not already set."""
-        camera = await self.get_by_camera_id(db, camera_id)
-        if not camera:
-            return None
-
-        if camera.first_discovered_at is None:
-            camera.first_discovered_at = datetime.now(UTC)
-            db.add(camera)
-            await db.flush()
-            await db.refresh(camera)
-
         return camera
 
     async def delete_by_camera_id(self, db: AsyncSession, camera_id: str) -> bool:

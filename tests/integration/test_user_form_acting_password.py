@@ -82,7 +82,7 @@ async def test_adding_a_user_asks_for_your_own_password(
 
     assert resp.status_code == status
     assert says in resp.text
-    added = await user_crud.get_by_username(db, "extra")
+    added = await user_crud.get_by_login(db, "extra")
     assert (added is not None) is (status == 200)
 
 
@@ -162,7 +162,7 @@ async def test_five_wrong_tries_lock_the_user_form_and_the_password_page(
 
     assert locked.status_code == 429
     assert "Too many wrong current passwords" in locked.text
-    assert await user_crud.get_by_username(db, "extra") is None
+    assert await user_crud.get_by_login(db, "extra") is None
     assert own_page.status_code == 429
 
 

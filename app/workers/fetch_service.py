@@ -596,58 +596,6 @@ class FetchService:
         if hasattr(self, "camera_manager"):
             await self.camera_manager.__aexit__(None, None, None)
 
-    async def capture_once(
-        self, timestamp: int, interval: int
-    ) -> dict[str, CaptureResult]:
-        """
-        Perform a one-off capture for all cameras at the specified interval.
-
-        This is used by the CLI test command to verify camera connectivity.
-
-        Args:
-            timestamp: Unix timestamp for the capture
-            interval: Interval in seconds (for directory structure and filtering)
-
-        Returns:
-            Dictionary mapping camera names to CaptureResult
-        """
-        if not self.camera_manager:
-            raise RuntimeError("FetchService not started - call start() first")
-
-        # Get cameras and filter for this interval
-        cameras = await self.camera_manager.get_cameras()
-        camera_settings = await self._load_camera_settings()
-        filtered_cameras = self._filter_cameras_for_interval(
-            cameras, camera_settings, interval
-        )
-        connected_cameras = [cam for cam in filtered_cameras if cam.is_connected]
-
-        if not connected_cameras:
-            logger.debug("No connected cameras available for capture")
-            return {}
-
-        # Load fetch defaults from database
-        fetch_defaults = await self._load_fetch_defaults()
-
-        # Determine if we should use distribution
-        use_distribution = self.camera_manager.should_use_camera_distribution(
-            len(connected_cameras)
-        )
-
-        if use_distribution:
-            results = await self._capture_distributed(
-                connected_cameras, camera_settings, timestamp, interval, fetch_defaults
-            )
-        else:
-            results = await self._capture_concurrent(
-                connected_cameras, camera_settings, timestamp, interval, fetch_defaults
-            )
-
-        # Record captures to database
-        await self._record_captures_to_db(results)
-
-        return results
-
     async def _camera_refresh_is_due(self, interval: int) -> bool:
         """Whether to look the cameras up now: on the setting, or while one is waited for.
 

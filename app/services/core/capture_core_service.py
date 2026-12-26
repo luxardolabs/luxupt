@@ -2,7 +2,7 @@
 
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -176,21 +176,6 @@ class CaptureCoreService:
             interval=interval,
         )
         return CaptureRead.model_validate(capture) if capture else None
-
-    async def get_deletion_preview(
-        self,
-        *,
-        camera: str | None = None,
-        capture_date: date | None = None,
-        interval: int | None = None,
-    ) -> list[dict[str, Any]]:
-        """Get summary of captures that would be deleted."""
-        return await capture_crud.get_deletion_preview(
-            self.db,
-            camera=camera,
-            capture_date=capture_date,
-            interval=interval,
-        )
 
     async def get_image_days(self, *, camera_safe_name: str | None) -> list[date]:
         """The days a camera (None: any) has images of, newest first."""

@@ -6,7 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
 from app.crud import camera_crud
-from app.models.camera_model import Camera
 from app.schemas.camera_schema import CameraRead
 from app.services.core._protect_calls_durable import (
     read_active_cameras,
@@ -48,10 +47,6 @@ class CameraCoreService:
         """Get all cameras."""
         rows = await camera_crud.get_multi(self.db, limit=limit)
         return [CameraRead.model_validate(c) for c in rows]
-
-    async def get_connected(self) -> list[Camera]:
-        """Get all connected cameras."""
-        return await camera_crud.get_connected(self.db)
 
     async def get_stats(
         self,
@@ -147,31 +142,6 @@ class CameraCoreService:
             rtsp_max_resolution=rtsp_max_resolution,
             recommended_method=recommended_method,
         )
-
-    async def get_cameras_for_interval(self, interval: int) -> list[Camera]:
-        """Get cameras enabled for a specific interval."""
-        return await camera_crud.get_cameras_for_interval(self.db, interval)
-
-    async def update_status(
-        self,
-        camera_id: str,
-        *,
-        is_connected: bool | None = None,
-        is_recording: bool | None = None,
-        state: str | None = None,
-    ) -> Camera | None:
-        """Update camera status fields."""
-        return await camera_crud.update_status(
-            self.db,
-            camera_id,
-            is_connected=is_connected,
-            is_recording=is_recording,
-            state=state,
-        )
-
-    async def set_first_discovered(self, camera_id: str) -> Camera | None:
-        """Set the first_discovered_at timestamp if not already set."""
-        return await camera_crud.set_first_discovered(self.db, camera_id)
 
     async def count(self) -> int:
         """Count total cameras."""

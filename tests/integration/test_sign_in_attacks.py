@@ -75,7 +75,7 @@ async def locked(user_id: int) -> bool:
 
 async def account_id(username: str) -> int:
     async with get_db_context() as session:
-        user = await user_crud.get_by_username(session, username)
+        user = await user_crud.get_by_login(session, username)
     assert user
     return user.id
 

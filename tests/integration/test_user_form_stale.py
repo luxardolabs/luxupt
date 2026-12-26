@@ -124,7 +124,7 @@ async def test_a_delete_panel_opened_on_a_deleted_user_keeps_the_next_one(
 
     deleted = await auth_client.delete(address.replace("&amp;", "&"))
 
-    assert await user_crud.get_by_username(db, "dave") is not None
+    assert await user_crud.get_by_login(db, "dave") is not None
     assert deleted.status_code == 409
     assert STALE in deleted.text
 
@@ -217,4 +217,4 @@ async def test_an_open_form_and_panel_act_on_their_user(
     deleted = await auth_client.delete(address.replace("&amp;", "&"))
 
     assert (saved.status_code, deleted.status_code) == (200, 200)
-    assert await user_crud.get_by_username(db, "caroline") is None
+    assert await user_crud.get_by_login(db, "caroline") is None

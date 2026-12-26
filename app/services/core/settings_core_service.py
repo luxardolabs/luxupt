@@ -283,14 +283,6 @@ class SettingsCoreService:
             )
         )
 
-    async def get_enabled_cameras(self) -> list[str] | None:
-        """Get list of enabled cameras for scheduler, or None for all."""
-        return await scheduler_settings_crud.get_enabled_cameras(self.db)
-
-    async def get_enabled_intervals(self) -> list[int] | None:
-        """Get list of enabled intervals for scheduler, or None for all."""
-        return await scheduler_settings_crud.get_enabled_intervals(self.db)
-
     # Backup settings methods
 
     async def get_backup_settings(self) -> BackupSettingsRead:

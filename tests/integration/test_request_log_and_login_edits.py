@@ -1,8 +1,8 @@
 """What a request's log lines carry, and how a sign-in and the admin user form treat a stored row.
 
 The request log names the path and an exception's type: a query value or a validation error's text
-quotes what the client sent. A sign-in's fresh read of the user keeps a change still pending in the
-session and holds the write lock until the sign-in ends. A stored login the edit form shows back
+quotes what the client sent. A locked read of the user keeps a change still pending in the session,
+and a sign-in holds the write lock until its transaction ends. A stored login the edit form shows back
 unchanged keeps its stored spelling and stays editable.
 """
 
@@ -17,6 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.logging_config import JsonFormatter
 from app.crud.user_crud import user_crud
+from app.services.core.admin_bootstrap_core_service import (
+    AdminBootstrapCoreService,
+)
 from app.services.views.timelapses_view_service import TimelapsesViewService
 from app.web.main import app
 from tests.user_form import user_fingerprint
@@ -153,19 +156,19 @@ async def test_the_request_log_of_a_500_carries_neither_the_path_nor_the_excepti
     assert SENT not in _lines([failed])[0]
 
 
-async def test_a_sign_in_keeps_a_change_still_pending_in_the_session(
+async def test_a_locked_read_of_a_user_keeps_a_change_still_pending_in_the_session(
     db: AsyncSession,
 ) -> None:
     user = await user_crud.create_user(db, username="pending", password=PASSWORD)
     user.must_change_password = True
 
-    signed_in = await user_crud.authenticate(db, "pending", PASSWORD)
+    read = await user_crud.get_by_username_for_update(db, "pending")
 
-    assert signed_in is user
+    assert read is user
     assert user.must_change_password is True
 
 
-async def test_a_sign_in_holds_the_write_lock_from_its_read_to_its_end(
+async def test_a_sign_in_holds_the_write_lock_to_its_end(
     durable_db: async_sessionmaker[AsyncSession],
     write_lock_free: Callable[[], Awaitable[bool]],
 ) -> None:
@@ -174,7 +177,7 @@ async def test_a_sign_in_holds_the_write_lock_from_its_read_to_its_end(
         await seed.commit()
     async with durable_db() as signing_in:
         assert await write_lock_free()
-        user = await user_crud.authenticate(signing_in, "race-a", PASSWORD)
+        user = await AdminBootstrapCoreService().sign_in(signing_in, "race-a", PASSWORD)
         assert user is not None
         assert not await write_lock_free()
         await signing_in.rollback()

@@ -113,7 +113,7 @@ async def test_read_then_write_survives_a_writer_committing_in_between(
             await worker.commit()
 
     try:
-        # A login: it reads (authenticate), the fetch worker commits meanwhile, then it writes
+        # A login: it reads the user, the fetch worker commits meanwhile, then it writes
         # (update_last_login). Both must land; the worker waits for the lock if it has to.
         async with maker() as web:
             await web.execute(text("SELECT count(*) FROM busy_probe"))

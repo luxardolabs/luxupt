@@ -239,7 +239,7 @@ async def test_an_admin_save_that_waits_for_the_resets_lock_is_refused(
     async with get_db_context(read_only=True) as db:
         settings = await fetch_settings_crud.get_settings(db)
         saved = (
-            await user_crud.get_by_username(db, "intruder") is not None
+            await user_crud.get_by_login(db, "intruder") is not None
             or settings.clip_retention_days == 1
             or settings.password == "intruders-protect-password"
         )
@@ -318,7 +318,7 @@ async def test_an_admin_demoted_while_the_body_is_held_is_forbidden(
     held = _Held(client, path, {**NEW_ADMIN, "rtsp_output_format": "png"})
     await held.open(1)
     async with get_db_context() as db:
-        owner = await user_crud.get_by_username(db, "owner")
+        owner = await user_crud.get_by_login(db, "owner")
         assert owner is not None
         await user_crud.update_user(db, owner, is_admin=False)
 

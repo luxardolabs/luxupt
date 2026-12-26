@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import config
 from app.crud import timelapse_crud
 from app.db.post_commit import after_commit
-from app.models.timelapse_model import Timelapse
 from app.schemas.timelapse_schema import TimelapseRead, TimelapseStats
 from app.services.core._path_security import validate_video_path
 from app.services.core._protect_calls_durable import read_timelapse
@@ -26,20 +25,6 @@ class TimelapseBrowserCoreService:
         """Get a timelapse by ID."""
         timelapse = await timelapse_crud.get(self.db, timelapse_id)
         return TimelapseRead.model_validate(timelapse) if timelapse else None
-
-    async def get_by_camera_date_interval(
-        self,
-        camera_id: str,
-        timelapse_date: date,
-        interval: int,
-    ) -> Timelapse | None:
-        """Get a timelapse by camera, date, and interval."""
-        return await timelapse_crud.get_by_camera_date_interval(
-            self.db,
-            camera_id=camera_id,
-            timelapse_date=timelapse_date,
-            interval=interval,
-        )
 
     async def get_stats(self) -> TimelapseStats:
         """Get timelapse statistics."""
@@ -100,14 +85,6 @@ class TimelapseBrowserCoreService:
             camera=camera,
             status=status,
         )
-
-    async def get_available_cameras(
-        self,
-        *,
-        status: str | None = None,
-    ) -> list[str]:
-        """Get list of cameras with timelapses."""
-        return await timelapse_crud.get_available_cameras(self.db, status=status)
 
     async def get_available_intervals(
         self,

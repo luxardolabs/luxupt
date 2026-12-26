@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crud.base_crud import CRUDBase
 from app.models.user_model import User, new_session_version
 from app.schemas.user_schema import UserCreate
-from app.utils.password_hash import hash_password, verify_password
+from app.utils.password_hash import hash_password
 
 
 def login_matches(login: str) -> ColumnElement[bool]:
@@ -28,11 +28,6 @@ class CRUDUser(CRUDBase[User, UserCreate, UserCreate]):
         # unbounded-reads: the sign-in accounts of one install, created by its admin: a handful (added 2026-10-30)
         result = await db.execute(select(User).order_by(User.username))
         return list(result.scalars().all())
-
-    async def get_by_username(self, db: AsyncSession, username: str) -> User | None:
-        """The user who signs in as `username` (`login_matches`)."""
-        result = await db.execute(select(User).where(login_matches(username)))
-        return result.scalar_one_or_none()
 
     async def create_user(
         self,
@@ -92,26 +87,6 @@ class CRUDUser(CRUDBase[User, UserCreate, UserCreate]):
         await db.refresh(user)
         return user
 
-    async def verify_password(self, plain_password: str, hashed_password: str) -> bool:
-        """Verify a password against its hash."""
-        return verify_password(plain_password, hashed_password)
-
-    async def authenticate(
-        self, db: AsyncSession, username: str, password: str
-    ) -> User | None:
-        """Authenticate a user by username and password.
-
-        Returns the User if authentication succeeds, None otherwise. The password is verified
-        against a locked, fresh read of the row, so a reset or revoke cannot commit between the
-        verify and the session the caller issues in this transaction.
-        """
-        user = await self.get_by_username_for_update(db, username)
-        if not user:
-            return None
-        if not await self.verify_password(password, user.password_hash):
-            return None
-        return user
-
     async def get_by_username_for_update(
         self, db: AsyncSession, username: str
     ) -> User | None:
@@ -168,12 +143,6 @@ class CRUDUser(CRUDBase[User, UserCreate, UserCreate]):
             select(func.count(User.id)).where(User.is_admin.is_(True))
         )
         return result.scalar() or 0
-
-    async def user_exists(self, db: AsyncSession) -> bool:
-        """Check if any users exist in the database."""
-        result = await db.execute(select(func.count(User.id)))
-        count = result.scalar() or 0
-        return count > 0
 
     async def update_last_login(self, db: AsyncSession, user_id: int) -> User | None:
         """Update the last_login_at timestamp for a user."""
