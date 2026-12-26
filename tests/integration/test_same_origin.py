@@ -18,6 +18,11 @@ NEW_PASSWORD = "a-long-enough-new-password"
 FOREIGN = {"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}
 # Another port of this app's own host: the browser sends it this app's cookies.
 SAME_HOST_OTHER_PORT = {"Origin": "https://test:11000", "Sec-Fetch-Site": "same-site"}
+# Another port of the other name in ALLOWED_HOSTS.
+OTHER_NAME_OTHER_PORT = {
+    "Origin": "https://localhost:9443",
+    "Sec-Fetch-Site": "same-site",
+}
 SIBLING = {"Origin": "https://other.test", "Sec-Fetch-Site": "same-site"}
 # What the app sees through nginx: the name without its port, and the browser's own origin with it.
 THROUGH_NGINX = {
@@ -57,7 +62,9 @@ async def _set_password(
     return response.status_code, verify_password(NEW_PASSWORD, viewer.password_hash)
 
 
-@pytest.mark.parametrize("headers", [FOREIGN, SAME_HOST_OTHER_PORT, SIBLING])
+@pytest.mark.parametrize(
+    "headers", [FOREIGN, SAME_HOST_OTHER_PORT, OTHER_NAME_OTHER_PORT, SIBLING]
+)
 async def test_a_post_from_another_site_changes_no_password(
     auth_client: AsyncClient, db: AsyncSession, viewer: User, headers: dict[str, str]
 ) -> None:
@@ -75,6 +82,18 @@ async def test_this_sites_own_form_works_on_443_and_on_a_published_port(
     status, changed = await _set_password(auth_client, db, viewer, own)
 
     assert (status, changed) == (200, True)
+
+
+@pytest.mark.parametrize(
+    ("origin", "status"),
+    [("https://test", 303), ("https://test:8080", 303), ("https://test:9443", 403)],
+)
+async def test_a_browser_that_says_only_its_origin_is_judged_by_the_sites_ports(
+    auth_client: AsyncClient, origin: str, status: int
+) -> None:
+    answer = await auth_client.post("/logout", headers={"Origin": origin})
+
+    assert answer.status_code == status
 
 
 async def test_another_site_cannot_sign_a_visitor_in(

@@ -119,7 +119,7 @@ class UsersViewService:
         self, user_id: int, user_fingerprint: str
     ) -> tuple[list[str], int]:
         """Refuse a form or panel opened on a user who is gone (their id perhaps given to another)
-        or renamed since. Returns (error messages, HTTP status), as `confirm_new_user` does.
+        or given another name or role since. Returns (error messages, HTTP status), as `confirm_new_user` does.
 
         Read in the transaction that then writes, so nothing changes in between."""
         user = await self.user_service.get_by_id(user_id)

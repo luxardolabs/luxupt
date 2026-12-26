@@ -28,9 +28,9 @@ class UserRead(BaseModel):
 
     @property
     def user_fingerprint(self) -> str:
-        """Which user a form was opened on: this account, under this name.
+        """Which user a form was opened on: this account, with the name and role the form shows.
 
         The id alone does not say, because SQLite gives a deleted user's id to the next one. A
         sign-in or a new password leaves it as it was."""
-        named = f"{self.created_at.isoformat()} {self.username}"
-        return hashlib.sha256(named.encode()).hexdigest()
+        shown = f"{self.created_at.isoformat()} {self.is_admin} {self.username}"
+        return hashlib.sha256(shown.encode()).hexdigest()

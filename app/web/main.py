@@ -489,6 +489,7 @@ def create_app() -> FastAPI:
         SameOriginMiddleware,
         allowed_hosts=config.host_settings.ALLOWED_HOSTS,
         cross_site_paths=("/api/v1/",),
+        own_ports=config.PUBLIC_PORTS,
     )
     # Refuse a forged Host before any app middleware or route sees the request (make smoke probes
     # it). Request logging wraps it, so a refusal is logged like every other 4xx. The container's own

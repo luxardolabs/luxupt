@@ -174,6 +174,13 @@ host_settings = (
     HostSettings()
 )  # reads the environment; refuses an unusable ALLOWED_HOSTS
 
+# The ports people reach the site on, for SameOriginMiddleware: a page on another port of one of the
+# names above is another site. The browser vouches for the site's own forms, so a port missing here
+# stops only a browser too old to say where a request came from.
+PUBLIC_PORTS = [
+    int(port) for port in (os.getenv("PUBLIC_PORTS") or f"443,{WEB_PORT}").split(",")
+]
+
 WEB_DEV_RELOAD = os.getenv("WEB_DEV_RELOAD", "False").lower() in ["true", "1", "yes"]
 WEB_SESSION_SECRET = os.getenv("WEB_SESSION_SECRET", "")  # Auto-generated if empty
 WEB_CORS_ORIGINS = (

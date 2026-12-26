@@ -146,12 +146,13 @@ Timelapse videos and clips are never removed by these settings. An image the nig
 
 ### Web Server
 
-| Variable                  | Description                                                                                                                           | Default |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `WEB_PORT`                | Port for the web interface                                                                                                            | `8080`  |
-| `WEB_CORS_ORIGINS`        | Allowed CORS origins (comma-separated)                                                                                                | —       |
-| `WEB_TRUST_PROXY_HEADERS` | Trust X-Forwarded-\* headers from reverse proxy                                                                                       | `true`  |
-| `ALLOWED_HOSTS`           | Required. Comma list of the names you reach it by, without ports; any other gets a 400. Unset, empty or `*`, the app refuses to start | —       |
+| Variable                  | Description                                                                                                                                                                          | Default            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| `WEB_PORT`                | Port for the web interface                                                                                                                                                           | `8080`             |
+| `WEB_CORS_ORIGINS`        | Allowed CORS origins (comma-separated)                                                                                                                                               | —                  |
+| `WEB_TRUST_PROXY_HEADERS` | Trust X-Forwarded-\* headers from reverse proxy                                                                                                                                      | `true`             |
+| `ALLOWED_HOSTS`           | Required. Comma list of the names you reach it by, without ports; any other gets a 400. Unset, empty or `*`, the app refuses to start                                                | —                  |
+| `PUBLIC_PORTS`            | Comma list of the ports people open LuxUPT on. Needed only when that is another port than these and an old browser (Safari before 16.4) is refused with "Cross-site request refused" | 443 and `WEB_PORT` |
 
 ### Logging
 

@@ -62,8 +62,11 @@ async def test_a_user_who_must_change_their_password_can_sign_out(
     cookie = await _sign_in("new")
 
     async with _browser(cookie) as browser:
+        held_on = await browser.get("/cameras", follow_redirects=True)
         answer = await browser.post("/logout")
 
+    assert held_on.url.path == "/account/password"
+    assert 'action="/logout"' in held_on.text
     assert answer.headers["location"] == "/login"
     assert not await _signed_in(cookie)
 

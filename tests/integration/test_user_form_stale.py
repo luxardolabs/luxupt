@@ -91,6 +91,31 @@ async def test_a_form_does_not_undo_a_rename_made_after_it_was_opened(
     assert saved.status_code == 409
 
 
+@pytest.mark.parametrize("was_admin", [True, False])
+async def test_a_form_does_not_undo_a_role_change_made_after_it_was_opened(
+    auth_client: AsyncClient, db: AsyncSession, carol: User, *, was_admin: bool
+) -> None:
+    await user_crud.update_user(db, carol, is_admin=was_admin)
+    form = {
+        "username": "carol",
+        "user_fingerprint": await _opened_form(auth_client, carol.id),
+    }
+    if was_admin:
+        form |= {
+            "is_admin": "true",
+            "password": NEW_PASSWORD,
+            "confirm_password": NEW_PASSWORD,
+            "current_password": ADMIN_PASSWORD,
+        }
+    await user_crud.update_user(db, carol, is_admin=not was_admin)
+
+    saved = await auth_client.post(f"/system/users/{carol.id}", data=form)
+
+    await db.refresh(carol)
+    assert carol.is_admin is not was_admin
+    assert saved.status_code == 409
+
+
 async def test_a_delete_panel_opened_on_a_deleted_user_keeps_the_next_one(
     auth_client: AsyncClient, db: AsyncSession, carol: User
 ) -> None:
