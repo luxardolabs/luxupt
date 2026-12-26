@@ -193,25 +193,29 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         result_details: dict[str, Any] | None = None,
         total_frames: int | None = None,
     ) -> Job | None:
-        """Mark a job as completed."""
-        job = await self.get_by_job_id(db, job_id)
-        if not job:
-            return None
+        """Mark a waiting or running job as completed; one that has ended stays as it ended.
 
-        job.status = JobStatus.COMPLETED
-        job.progress = 100.0
-        job.completed_at = datetime.now(UTC)
-        job.message = "Completed"
-        job.pid = None  # Clear PID on completion
-        job.output_file = output_file
-        job.result_details = result_details
-        if total_frames is not None:
-            job.total_frames = total_frames
-
-        db.add(job)
-        await db.flush()
-        await db.refresh(job)
-        return job
+        None when it had ended (a cancel the user was told of) or is gone.
+        """
+        result = await db.execute(
+            update(Job)
+            .where(
+                Job.job_id == job_id,
+                Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+            )
+            .values(
+                status=JobStatus.COMPLETED,
+                progress=100.0,
+                completed_at=datetime.now(UTC),
+                message="Completed",
+                pid=None,
+                output_file=output_file,
+                result_details=result_details,
+                total_frames=func.coalesce(total_frames, Job.total_frames),
+            )
+            .returning(Job)
+        )
+        return result.scalar_one_or_none()
 
     async def fail_job(
         self,

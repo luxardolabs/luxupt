@@ -215,7 +215,7 @@
         data-timeout="{{ timeout }}"
         data-title="{{ title }}"
         x-data="{ armed: null, loading: false }"
-        @click="if(loading) return; if(armed === $el.dataset.url) { armed = null; loading = true; App.send($el.dataset.method, $el.dataset.url, {target: $el.dataset.target, swap: $el.dataset.swap}).finally(() => loading = false); } else { armed = $el.dataset.url; setTimeout(() => armed = null, Number($el.dataset.timeout)); }"
+        @click="if(loading) return; if(armed === $el.dataset.url) { armed = null; loading = true; htmx.ajax($el.dataset.method, $el.dataset.url, {target: $el.dataset.target, swap: $el.dataset.swap}).finally(() => loading = false); } else { armed = $el.dataset.url; setTimeout(() => armed = null, Number($el.dataset.timeout)); }"
         :class="armed ? 'bg-danger-500 text-white border-danger-500 shadow-glow-danger' : 'border-danger-500/50 text-danger-400 hover:bg-danger-500 hover:text-white hover:border-danger-500 hover:shadow-glow-danger'"
         :disabled="loading"
         :title="armed ? 'Click again to confirm' : $el.dataset.title"

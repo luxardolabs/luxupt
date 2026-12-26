@@ -390,13 +390,15 @@
 
 {% macro completed_job_card(job, urls=none, session_is_admin=false) %}
 {# Compact card for completed/failed jobs in Recently Completed section #}
-<div class="rounded-lg border border-surface-400/30 bg-surface-900/50 p-2" id="job-{{ job.job_id }}">
+{# An <article> with its own id: a morph then never turns a live card, whose poll timer is still
+   running, into this one. #}
+<article class="rounded-lg border border-surface-400/30 bg-surface-900/50 p-2" id="ended-job-{{ job.job_id }}">
     <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
             {{ status_chip(job.status) }}
             <span class="text-sm text-white truncate">{{ job.camera_safe_name | replace('_', ' ') }}</span>
         </div>
-        {% if session_is_admin %}{{ delete_icon_button(hx_delete=urls.remove, hx_target=urls.target, hx_swap='delete', title='Remove from list', element_id='remove-' ~ job.job_id) }}{% endif %}
+        {% if session_is_admin %}{{ delete_icon_button(hx_delete=urls.remove, hx_target=urls.ended_target, hx_swap='delete', title='Remove from list', element_id='remove-' ~ job.job_id) }}{% endif %}
     </div>
     <p class="text-xs text-surface-200 mt-0.5">
         for <span class="text-surface-100">{{ job.target_date }}</span> · {{ job.interval }}s
@@ -409,7 +411,7 @@
     {% if job.status == 'failed' and (job.message or job.error) %}
     <p class="text-xs text-danger-400 truncate" title="{{ job.message or job.error }}">{{ job.message or job.error }}</p>
     {% endif %}
-</div>
+</article>
 {% endmacro %}
 
 {% macro timelapse_card(timelapse, urls=none, session_is_admin=false) %}

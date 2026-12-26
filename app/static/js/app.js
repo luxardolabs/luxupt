@@ -16,6 +16,7 @@ class App {
 		Toast.init();
 		this.setupHTMXEvents();
 		this.keepMarkedElementsInMorphs();
+		this.giveAjaxCallsASource();
 		this.setupGlobalKeyboardHandlers();
 		this.processDataInitElements();
 
@@ -142,38 +143,42 @@ class App {
 			!(current instanceof Element && current.hasAttribute('data-morph-keep') && current.id === incoming.id);
 	}
 
-	/** The latest request's element in each replace group (see send). */
-	static _latestSource = {};
-
 	/**
-	 * Send an HTMX request that no element on the page declares.
+	 * Give every htmx.ajax call that names no source its own hidden source element.
 	 *
-	 * Each request gets its own hidden source element. Without a source, htmx.ajax uses <body>, so
-	 * every such call shares one request lock and one that fails in its swap blocks the rest until
-	 * a reload; a button as the source loses its events when a refresh removes it mid-request.
+	 * Without one htmx uses <body>, so all such calls share one request lock, and one that fails in
+	 * its swap blocks the rest until a reload. A button as the source would lose its events when a
+	 * refresh removes it mid-request.
 	 *
-	 * `replaces` names a group in which a new request aborts the one before it.
+	 * `replaces` in the context names a group in which a new request aborts the one before it.
 	 * The promise settles, never rejects, when the request ends: HTMX's events report the outcome.
 	 */
-	static send(method, url, { target, swap, replaces = null }) {
-		const source = document.createElement('div');
-		source.hidden = true;
-		source.setAttribute('hx-ext', 'morph');
-		document.body.appendChild(source);
-		if (replaces) {
-			const previous = App._latestSource[replaces];
-			if (previous?.isConnected) {
-				htmx.trigger(previous, 'htmx:abort');
+	static giveAjaxCallsASource() {
+		const send = htmx.ajax;
+		const latest = {};
+		htmx.ajax = function(method, url, context) {
+			if (!context?.target || context.source) {
+				return send(method, url, context);
 			}
-			App._latestSource[replaces] = source;
-		}
-		// htmx.ajax's own promise never settles when handling the answer throws.
-		const failed = new Promise(resolve => {
-			source.addEventListener('htmx:onLoadError', resolve, { once: true });
-		});
-		return Promise.race([htmx.ajax(method, url, { source, target, swap }), failed])
-			.catch(() => {})
-			.finally(() => source.remove());
+			const { replaces, ...rest } = context;
+			const source = document.createElement('div');
+			source.hidden = true;
+			source.setAttribute('hx-ext', 'morph');
+			document.body.appendChild(source);
+			if (replaces) {
+				if (latest[replaces]?.isConnected) {
+					htmx.trigger(latest[replaces], 'htmx:abort');
+				}
+				latest[replaces] = source;
+			}
+			// htmx's own promise never settles when handling the answer throws.
+			const failed = new Promise(resolve => {
+				source.addEventListener('htmx:onLoadError', resolve, { once: true });
+			});
+			return Promise.race([send(method, url, { ...rest, source }), failed])
+				.catch(() => {})
+				.finally(() => source.remove());
+		};
 	}
 
 	/**
@@ -459,13 +464,26 @@ class Lightbox {
 		}
 	}
 
+	static _loading = false;
+
+	/**
+	 * Show another image. A key press while one is on its way is ignored: the next address is only
+	 * known once it arrives.
+	 */
+	static _show(url) {
+		if (this._loading) return;
+		this._loading = true;
+		htmx.ajax('GET', url, {target: '#lightbox-content', swap: 'innerHTML'})
+			.finally(() => { this._loading = false; });
+	}
+
 	/**
 	 * Navigate to previous image (swaps content only, not whole modal)
 	 */
 	static previous() {
 		const navData = document.getElementById('lightbox-nav-data');
 		if (navData && navData.dataset.prev) {
-			App.send('GET', navData.dataset.prev, {target: '#lightbox-content', swap: 'innerHTML', replaces: 'lightbox'});
+			this._show(navData.dataset.prev);
 		}
 	}
 
@@ -475,7 +493,7 @@ class Lightbox {
 	static next() {
 		const navData = document.getElementById('lightbox-nav-data');
 		if (navData && navData.dataset.next) {
-			App.send('GET', navData.dataset.next, {target: '#lightbox-content', swap: 'innerHTML', replaces: 'lightbox'});
+			this._show(navData.dataset.next);
 		}
 	}
 
@@ -649,7 +667,7 @@ class CaptureStats {
 		params.set('offset', '0');  // Always reset to current when changing filters
 
 		const url = document.getElementById('capture-stats-content').dataset.url + '?' + params.toString();
-		App.send('GET', url, {target: '#capture-stats-content', swap: 'innerHTML', replaces: 'capture-stats'});
+		htmx.ajax('GET', url, {target: '#capture-stats-content', swap: 'innerHTML', replaces: 'capture-stats'});
 	}
 }
 

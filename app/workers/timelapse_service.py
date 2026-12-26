@@ -375,6 +375,12 @@ class TimelapseService:
             await async_fs.path_replace(*self._unpublished)
             self._unpublished = None
 
+    async def discard(self) -> None:
+        """Delete the new encode of a job that was cancelled; the video there was stays."""
+        if self._unpublished:
+            await async_fs.path_unlink(self._unpublished[0], missing_ok=True)
+            self._unpublished = None
+
     async def delete_spent_images(self) -> None:
         """Delete the images the video was built from, once it is checked and recorded.
 

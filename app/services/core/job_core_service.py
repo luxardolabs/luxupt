@@ -550,7 +550,8 @@ class JobProcessor:
     ) -> bool:
         """Finalize a successful job - probe metadata, generate thumbnail, save to DB.
 
-        False when the video turned out to be corrupt, and the job failed.
+        False when the video turned out to be corrupt, and the job failed, or when the job was
+        cancelled first. Its source images are then kept.
 
         Filename layout depends on job_type:
           live_daily / historical:   {camera_safe_name}_{YYYYMMDD}_{interval}s.mp4
@@ -608,7 +609,6 @@ class JobProcessor:
         duration_seconds = 0.0
         frame_count = 0
         resolution = None
-        thumbnail_path = None
 
         if output_exists:
             # Get video metadata
@@ -652,27 +652,25 @@ class JobProcessor:
                     await db.commit()
                 return False
 
-            await timelapse_service.publish()
-
-            # Generate thumbnail
-            thumbnail_path = await ffmpeg.generate_thumbnail(
-                output_path, duration_seconds, probe_timeout
-            )
-
-        # Save to database
+        # The job, the video's final name and its record change together: completing the job takes
+        # the write lock, so a cancel lands before all of it or finds the job completed.
         async with get_db_context() as db:
-            # Get job to retrieve camera_id
-            job = await job_crud.get_by_job_id(db, job_id)
-            camera_id = job.camera_id if job else ""
-
-            await job_crud.complete_job(
+            job = await job_crud.complete_job(
                 db,
                 job_id,
                 output_file=str(output_path) if output_exists else None,
                 total_frames=frame_count if frame_count > 0 else None,
             )
+            if job is None:
+                await timelapse_service.discard()
+                logger.info(
+                    "Job was cancelled before its video was published",
+                    extra={"job_id": job_id},
+                )
+                return False
+            await timelapse_service.publish()
 
-            if job is None or job.job_type != JobType.HISTORICAL_COMBINED:
+            if job.job_type != JobType.HISTORICAL_COMBINED:
                 if not encoded and await timelapse_crud.has_day_video(
                     db,
                     camera_safe_name=camera_safe_name,
@@ -687,19 +685,17 @@ class JobProcessor:
                     day=date_obj.date(),
                     interval=interval,
                 )
-            await timelapse_crud.create_from_dict(
+            record = await timelapse_crud.create_from_dict(
                 db,
                 data={
-                    "camera_id": camera_id or "",
+                    "camera_id": job.camera_id or "",
                     "camera_safe_name": camera_safe_name,
                     "timelapse_date": date_obj.date(),
                     # For combined-range jobs, record the last day too so the browser
                     # can render the date span instead of pinning it to start_date.
                     "end_date": (
                         business_day(job.end_at)
-                        if job is not None
-                        and job.job_type == "historical_combined"
-                        and job.end_at
+                        if job.job_type == "historical_combined" and job.end_at
                         else None
                     ),
                     "interval": interval,
@@ -710,12 +706,20 @@ class JobProcessor:
                     "file_name": output_filename,
                     "file_size": file_size,
                     "resolution": resolution,
-                    "thumbnail_path": thumbnail_path,
                     "status": "completed",
                     "completed_at": datetime.now(UTC),
                 },
             )
             await db.commit()
+
+        if output_exists:
+            thumbnail_path = await ffmpeg.generate_thumbnail(
+                output_path, duration_seconds, probe_timeout
+            )
+            async with get_db_context() as db:
+                await timelapse_crud.set_thumbnail(
+                    db, record.id, thumbnail_path=thumbnail_path
+                )
 
         logger.info(
             "Created timelapse record",

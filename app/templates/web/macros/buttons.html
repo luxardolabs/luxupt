@@ -123,7 +123,7 @@
         data-confirm-text="{{ confirm_text }}"
         data-text="{{ text }}"
         x-data="{ confirm: false, loading: false }"
-        @click="if(loading) return; if(confirm) { loading = true; App.send($el.dataset.method, $el.dataset.url, {target: $el.dataset.target, swap: $el.dataset.swap}).finally(() => { loading = false; confirm = false; }); } else { confirm = true; setTimeout(() => confirm = false, Number($el.dataset.timeout)); }"
+        @click="if(loading) return; if(confirm) { loading = true; htmx.ajax($el.dataset.method, $el.dataset.url, {target: $el.dataset.target, swap: $el.dataset.swap}).finally(() => { loading = false; confirm = false; }); } else { confirm = true; setTimeout(() => confirm = false, Number($el.dataset.timeout)); }"
         :class="loading ? 'bg-surface-500 cursor-wait opacity-75' : (confirm ? 'bg-danger-600 shadow-glow-danger' : 'bg-danger-500 shadow-danger-500/25 hover:bg-danger-400 hover:shadow-danger-500/40')"
         :disabled="loading"
         class="{{ btn_base }} {{ size_class }} text-white shadow-lg focus:ring-danger-500 transition-all">

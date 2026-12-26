@@ -93,7 +93,7 @@ def test_a_collapsible_section_adds_no_generic_name_to_the_alpine_scope() -> Non
 def test_a_delete_icon_button_disarms_before_it_fires() -> None:
     attrs = dict(_attributes(MACROS["delete_icon_button"]))
 
-    assert attrs["@click"].index("armed = null") < attrs["@click"].index("App.send")
+    assert attrs["@click"].index("armed = null") < attrs["@click"].index("htmx.ajax")
 
 
 def test_a_delete_icon_button_fires_only_the_action_that_was_armed() -> None:

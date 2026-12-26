@@ -181,6 +181,7 @@ def job_card_urls(path: PathFor, job_id: str, *, thumbnail: str = "") -> dict[st
         "cancel": str(path("timelapse_jobs.cancel_job", job_id=job_id)),
         "remove": str(path("timelapse_jobs.delete_job", job_id=job_id)),
         "target": f"#job-{job_id}",
+        "ended_target": f"#ended-job-{job_id}",
         "thumbnail": thumbnail,
     }
 
