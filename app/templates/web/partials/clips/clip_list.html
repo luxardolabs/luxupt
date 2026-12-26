@@ -55,4 +55,4 @@
 {% else %}
 {{ empty_state('scissors', 'No clips yet', 'A clip appears here about a minute after its event ends') }}
 {% endif %}
-<p class="mt-4 text-xs text-surface-200">Clips are kept {% include "partials/clips/clip_retention.html" %}</p>
+<p class="mt-4 text-xs text-surface-200">Clips are kept {% with oob = false %}{% include "partials/clips/clip_retention.html" %}{% endwith %}</p>
