@@ -31,7 +31,7 @@ def _conf() -> str:
 
 def _values(directive: str, block: str) -> list[str]:
     """Every value a directive is given, in order, its spaces collapsed."""
-    found = re.findall(rf"(?:^|[;{{}}\s]){directive}\s+([^;]+);", block)
+    found = re.findall(rf"(?<![^;{{}}\s]){directive}\s+([^;]+);", block)
     return [" ".join(value.split()) for value in found]
 
 
@@ -95,11 +95,8 @@ def test_production_publishes_no_port_on_its_host() -> None:
 
 
 def test_the_front_listens_on_443_alone() -> None:
-    assert sorted(_values("listen", _conf())) == [
-        "443 ssl",
-        "443 ssl",
-        "443 ssl default_server",
-    ]
+    sites = ["443 ssl"] * len(ROUTES)
+    assert sorted(_values("listen", _conf())) == [*sites, "443 ssl default_server"]
     assert _values("include", _conf()) == ["/etc/nginx/mime.types"]
 
 
