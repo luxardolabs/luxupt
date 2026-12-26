@@ -944,6 +944,7 @@ class TimelapseService:
 
             # Store PID in database for process management (killing on cancel)
             await self._store_process_pid(job_key, process.pid)
+            await ffmpeg.end_before_the_app(process.pid)
 
             # Track progress in background (pass sorted image files for thumbnail display)
             progress_tracker = ProgressTracker(

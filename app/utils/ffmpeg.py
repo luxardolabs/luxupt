@@ -9,7 +9,9 @@ the probe and thumbnail code.
 import asyncio
 import json
 import logging
+import os
 import re
+import signal
 import subprocess
 from collections.abc import Awaitable, Callable
 from itertools import groupby
@@ -51,6 +53,56 @@ def redact_stream_address(text: str, stream_url: str) -> str:
     redacted = _STREAM_WORDS.sub(r"\1 <redacted>", redacted)
     redacted = _URL_IN_TEXT.sub(r"\1://<redacted>", redacted)
     return _UNRESOLVED_HOST.sub(r"\1<redacted>\2", redacted)
+
+
+PROC = Path("/proc")
+
+
+async def end_before_the_app(pid: int) -> None:
+    """Have the kernel end this process before the web app when memory runs out.
+
+    A child inherits the container's ``oom_score_adj``, which protects the app, and an encode is
+    what uses the memory. Raising the value needs no privilege. A host that refuses it encodes all
+    the same.
+    """
+
+    def _raise() -> None:
+        score = PROC / str(pid) / "oom_score_adj"
+        if int(score.read_text()) < 0:
+            score.write_text("0")
+
+    try:
+        await asyncio.to_thread(_raise)
+    except (OSError, ValueError) as e:
+        logger.warning(
+            "Could not raise ffmpeg's oom_score_adj",
+            extra={"pid": pid, "error_type": type(e).__name__},
+        )
+
+
+def end_encode(pid: int) -> bool:
+    """Stop the ffmpeg with this stored process id. True when it was told to stop.
+
+    An id outlives its process: after a restart it can belong to anything in the container, the
+    app included, so only a process that is ffmpeg gets the signal.
+    """
+    try:
+        name = (PROC / str(pid) / "comm").read_text().strip()
+        if name != "ffmpeg":
+            logger.info("No encode to stop: its process id is another program's now")
+            return False
+        os.kill(pid, signal.SIGTERM)
+    except FileNotFoundError, ProcessLookupError:
+        logger.debug("The encode had already ended", extra={"pid": pid})
+        return False
+    except OSError as e:
+        logger.warning(
+            "Could not stop an encode",
+            extra={"pid": pid, "error_type": type(e).__name__},
+            exc_info=True,
+        )
+        return False
+    return True
 
 
 # How long reading one image's size may take.

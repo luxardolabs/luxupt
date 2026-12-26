@@ -260,6 +260,7 @@ ______________________________________________________________________
 
    - FFmpeg memory usage scales with video resolution and number of source images
    - If FFmpeg is killed by the OS (OOM), the error will show "FFmpeg process killed (no output)"
+   - With the supplied `compose.yml`, the OS ends the video before LuxUPT itself, so capturing goes on
    - Common in LXC containers or memory-constrained environments
    - **Solution:** Increase container/host memory — 16GB is a safe target for many high-resolution cameras
    - Manual creation may succeed while scheduled runs fail if other processes are competing for memory at the scheduled time

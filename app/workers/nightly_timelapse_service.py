@@ -4,8 +4,6 @@ import asyncio
 import contextlib
 import fcntl
 import logging
-import os
-import signal
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
@@ -210,22 +208,11 @@ class NightlyTimelapseService:
         # First, get all running jobs to kill their FFmpeg processes
         running_jobs = await job_crud.get_running_with_pids(db)
         for job in running_jobs:
-            if job.pid and job.job_id not in jobs_here:
-                try:
-                    os.kill(job.pid, signal.SIGTERM)
-                    logger.info(
-                        "Killed orphaned FFmpeg process on startup",
-                        extra={"job_id": job.job_id, "pid": job.pid},
-                    )
-                # swallowed-exceptions: the process already exited, which is what killing it wanted
-                except ProcessLookupError:
-                    pass
-                except Exception as e:
-                    logger.warning(
-                        "Failed to kill orphaned FFmpeg",
-                        extra={"pid": job.pid, "error_type": type(e).__name__},
-                        exc_info=True,
-                    )
+            if job.pid and job.job_id not in jobs_here and ffmpeg.end_encode(job.pid):
+                logger.info(
+                    "Killed orphaned FFmpeg process on startup",
+                    extra={"job_id": job.job_id, "pid": job.pid},
+                )
 
         # Mark all stale jobs as failed and clear PIDs
         stale = await end_stale_jobs(db, "Killed on restart", but_not=jobs_here)

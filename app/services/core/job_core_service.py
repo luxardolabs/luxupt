@@ -2,8 +2,6 @@
 
 import asyncio
 import logging
-import os
-import signal
 import subprocess
 from collections.abc import Collection
 from contextlib import nullcontext
@@ -201,34 +199,8 @@ class JobCoreService:
         # First get the PID before canceling
         pid = await job_crud.get_pid(self.db, job_id)
 
-        # Kill the FFmpeg process if it's running
-        if pid:
-            try:
-                os.kill(pid, signal.SIGTERM)
-                logger.info(
-                    "Killed FFmpeg process", extra={"job_id": job_id, "pid": pid}
-                )
-            except ProcessLookupError:
-                # Process already finished
-                logger.debug(
-                    "FFmpeg process already finished",
-                    extra={"job_id": job_id, "pid": pid},
-                )
-            except PermissionError:
-                logger.warning(
-                    "Permission denied killing FFmpeg",
-                    extra={"job_id": job_id, "pid": pid},
-                )
-            except Exception as e:
-                logger.warning(
-                    "Failed to kill FFmpeg process",
-                    extra={
-                        "job_id": job_id,
-                        "pid": pid,
-                        "error_type": type(e).__name__,
-                    },
-                    exc_info=True,
-                )
+        if pid and ffmpeg.end_encode(pid):
+            logger.info("Killed FFmpeg process", extra={"job_id": job_id, "pid": pid})
 
         job = await job_crud.cancel_job(self.db, job_id)
         return JobRead.model_validate(job) if job else None
@@ -246,22 +218,11 @@ class JobCoreService:
         # First, get all running jobs to kill their FFmpeg processes
         running_jobs = await job_crud.get_running_with_pids(self.db)
         for job in running_jobs:
-            if job.pid:
-                try:
-                    os.kill(job.pid, signal.SIGTERM)
-                    logger.info(
-                        "Killed orphaned FFmpeg process",
-                        extra={"job_id": job.job_id, "pid": job.pid},
-                    )
-                # swallowed-exceptions: the process already exited, which is what killing it wanted
-                except ProcessLookupError:
-                    pass
-                except Exception as e:
-                    logger.warning(
-                        "Failed to kill orphaned FFmpeg",
-                        extra={"pid": job.pid, "error_type": type(e).__name__},
-                        exc_info=True,
-                    )
+            if job.pid and ffmpeg.end_encode(job.pid):
+                logger.info(
+                    "Killed orphaned FFmpeg process",
+                    extra={"job_id": job.job_id, "pid": job.pid},
+                )
 
         # Now mark all stale jobs as failed and clear PIDs
         return len(await end_stale_jobs(self.db, "Marked as stale by user"))
