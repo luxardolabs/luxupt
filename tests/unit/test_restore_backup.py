@@ -31,6 +31,10 @@ def _database(path: Path, mark: str, revision: str = HEAD) -> Path:
             "CREATE TABLE captures (id); CREATE TABLE timelapses (id);"
             "CREATE TABLE jobs (status, error, pid, completed_at);"
             "CREATE TABLE marks (mark);"
+            "CREATE TABLE backup_settings (retention); CREATE TABLE fetch_settings (id);"
+            "CREATE TABLE scheduler_settings (keep_images);"
+            "INSERT INTO backup_settings VALUES (3); INSERT INTO fetch_settings VALUES (1);"
+            "INSERT INTO scheduler_settings VALUES (0);"
         )
         db.execute("INSERT INTO alembic_version VALUES (?)", (revision,))
         db.execute("INSERT INTO marks VALUES (?)", (mark,))
@@ -151,6 +155,48 @@ def test_live_jobs_of_the_backup_are_ended(live: Path) -> None:
     assert rows == [("failed", None, 0), ("failed", None, 0), ("completed", 7, 1)]
 
 
+def _set_limits(path: Path, backups: int, clip_days: int, keep_images: int) -> None:
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("ALTER TABLE fetch_settings ADD COLUMN clip_retention_days")
+        db.execute("UPDATE backup_settings SET retention = ?", (backups,))
+        db.execute("UPDATE fetch_settings SET clip_retention_days = ?", (clip_days,))
+        db.execute("UPDATE scheduler_settings SET keep_images = ?", (keep_images,))
+        db.commit()
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["same", "before-the-setting"])
+def test_files_are_deleted_by_the_limits_set_now(live: Path, older: bool) -> None:
+    """LuxUPT applies them in its first seconds, before anyone can raise them again."""
+    backup = _database(live.parent / "backups" / "b.db", "backup")
+    if not older:
+        _set_limits(backup, 3, 90, 0)
+    _set_limits(live, 30, 0, 1)
+    _restore(backup, live)
+    assert _read(live) == [("backup",)]
+    limits = _read(
+        live,
+        "SELECT retention, clip_retention_days, keep_images "
+        "FROM backup_settings, fetch_settings, scheduler_settings",
+    )
+    assert limits == [(30, 0, 1)]
+
+
+def test_an_emptied_database_keeps_its_log(live: Path) -> None:
+    killed = _killed(live)
+    killed.write_bytes(b"")
+    kept = _restore(_database(live.parent / "backups" / "b.db", "backup"), killed)
+    assert kept
+    assert kept.with_name(f"{kept.name}-wal").stat().st_size > 0
+    assert _read(killed) == [("backup",)]
+
+
+def _with_a_journal(path: Path) -> Path:
+    """As a kill leaves a backup written over an older one: a mix that passes SQLite's check."""
+    _database(path, "backup")
+    path.with_name(f"{path.name}-journal").write_bytes(b"the older one's pages")
+    return path
+
+
 def _cut_short(path: Path) -> Path:
     whole = path.read_bytes()
     path.write_bytes(whole[: len(whole) // 2])
@@ -175,12 +221,13 @@ def _text(path: Path) -> Path:
     [
         lambda path: path,
         lambda path: _cut_short(_database(path, "backup")),
+        _with_a_journal,
         _other_program,
         _text,
         lambda path: _database(path, "backup", "fffffffffff0"),
         lambda path: path.parent.parent / "timelapse.db",
     ],
-    ids=["missing", "cut-short", "another", "text", "newer", "itself"],
+    ids=["missing", "cut-short", "journal", "another", "text", "newer", "itself"],
 )
 def test_an_unusable_backup_changes_nothing(live: Path, make: object) -> None:
     assert callable(make)

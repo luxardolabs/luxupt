@@ -18,9 +18,15 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "fetch_settings", sa.Column("clip_retention_days", sa.Integer(), nullable=True)
-    )
+    # A restored older backup has the column already, with the limit set at the time
+    stored = {
+        c["name"] for c in sa.inspect(op.get_bind()).get_columns("fetch_settings")
+    }
+    if "clip_retention_days" not in stored:
+        op.add_column(
+            "fetch_settings",
+            sa.Column("clip_retention_days", sa.Integer(), nullable=True),
+        )
 
 
 def downgrade() -> None:

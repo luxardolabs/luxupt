@@ -42,13 +42,21 @@ def _luxupt_stopped(lock_path: Path) -> Iterator[None]:
         yield
 
 
+def _has_content(path: Path) -> bool:
+    return path.exists() and path.stat().st_size > 0
+
+
 def _open_backup(backup: Path) -> sqlite3.Connection:
     """The backup, for reading only. A file with no log beside it is whole by itself, and is read
     without making one, so its folder may be read-only."""
+    backup = backup.resolve()
+    if _has_content(backup.with_name(f"{backup.name}-journal")):
+        raise RestoreRefusedError(
+            "The backup was cut short: it has a -journal file. Use another backup"
+        )
     log = backup.with_name(f"{backup.name}-wal")
-    whole = not log.exists() or log.stat().st_size == 0
-    mode = "immutable=1" if whole else "mode=ro"
-    return sqlite3.connect(f"{backup.resolve().as_uri()}?{mode}", uri=True)
+    mode = "mode=ro" if _has_content(log) else "immutable=1"
+    return sqlite3.connect(f"{backup.as_uri()}?{mode}", uri=True)
 
 
 def _check(source: sqlite3.Connection) -> None:
@@ -77,6 +85,47 @@ def _end_live_jobs(copy: sqlite3.Connection) -> None:
     copy.commit()
 
 
+# What decides which files LuxUPT deletes: how each is read, and written where it is known
+_LIMITS = (
+    (
+        "SELECT retention FROM backup_settings",
+        "UPDATE backup_settings SET retention = ?",
+    ),
+    (
+        "SELECT clip_retention_days FROM fetch_settings",
+        "UPDATE fetch_settings SET clip_retention_days = ?",
+    ),
+    (
+        "SELECT keep_images FROM scheduler_settings",
+        "UPDATE scheduler_settings SET keep_images = ?",
+    ),
+)
+
+
+def _keep_the_limits(database: Path, copy: sqlite3.Connection) -> None:
+    """Have the copy delete files by the limits set now. LuxUPT applies them in its first
+    seconds, so an older, lower one would delete clips, backups and images kept since."""
+    columns = {row[1] for row in copy.execute("PRAGMA table_info(fetch_settings)")}
+    if columns and "clip_retention_days" not in columns:
+        # From before the setting. Its migration takes the column as it finds it
+        copy.execute(
+            "ALTER TABLE fetch_settings ADD COLUMN clip_retention_days INTEGER"
+        )
+    with closing(sqlite3.connect(database)) as live:
+        for read, write in _LIMITS:
+            try:
+                row = live.execute(read).fetchone()
+                if row is not None:
+                    copy.execute(write, row)
+            except sqlite3.DatabaseError as e:
+                logger.warning(
+                    "A limit could not be read, so the backup's own applies. Check how long "
+                    "clips, backups and source images are kept",
+                    extra={"error_type": type(e).__name__},
+                )
+    copy.commit()
+
+
 def _files_of(database: Path) -> list[Path]:
     """The database file and what SQLite keeps beside it, the file itself last."""
     return [
@@ -87,6 +136,8 @@ def _files_of(database: Path) -> list[Path]:
 
 def _fold_in_the_log(database: Path) -> None:
     """Have the whole database in its one file. A damaged one is kept with its log."""
+    if not _has_content(database):
+        return  # SQLite takes it for a new one, and deletes the log
     try:
         with closing(sqlite3.connect(database)) as live:
             live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -153,6 +204,8 @@ def _replace(database: Path, backup: Path) -> Path | None:
             source.backup(copy)
             copy.execute("PRAGMA journal_mode = DELETE")
             _end_live_jobs(copy)
+            if _has_content(database):
+                _keep_the_limits(database, copy)
         if database.exists():
             shutil.copymode(database, copy_path)
             _fold_in_the_log(database)
