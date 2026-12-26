@@ -22,16 +22,16 @@ depends_on: str | Sequence[str] | None = None
 
 def _has_column() -> bool:
     columns = sa.inspect(op.get_bind()).get_columns("timelapses")
-    return "images_deleted" in {c["name"] for c in columns}
+    return "is_only_copy" in {c["name"] for c in columns}
 
 
 def upgrade() -> None:
     if not _has_column():
         op.add_column(
-            "timelapses", sa.Column("images_deleted", sa.Boolean(), nullable=True)
+            "timelapses", sa.Column("is_only_copy", sa.Boolean(), nullable=True)
         )
 
 
 def downgrade() -> None:
     if _has_column():
-        op.drop_column("timelapses", "images_deleted")
+        op.drop_column("timelapses", "is_only_copy")

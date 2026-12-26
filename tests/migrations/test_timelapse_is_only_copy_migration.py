@@ -1,4 +1,4 @@
-"""`e5c9b2d7a814` adds `timelapses.images_deleted`, unknown for the videos there were."""
+"""`e5c9b2d7a814` adds `timelapses.is_only_copy`, unknown for the videos there were."""
 
 from pathlib import Path
 
@@ -32,16 +32,16 @@ def test_the_videos_stay_and_what_is_not_known_is_null(tmp_path: Path) -> None:
         conn.execute(sa.text(VIDEO))
 
     command.upgrade(cfg, "e5c9b2d7a814")
-    assert _videos(engine, "images_deleted") == [("yard", 1440, None)]
+    assert _videos(engine, "is_only_copy") == [("yard", 1440, None)]
 
     # A run stopped before the revision was recorded is run again.
     with engine.begin() as conn:
         conn.execute(sa.text("UPDATE alembic_version SET version_num = 'a7c1e5d92b48'"))
     command.upgrade(cfg, "e5c9b2d7a814")
-    assert _videos(engine, "images_deleted") == [("yard", 1440, None)]
+    assert _videos(engine, "is_only_copy") == [("yard", 1440, None)]
 
     command.downgrade(cfg, "a7c1e5d92b48")
     columns = {c["name"] for c in sa.inspect(engine).get_columns("timelapses")}
-    assert "images_deleted" not in columns
+    assert "is_only_copy" not in columns
     assert _videos(engine, "interval") == [("yard", 1440, 60)]
     engine.dispose()

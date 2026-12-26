@@ -474,10 +474,10 @@ class TimelapseService:
         for path, record in found.items():
             if record is None or not record.frame_count or record.frame_count > images:
                 continue
-            deleted = record.images_deleted
-            if deleted is None:
-                deleted = not keep_images
-            if not deleted:
+            only_copy = record.is_only_copy
+            if only_copy is None:
+                only_copy = not keep_images
+            if not only_copy:
                 self.replaced_records.append(record.id)
                 return path
         name = _day_video_name(camera_safe_name, day, interval)

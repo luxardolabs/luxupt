@@ -798,7 +798,7 @@ class JobProcessor:
                     "file_size": file_size,
                     "resolution": resolution,
                     "thumbnail_path": thumbnail_path,
-                    "images_deleted": timelapse_service.deletes_images
+                    "is_only_copy": timelapse_service.deletes_images
                     if encoded
                     else None,
                     "status": "completed",
