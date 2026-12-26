@@ -107,6 +107,7 @@ async def test_cameras() -> bool:
         return False
     async with CameraManager(settings) as manager:
         try:
+            _check_port(settings.base_url)
             cameras = await manager.get_cameras(force_refresh=True)
         except (
             httpx.HTTPError,
@@ -124,6 +125,12 @@ async def test_cameras() -> bool:
             sys.stdout.write("UniFi Protect answered, but it has no cameras\n")
             return False
         return await _snapshot_each(manager, cameras)
+
+
+def _check_port(address: str) -> None:
+    """Refuse a port no address can have: the client passes it on, and the connection breaks on it."""
+    if (httpx.URL(address).port or 0) > 65535:
+        raise httpx.InvalidURL("The port is above 65535")
 
 
 def _why_no_list(error: Exception) -> str:

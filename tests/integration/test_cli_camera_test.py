@@ -151,7 +151,10 @@ async def test_every_camera_answering_is_a_success(
     assert await _run(capsys) == (0, "Yard 1: OK\n1 of 1 cameras gave a snapshot\n")
 
 
-@pytest.mark.parametrize("address", ["https://protect.invalid:port/x", "protect/x"])
+@pytest.mark.parametrize(
+    "address",
+    ["https://protect.invalid:port/x", "https://127.0.0.1:74433/x", "protect/x"],
+)
 async def test_a_mistyped_address_is_reported(
     durable_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
