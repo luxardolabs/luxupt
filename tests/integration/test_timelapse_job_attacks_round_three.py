@@ -20,6 +20,7 @@ from app.crud import job_crud, scheduler_settings_crud
 from app.db.database import get_db_context
 from app.models import Activity, Timelapse
 from app.models.enum_model import HistoricalFailure, JobStatus, JobType
+from app.services.core.settings_core_service import SettingsCoreService
 from tests.integration.test_images_the_video_lacks import (
     DAY,
     FRAMES,
@@ -263,7 +264,7 @@ async def test_a_fetch_that_cannot_write_keeps_the_image(
         async def historical_snapshot(self, *_a: object) -> bytes:
             return good
 
-    async def creds() -> tuple[str, str, str, bool]:
+    async def creds(_self: object) -> tuple[str, str, str, bool]:
         return "https://protect.invalid", "u", "p", True
 
     def write_bytes(self: Path, data: bytes) -> int:
@@ -273,7 +274,7 @@ async def test_a_fetch_that_cannot_write_keeps_the_image(
             return f.write(data)
 
     monkeypatch.setattr(fetching, "ProtectClient", Protect)
-    monkeypatch.setattr(fetching, "_resolve_protect_creds", creds)
+    monkeypatch.setattr(SettingsCoreService, "get_protect_credentials", creds)
     monkeypatch.setattr(Path, "write_bytes", write_bytes)
     start = datetime(2026, 10, 1, 12, tzinfo=UTC)
     async with archive.maker() as db:
