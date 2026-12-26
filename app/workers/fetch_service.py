@@ -440,7 +440,8 @@ class FetchService:
         """Trigger camera sync on demand (e.g., after settings change).
 
         Reloads settings and syncs cameras from API to database.
-        Returns number of cameras synced, or -1 on error.
+        Returns number of cameras synced, or -1 on error. The connection stays open for this
+        service: a caller that does not run it calls close().
         """
         try:
             # Reload settings and reinitialize camera manager
@@ -583,14 +584,17 @@ class FetchService:
 
         self.interval_tasks.clear()
 
-        # Close camera manager
-        if hasattr(self, "camera_manager"):
-            await self.camera_manager.__aexit__(None, None, None)
+        await self.close()
 
         # Stop image service
         await image_service.stop()
 
         logger.info("Fetch service stopped")
+
+    async def close(self) -> None:
+        """Close the connection to Protect, if one was opened."""
+        if hasattr(self, "camera_manager"):
+            await self.camera_manager.__aexit__(None, None, None)
 
     async def capture_once(
         self, timestamp: int, interval: int

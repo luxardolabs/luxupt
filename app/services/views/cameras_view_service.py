@@ -768,7 +768,10 @@ class CamerasViewService:
 
             # Sync cameras using FetchService
             fetch_service = FetchService()
-            synced = await fetch_service.sync_cameras()
+            try:
+                synced = await fetch_service.sync_cameras()
+            finally:
+                await fetch_service.close()
 
             if synced >= 0:
                 return (
