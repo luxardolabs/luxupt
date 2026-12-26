@@ -1,5 +1,6 @@
 {# User form result partial - shows success/error messages #}
 {% from "macros/alerts.html" import alert, alert_block %}
+{% from "macros/buttons.html" import primary %}
 
 {% if success %}
 <div hx-get="{{ users_list_url }}"
@@ -10,6 +11,11 @@
     <p class="text-xs text-success-400/70 mt-2">Refreshing list...</p>
 </div>
 <div data-init="panel-result-close" data-init-delay="1500" class="hidden"></div>
+{# Done: the panel's button is off, so a second click cannot send it again and put an error over this.
+   It keeps its place, or the click would land on Cancel and close the panel before the list reloads. #}
+<span id="user-panel-action" hx-swap-oob="true">
+    {{ primary(action_label, icon_name='check', disabled=true) }}
+</span>
 {% else %}
 {% call alert_block(type="danger", title="Error") %}
     <ul class="list-disc list-inside space-y-0.5">

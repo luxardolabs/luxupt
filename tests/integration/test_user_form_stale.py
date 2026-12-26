@@ -182,6 +182,27 @@ async def test_a_sign_in_after_the_form_was_opened_does_not_make_it_stale(
     assert saved.status_code == 200
 
 
+async def test_a_second_click_cannot_put_an_error_over_a_change_that_was_made(
+    auth_client: AsyncClient, carol: User
+) -> None:
+    """The button is off while the request runs, and stays off, in its place, once it worked."""
+    carol_id = carol.id
+    form = await auth_client.get(f"/system/partials/user-form?user_id={carol_id}")
+    panel = await auth_client.get(f"/system/partials/user-delete-confirm/{carol_id}")
+    data = {"username": "caroline", "user_fingerprint": "old"}
+    refused = await auth_client.post(f"/system/users/{carol_id}", data=data)
+    data["user_fingerprint"] = await _opened_form(auth_client, carol_id)
+    saved = await auth_client.post(f"/system/users/{carol_id}", data=data)
+
+    assert 'hx-disabled-elt="#user-panel-action button"' in form.text
+    assert 'hx-disabled-elt="this"' in panel.text
+    for page in (form, panel):
+        assert page.text.count('<span id="user-panel-action">') == 1
+    done = saved.text.split('<span id="user-panel-action" hx-swap-oob="true">')[1]
+    assert re.search(r"<button[^>]*\sdisabled\s[^>]*>.*?Save\s*</button>", done, re.S)
+    assert "hx-swap-oob" not in refused.text
+
+
 async def test_an_open_form_and_panel_act_on_their_user(
     auth_client: AsyncClient, db: AsyncSession, carol: User
 ) -> None:
