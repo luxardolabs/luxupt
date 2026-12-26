@@ -191,7 +191,6 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
             .where(*_has_images(camera_id))
             .order_by(CaptureTotal.capture_date.desc())
         )
-        # unbounded-reads: one row per day there are captures of (added 2026-12-26)
         return list((await db.execute(query)).scalars())
 
     async def get_image_intervals(
@@ -209,7 +208,6 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
             .where(*_has_images(camera_id, start_date, end_date))
             .order_by(CaptureTotal.interval)
         )
-        # unbounded-reads: one row per interval the site captures at (added 2026-12-26)
         return list((await db.execute(query)).scalars())
 
     async def count_images(
