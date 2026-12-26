@@ -101,8 +101,9 @@ class FetchSettingsRead(FetchSettingsBase):
     api_key: str | None = None
     username: str | None = None
     password: str | None = None
-    created_at: datetime
-    updated_at: datetime
+    # None for the defaults that stand in for a missing row
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
     def get_intervals(self) -> list[int]:
         """The configured intervals, or the default [60] when none are set."""

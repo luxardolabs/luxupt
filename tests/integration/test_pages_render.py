@@ -8,9 +8,13 @@ template signature, a bad context, or a broken template surfaces here as a 500.
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.user_crud import user_crud
+from app.models.backup_settings_model import BackupSettings
+from app.models.fetch_settings_model import FetchSettings
+from app.models.scheduler_settings_model import SchedulerSettings
 
 
 @pytest_asyncio.fixture
@@ -85,3 +89,13 @@ class TestAuthenticatedPages:
         # The value here is that an unknown path is handled gracefully, never a 500.
         resp = await auth_client.get("/no/such/route", follow_redirects=True)
         assert resp.status_code == 404
+
+
+async def test_the_system_page_shows_the_defaults_when_the_settings_rows_are_gone(
+    auth_client: AsyncClient, db: AsyncSession
+) -> None:
+    for model in (FetchSettings, SchedulerSettings, BackupSettings):
+        await db.execute(delete(model))
+    await db.flush()
+    resp = await auth_client.get("/system")
+    assert resp.status_code == 200

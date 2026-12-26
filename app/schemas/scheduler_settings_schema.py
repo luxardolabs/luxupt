@@ -63,5 +63,6 @@ class SchedulerSettingsRead(SchedulerSettingsBase):
     id: int
     source: ScheduleSource
     last_run_at: datetime | None = None
-    created_at: datetime
-    updated_at: datetime
+    # None for the defaults that stand in for a missing row
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

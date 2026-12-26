@@ -14,8 +14,9 @@ class BackupSettingsRead(BaseModel):
     retention: int
     interval: int
     backup_dir: str
-    created_at: datetime
-    updated_at: datetime
+    # None for the defaults that stand in for a missing row
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
     @property
     def enabled(self) -> bool:
