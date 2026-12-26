@@ -2,6 +2,7 @@
 
 """CLI commands for the application."""
 
+import asyncio
 import logging
 import sys
 import tempfile
@@ -109,13 +110,14 @@ async def test_cameras() -> bool:
             cameras = await manager.get_cameras(force_refresh=True)
         except (
             httpx.HTTPError,
+            httpx.InvalidURL,
             ProtectApiUnavailableError,
             TimeoutError,
+            TypeError,
             ValueError,
         ) as e:
-            reason = str(e) or f"no answer in {settings.request_timeout} seconds"
             sys.stdout.write(
-                f"UniFi Protect did not give its list of cameras: {reason}\n"
+                f"UniFi Protect did not give its list of cameras: {_why_no_list(e)}\n"
             )
             return False
         if not cameras:
@@ -124,11 +126,35 @@ async def test_cameras() -> bool:
         return await _snapshot_each(manager, cameras)
 
 
+def _why_no_list(error: Exception) -> str:
+    """What went wrong, in words. The client's own text can quote the address, a password in it
+    included, or the API key, so it is shown only where it names neither."""
+    match error:
+        case httpx.HTTPStatusError():
+            status = error.response.status_code
+            hint = ". Check the API key" if status in (401, 403) else ""
+            return f"it answered HTTP {status}{hint}"
+        case TimeoutError() | httpx.TimeoutException():
+            return "it did not answer in time"
+        case httpx.ConnectError() | ProtectApiUnavailableError():
+            return str(error)
+        case httpx.InvalidURL() | httpx.UnsupportedProtocol():
+            return "its address is not a valid https:// address"
+        case httpx.LocalProtocolError() | UnicodeError():
+            return "the address or the API key holds a character that cannot be sent"
+        case httpx.HTTPError():
+            return "the connection was lost"
+        case _:
+            return "its answer is not a list of cameras"
+
+
 async def _snapshot_each(manager: CameraManager, cameras: list[Camera]) -> bool:
     """Take one snapshot of each camera, and say how it went."""
     working = 0
     with tempfile.TemporaryDirectory() as folder:
         for number, camera in enumerate(cameras):
+            # Within the request limit, or Protect refuses a camera that works
+            await asyncio.sleep(1 / manager.settings.effective_rate_limit)
             result = await manager.capture_snapshot(
                 camera,
                 str(Path(folder) / f"{number}.jpg"),

@@ -149,3 +149,93 @@ async def test_every_camera_answering_is_a_success(
     console(answer)
 
     assert await _run(capsys) == (0, "Yard 1: OK\n1 of 1 cameras gave a snapshot\n")
+
+
+@pytest.mark.parametrize("address", ["https://protect.invalid:port/x", "protect/x"])
+async def test_a_mistyped_address_is_reported(
+    durable_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    address: str,
+) -> None:
+    monkeypatch.setattr(config, "UNIFI_PROTECT_BASE_URL", address)
+    monkeypatch.setattr(config, "UNIFI_PROTECT_API_KEY", KEY)
+
+    code, report = await _run(capsys)
+
+    assert code == 1
+    assert "its address is not a valid https:// address" in report
+
+
+async def test_an_answer_that_is_not_a_list_is_reported(
+    console: Callable[[Answer], None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    console(lambda _request: httpx.Response(200, json=5))
+
+    code, report = await _run(capsys)
+
+    assert code == 1
+    assert "not a list of cameras" in report
+
+
+async def test_a_password_in_the_address_is_not_printed(
+    console: Callable[[Answer], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        config, "UNIFI_PROTECT_BASE_URL", "https://me:HiddenPw@protect.invalid/x"
+    )
+    console(lambda _request: httpx.Response(401))
+
+    code, report = await _run(capsys)
+
+    assert code == 1
+    assert "HiddenPw" not in report
+
+
+async def test_a_key_that_cannot_be_sent_is_not_printed(
+    durable_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async def listen(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.close()
+
+    server = await asyncio.start_server(listen, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(config, "UNIFI_PROTECT_BASE_URL", f"http://127.0.0.1:{port}/x")
+    monkeypatch.setattr(config, "UNIFI_PROTECT_API_KEY", f"{KEY}\nsecond-line")
+
+    code, report = await _run(capsys)
+    server.close()
+
+    assert code == 1
+    assert "a character that cannot be sent" in report
+    assert KEY not in report
+
+
+async def test_the_snapshots_keep_to_the_request_limit(
+    console: Callable[[Answer], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    waits: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr("app.cli.commands.asyncio.sleep", wait)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/cameras"):
+            return httpx.Response(200, json=[_camera(1), _camera(2)])
+        return httpx.Response(200, headers=JPEG, content=b"x" * 5000)
+
+    console(answer)
+
+    code, _report = await _run(capsys)
+
+    assert code == 0
+    # 10 requests a second, less the 20 % kept back
+    assert waits == [pytest.approx(0.125)] * 2
