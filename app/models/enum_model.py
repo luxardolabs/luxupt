@@ -95,6 +95,10 @@ class JobStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# A job that has not ended: it can be cancelled, and its record must not be removed.
+LIVE_JOB_STATUSES = (JobStatus.PENDING, JobStatus.RUNNING)
+
+
 class HistoricalFailure(StrEnum):
     """Why a recordings job could not get its images: a job row's `result_details["reason"]`."""
 

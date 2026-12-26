@@ -178,7 +178,8 @@ def job_card_urls(path: PathFor, job_id: str, *, thumbnail: str = "") -> dict[st
     """
     return {
         "poll": str(path("timelapse_jobs.job_progress_partial", job_id=job_id)),
-        "cancel": str(path("timelapse_jobs.delete_job", job_id=job_id)),
+        "cancel": str(path("timelapse_jobs.cancel_job", job_id=job_id)),
+        "remove": str(path("timelapse_jobs.delete_job", job_id=job_id)),
         "target": f"#job-{job_id}",
         "thumbnail": thumbnail,
     }

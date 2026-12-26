@@ -340,7 +340,7 @@
     <div class="p-3">
         <div class="flex items-center justify-between mb-1">
             <span class="font-medium text-surface-100 text-sm truncate">{{ job.camera_safe_name | replace('_', ' ') }}</span>
-            {% if session_is_admin %}{{ delete_icon_button(hx_delete=urls.cancel, hx_target=urls.target, hx_swap='delete', title='Cancel job') }}{% endif %}
+            {% if session_is_admin %}{{ delete_icon_button(hx_post=urls.cancel, hx_target=urls.target, hx_swap='delete', title='Cancel job', element_id='cancel-' ~ job.job_id) }}{% endif %}
         </div>
         <p class="text-xs text-surface-200 truncate mb-1">{{ job.message or 'Processing...' }}</p>
         <div class="flex items-center gap-3 text-xs text-surface-200">
@@ -362,7 +362,7 @@
     {# Header with badge and delete #}
     <div class="flex items-center justify-between mb-2">
         {{ status_chip('pending') }}
-        {% if session_is_admin %}{{ delete_icon_button(hx_delete=urls.cancel, hx_target=urls.target, hx_swap='delete', title='Cancel job') }}{% endif %}
+        {% if session_is_admin %}{{ delete_icon_button(hx_post=urls.cancel, hx_target=urls.target, hx_swap='delete', title='Cancel job', element_id='cancel-' ~ job.job_id) }}{% endif %}
     </div>
     {# Camera name #}
     <p class="text-sm font-medium text-white truncate mb-2" title="{{ job.camera_safe_name }}">
@@ -396,7 +396,7 @@
             {{ status_chip(job.status) }}
             <span class="text-sm text-white truncate">{{ job.camera_safe_name | replace('_', ' ') }}</span>
         </div>
-        {% if session_is_admin %}{{ delete_icon_button(hx_delete=urls.cancel, hx_target=urls.target, hx_swap='delete', title='Remove from list') }}{% endif %}
+        {% if session_is_admin %}{{ delete_icon_button(hx_delete=urls.remove, hx_target=urls.target, hx_swap='delete', title='Remove from list', element_id='remove-' ~ job.job_id) }}{% endif %}
     </div>
     <p class="text-xs text-surface-200 mt-0.5">
         for <span class="text-surface-100">{{ job.target_date }}</span> · {{ job.interval }}s

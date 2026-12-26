@@ -41,6 +41,10 @@ MACROS = {
         "{{ delete_icon_button(hx_delete=hostile, hx_target=hostile, hx_swap=hostile, "
         "timeout=hostile, title=hostile) }}"
     ),
+    "delete_icon_button with an id": (
+        '{% from "macros/icons.html" import delete_icon_button %}'
+        "{{ delete_icon_button(hx_post=hostile, element_id=hostile) }}"
+    ),
     "icon_toggle_button": (
         '{% from "macros/buttons.html" import icon_toggle_button %}'
         '{{ icon_toggle_button("bars-3", "x-mark", "Menu", hostile) }}'
@@ -89,7 +93,22 @@ def test_a_collapsible_section_adds_no_generic_name_to_the_alpine_scope() -> Non
 def test_a_delete_icon_button_disarms_before_it_fires() -> None:
     attrs = dict(_attributes(MACROS["delete_icon_button"]))
 
-    assert attrs["@click"].index("confirm = false") < attrs["@click"].index("htmx.ajax")
+    assert attrs["@click"].index("armed = null") < attrs["@click"].index("App.send")
+
+
+def test_a_delete_icon_button_fires_only_the_action_that_was_armed() -> None:
+    attrs = dict(_attributes(MACROS["delete_icon_button"]))
+
+    assert "if(armed === $el.dataset.url)" in attrs["@click"]
+
+
+def test_only_a_delete_icon_button_with_its_own_id_is_kept_by_a_morph() -> None:
+    plain = dict(_attributes(MACROS["delete_icon_button"]))
+    named = dict(_attributes(MACROS["delete_icon_button with an id"]))
+
+    assert "data-morph-keep" not in plain
+    assert "data-morph-keep" in named
+    assert named["id"] == HOSTILE
 
 
 def test_a_danger_confirm_recovers_when_the_request_fails() -> None:

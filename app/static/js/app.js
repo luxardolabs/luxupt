@@ -15,6 +15,7 @@ class App {
 		// Initialize components
 		Toast.init();
 		this.setupHTMXEvents();
+		this.keepMarkedElementsInMorphs();
 		this.setupGlobalKeyboardHandlers();
 		this.processDataInitElements();
 
@@ -97,6 +98,16 @@ class App {
 
 		// Allow HTMX to swap content on 4xx responses (for validation errors)
 		document.addEventListener('htmx:beforeSwap', function(event) {
+			// A "delete" swap removes its target whatever the answer says. When the server refused
+			// or failed, the item is still there, so it stays on the page (404: it is already gone).
+			const { xhr, etc, requestConfig } = event.detail;
+			if (xhr.status >= 400 && xhr.status !== 404 && etc?.swapOverride === 'delete') {
+				event.detail.shouldSwap = false;
+				if (xhr.status < 500) {
+					App._warnUnsaved(requestConfig);
+				}
+				return;
+			}
 			if (event.detail.xhr.status >= 400 && event.detail.xhr.status < 500) {
 				event.detail.shouldSwap = true;
 				event.detail.isError = false;
@@ -117,6 +128,52 @@ class App {
 			// Process any data-init elements in the swapped content
 			App.processDataInitElements(event.target);
 		});
+	}
+
+	/**
+	 * Keep each data-morph-keep element as it is when a morph refreshes the content around it.
+	 *
+	 * A morph resets attributes to the server's markup but leaves Alpine's state, so an armed
+	 * button would look unarmed and still fire on one click. Only the same element (same id) is
+	 * kept: a different item's button is always replaced.
+	 */
+	static keepMarkedElementsInMorphs() {
+		window.Idiomorph.defaults.callbacks.beforeNodeMorphed = (current, incoming) =>
+			!(current instanceof Element && current.hasAttribute('data-morph-keep') && current.id === incoming.id);
+	}
+
+	/** The latest request's element in each replace group (see send). */
+	static _latestSource = {};
+
+	/**
+	 * Send an HTMX request that no element on the page declares.
+	 *
+	 * Each request gets its own hidden source element. Without a source, htmx.ajax uses <body>, so
+	 * every such call shares one request lock and one that fails in its swap blocks the rest until
+	 * a reload; a button as the source loses its events when a refresh removes it mid-request.
+	 *
+	 * `replaces` names a group in which a new request aborts the one before it.
+	 * The promise settles, never rejects, when the request ends: HTMX's events report the outcome.
+	 */
+	static send(method, url, { target, swap, replaces = null }) {
+		const source = document.createElement('div');
+		source.hidden = true;
+		source.setAttribute('hx-ext', 'morph');
+		document.body.appendChild(source);
+		if (replaces) {
+			const previous = App._latestSource[replaces];
+			if (previous?.isConnected) {
+				htmx.trigger(previous, 'htmx:abort');
+			}
+			App._latestSource[replaces] = source;
+		}
+		// htmx.ajax's own promise never settles when handling the answer throws.
+		const failed = new Promise(resolve => {
+			source.addEventListener('htmx:onLoadError', resolve, { once: true });
+		});
+		return Promise.race([htmx.ajax(method, url, { source, target, swap }), failed])
+			.catch(() => {})
+			.finally(() => source.remove());
 	}
 
 	/**
@@ -408,7 +465,7 @@ class Lightbox {
 	static previous() {
 		const navData = document.getElementById('lightbox-nav-data');
 		if (navData && navData.dataset.prev) {
-			htmx.ajax('GET', navData.dataset.prev, {target: '#lightbox-content', swap: 'morph:innerHTML'});
+			App.send('GET', navData.dataset.prev, {target: '#lightbox-content', swap: 'innerHTML', replaces: 'lightbox'});
 		}
 	}
 
@@ -418,7 +475,7 @@ class Lightbox {
 	static next() {
 		const navData = document.getElementById('lightbox-nav-data');
 		if (navData && navData.dataset.next) {
-			htmx.ajax('GET', navData.dataset.next, {target: '#lightbox-content', swap: 'morph:innerHTML'});
+			App.send('GET', navData.dataset.next, {target: '#lightbox-content', swap: 'innerHTML', replaces: 'lightbox'});
 		}
 	}
 
@@ -592,7 +649,7 @@ class CaptureStats {
 		params.set('offset', '0');  // Always reset to current when changing filters
 
 		const url = document.getElementById('capture-stats-content').dataset.url + '?' + params.toString();
-		htmx.ajax('GET', url, {target: '#capture-stats-content', swap: 'innerHTML'});
+		App.send('GET', url, {target: '#capture-stats-content', swap: 'innerHTML', replaces: 'capture-stats'});
 	}
 }
 

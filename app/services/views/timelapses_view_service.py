@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.protect_client import ProtectClient
 from app.db.post_commit import after_commit
-from app.models.enum_model import ScheduleSource
+from app.models.enum_model import LIVE_JOB_STATUSES, ScheduleSource
 from app.schemas.pagination_schema import build_pagination
 from app.schemas.settings_form_schema import SchedulerSettingsForm
 from app.services.core.camera_core_service import CameraCoreService
@@ -224,21 +224,34 @@ class TimelapsesViewService:
             "job_card_urls": job_urls(self.path, job) if job else None,
         }
 
-    async def cancel_or_delete_job(self, job_id: str) -> tuple[bool, str]:
-        """Cancel or delete a job based on its status.
+    async def cancel_job_and_build_context(self, job_id: str) -> dict[str, Any] | None:
+        """Cancel a live job, then the job list that re-renders. None when there is no such job.
 
-        Returns (success, action) where action is 'cancelled', 'deleted', or 'not_found'.
+        A job that has already ended is left as it is: a second click, or a click on a card that
+        was about to change, never does more than the first one asked.
         """
         job = await self.job_service.get_by_id(job_id)
         if not job:
-            return False, "not_found"
-
-        if job.status in ["running", "pending"]:
+            return None
+        if job.status in LIVE_JOB_STATUSES:
             await self.job_service.cancel_job(job_id)
-            return True, "cancelled"
-        else:
+            logger.info("Job cancelled", extra={"job_id": job_id})
+        return await self.get_jobs_context()
+
+    async def remove_finished_job_and_build_context(
+        self, job_id: str
+    ) -> dict[str, Any] | None:
+        """Remove an ended job's record, then the job list. None when there is no such job.
+
+        A live job is left as it is: only a cancel ends one.
+        """
+        job = await self.job_service.get_by_id(job_id)
+        if not job:
+            return None
+        if job.status not in LIVE_JOB_STATUSES:
             await self.job_service.delete_job(job_id)
-            return True, "deleted"
+            logger.info("Job removed", extra={"job_id": job_id})
+        return await self.get_jobs_context()
 
     async def get_recently_completed_context(self, limit: int = 8) -> dict[str, Any]:
         """Assemble the context for the recently-completed jobs fragment.

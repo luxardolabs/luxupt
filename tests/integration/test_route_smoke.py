@@ -434,6 +434,14 @@ class TestUserPosts:
 class TestDeletes:
     """Deletions, last: they remove the rows the other tests read."""
 
+    async def test_cancel_job(
+        self, auth_client: AsyncClient, seeded: dict[str, Any]
+    ) -> None:
+        _ran(
+            await auth_client.post(f"/timelapses/job/{JOB_ID}/cancel"),
+            "POST /timelapses/job/{job_id}/cancel",
+        )
+
     async def test_delete_job(
         self, auth_client: AsyncClient, seeded: dict[str, Any]
     ) -> None:

@@ -186,7 +186,8 @@
    DELETE ICON BUTTON - Double-click to confirm pattern
 
    First click arms the button (glows red), second click executes.
-   NO browser confirmation dialogs - uses Alpine.js state management.
+   NO browser confirmation dialogs - uses Alpine.js state management. What is armed is the action's
+   URL, so a morph that turns this button into another item's never leaves that one armed.
 
    Parameters:
      - hx_delete: URL for DELETE request
@@ -195,26 +196,30 @@
      - hx_swap: HTMX swap method (default: delete)
      - timeout: Time in ms before confirm state resets (default: 3000)
      - title: Tooltip text
+     - element_id: The button's own id, unique per item and action. Give one where the button sits
+       in content that is refreshed by morphing: the button then keeps its state across a refresh.
 
    Usage:
      {{ delete_icon_button(hx_delete='/timelapses/123', hx_target='#timelapse-123', hx_swap='delete') }}
 ============================================================================= #}
 
-{% macro delete_icon_button(hx_delete=none, hx_post=none, hx_target='body', hx_swap='delete', timeout=3000, title='Delete') %}
+{% macro delete_icon_button(hx_delete=none, hx_post=none, hx_target='body', hx_swap='delete', timeout=3000, title='Delete', element_id=none) %}
 {% set method = 'DELETE' if hx_delete else 'POST' %}
 {% set url = hx_delete if hx_delete else hx_post %}
 <button type="button"
+        {% if element_id %}id="{{ element_id }}" data-morph-keep{% endif %}
         data-method="{{ method }}"
         data-url="{{ url }}"
         data-target="{{ hx_target }}"
         data-swap="{{ hx_swap }}"
         data-timeout="{{ timeout }}"
         data-title="{{ title }}"
-        x-data="{ confirm: false }"
-        @click="if(confirm) { confirm = false; htmx.ajax($el.dataset.method, $el.dataset.url, {target: $el.dataset.target, swap: $el.dataset.swap}); } else { confirm = true; setTimeout(() => confirm = false, Number($el.dataset.timeout)); }"
-        :class="confirm ? 'bg-danger-500 text-white border-danger-500 shadow-glow-danger' : 'border-danger-500/50 text-danger-400 hover:bg-danger-500 hover:text-white hover:border-danger-500 hover:shadow-glow-danger'"
-        :title="confirm ? 'Click again to confirm' : $el.dataset.title"
-        class="inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-all duration-200 text-danger-400 border-danger-500/50">
+        x-data="{ armed: null, loading: false }"
+        @click="if(loading) return; if(armed === $el.dataset.url) { armed = null; loading = true; App.send($el.dataset.method, $el.dataset.url, {target: $el.dataset.target, swap: $el.dataset.swap}).finally(() => loading = false); } else { armed = $el.dataset.url; setTimeout(() => armed = null, Number($el.dataset.timeout)); }"
+        :class="armed ? 'bg-danger-500 text-white border-danger-500 shadow-glow-danger' : 'border-danger-500/50 text-danger-400 hover:bg-danger-500 hover:text-white hover:border-danger-500 hover:shadow-glow-danger'"
+        :disabled="loading"
+        :title="armed ? 'Click again to confirm' : $el.dataset.title"
+        class="inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-all duration-200 text-danger-400 border-danger-500/50 disabled:cursor-wait disabled:opacity-50">
     {{ icon('trash', 'w-4 h-4') }}
 </button>
 {% endmacro %}

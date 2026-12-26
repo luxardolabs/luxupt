@@ -6,15 +6,11 @@ same /timelapses prefix. Safe alongside the artifact router's int-typed /{timela
 (the /jobs and /job/{job_id} paths are non-numeric / multi-segment, so they never collide).
 """
 
-import logging
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
 from app.web.auth import get_current_user, require_admin_locked
 from app.web.deps import TemplatesDep, TimelapsesViewDep
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["timelapses"])
 
@@ -116,6 +112,38 @@ async def job_progress_partial(
     return response
 
 
+# The answer to a cancel or a remove is the whole job list: the counts and the next job move with it.
+_REFRESH_JOB_LIST = {
+    "HX-Reswap": "morph:innerHTML",
+    "HX-Retarget": "#active-jobs",
+    "HX-Trigger": "job-finished",
+}
+
+
+@router.post(
+    "/job/{job_id}/cancel",
+    name="timelapse_jobs.cancel_job",
+    response_class=HTMLResponse,
+)
+async def cancel_job(
+    job_id: str,
+    request: Request,
+    templates: TemplatesDep,
+    view_service: TimelapsesViewDep,
+    user: str = Depends(require_admin_locked),
+) -> Response:
+    """Cancel a running or pending job. Its record stays, however often this is sent."""
+    context = await view_service.cancel_job_and_build_context(job_id)
+    if context is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return templates.TemplateResponse(
+        request,
+        "partials/timelapses/job_list.html",
+        {**context},
+        headers=_REFRESH_JOB_LIST,
+    )
+
+
 @router.delete(
     "/job/{job_id}", name="timelapse_jobs.delete_job", response_class=HTMLResponse
 )
@@ -126,24 +154,15 @@ async def delete_job(
     view_service: TimelapsesViewDep,
     user: str = Depends(require_admin_locked),
 ) -> Response:
-    """Delete/cancel a job."""
-    success, action = await view_service.cancel_or_delete_job(job_id)
-    if not success:
+    """Remove a finished job's record. A live job is left as it is."""
+    context = await view_service.remove_finished_job_and_build_context(job_id)
+    if context is None:
         raise HTTPException(status_code=404, detail="Job not found")
-
-    logger.info("Job action completed", extra={"job_id": job_id, "action": action})
-
-    # Return refreshed job list via OOB swap to update counts and bring in next items
-    jobs_context = await view_service.get_jobs_context()
     return templates.TemplateResponse(
         request,
         "partials/timelapses/job_list.html",
-        {**jobs_context},
-        headers={
-            "HX-Reswap": "innerHTML",
-            "HX-Retarget": "#active-jobs",
-            "HX-Trigger": "job-finished",
-        },
+        {**context},
+        headers=_REFRESH_JOB_LIST,
     )
 
 

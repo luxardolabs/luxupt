@@ -296,7 +296,7 @@ async def test_only_an_admin_sees_the_controls(
     assert has("/timelapses", delete_timelapse) is shown
     assert has("/timelapses/partials/list", delete_timelapse) is shown
     for job in ("running", "pending"):
-        job_path = f'/timelapses/job/{one_of_everything[job]}"'
+        job_path = f'/timelapses/job/{one_of_everything[job]}/cancel"'
         assert has("/timelapses/jobs", job_path) is shown
         assert has("/timelapses/partials/jobs", job_path) is shown
         assert (

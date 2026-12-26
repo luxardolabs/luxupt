@@ -31,7 +31,8 @@
 <div id="active-jobs"
      hx-get="{{ page_urls.jobs_partial }}"
      hx-trigger="every 5s"
-     hx-swap="innerHTML">
+     hx-ext="morph"
+     hx-swap="morph:innerHTML">
     {% include "partials/timelapses/job_list.html" %}
 </div>
 {% endcall %}
