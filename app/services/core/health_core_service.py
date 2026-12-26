@@ -12,9 +12,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.clients.camera_manager import CameraManager
 from app.core import config
-from app.crud import job_crud, scheduler_settings_crud
+from app.crud import camera_crud, job_crud, scheduler_settings_crud
 from app.db import maintenance as db_maintenance
 from app.models.enum_model import HealthStatus
 from app.schemas.health_schema import (
@@ -38,10 +37,8 @@ class HealthCoreService:
 
     def __init__(
         self,
-        camera_manager: CameraManager | None = None,
         services_running: dict[str, bool] | None = None,
     ):
-        self.camera_manager = camera_manager
         self.services_running = services_running
         self.start_time = datetime.now(UTC)
 
@@ -64,55 +61,34 @@ class HealthCoreService:
                 "message": f"Database error: {shown_error(e)}",
             }
 
-    async def check_camera_manager(self) -> dict[str, Any]:
-        """Check camera manager status."""
-        if not self.camera_manager:
-            return {
-                "status": HealthStatus.DEGRADED,
-                "message": "Camera manager not initialized",
-            }
+    async def check_cameras(self, db: AsyncSession) -> dict[str, Any]:
+        """Report the cameras as the capture worker last stored them.
 
+        Protect is never asked: a monitor polls this without a login, and a console that does not
+        answer would hold it up.
+        """
         try:
-            # Check if we have any cameras discovered
-            cameras = await self.camera_manager.get_cameras()
-            # post-db-filter: `cameras` is the UniFi Protect API response, not a query (added 2026-10-30)
-            camera_count = len(cameras) if cameras else 0
-            connected_count = (
-                # post-db-filter: `cameras` is the Protect API's answer, so no query can count it (added 2026-12-23)
-                sum(1 for c in cameras if c.is_connected) if cameras else 0
-            )
-
-            if camera_count == 0:
-                return {
-                    "status": HealthStatus.DEGRADED,
-                    "message": "No cameras discovered",
-                    "cameras_total": 0,
-                    "cameras_connected": 0,
-                }
-
-            if connected_count == 0:
-                return {
-                    "status": HealthStatus.DEGRADED,
-                    "message": "No cameras connected",
-                    "cameras_total": camera_count,
-                    "cameras_connected": 0,
-                }
-
-            return {
-                "status": HealthStatus.HEALTHY,
-                "message": "Camera manager operational",
-                "cameras_total": camera_count,
-                "cameras_connected": connected_count,
-            }
+            counts = await camera_crud.count_by_state(db)
         except Exception as e:
             logger.exception(
-                "Camera manager health check failed",
-                extra={"error_type": type(e).__name__},
+                "Camera health check failed", extra={"error_type": type(e).__name__}
             )
             return {
                 "status": HealthStatus.UNHEALTHY,
                 "message": "Camera manager error",
             }
+        if counts.total == 0:
+            status, message = HealthStatus.DEGRADED, "No cameras discovered"
+        elif counts.connected == 0:
+            status, message = HealthStatus.DEGRADED, "No cameras connected"
+        else:
+            status, message = HealthStatus.HEALTHY, "Camera manager operational"
+        return {
+            "status": status,
+            "message": message,
+            "cameras_total": counts.total,
+            "cameras_connected": counts.connected,
+        }
 
     def check_storage(self) -> dict[str, Any]:
         """Check storage availability."""
@@ -217,14 +193,12 @@ class HealthCoreService:
     async def get_health_status(self, db: AsyncSession) -> HealthReport:
         """Get comprehensive health status.
 
-        The cameras and the storage paths are checked before the database is pinged: the ping
-        opens a transaction that holds the write lock until the caller commits, and the camera
-        listing can go to the network and the storage check to a mounted disk.
+        The storage paths are checked before the database is pinged: the ping opens a transaction
+        that holds the write lock until the caller commits, and a mounted disk can be slow.
         """
         checks = {}
         overall_status = HealthStatus.HEALTHY
 
-        camera_check = await self.check_camera_manager()
         storage_check = await asyncio.to_thread(self.check_storage)
 
         # Database check
@@ -237,8 +211,8 @@ class HealthCoreService:
         ):
             overall_status = HealthStatus.DEGRADED
 
-        # Camera manager check
-        checks["camera_manager"] = camera_check
+        # Camera check, under the name monitoring reads
+        checks["camera_manager"] = await self.check_cameras(db)
         if checks["camera_manager"]["status"] == HealthStatus.UNHEALTHY:
             overall_status = HealthStatus.UNHEALTHY
         elif (

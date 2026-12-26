@@ -10,6 +10,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.crud.camera_crud import camera_crud
 from app.crud.user_crud import user_crud
 from app.models.camera_model import Camera
 from app.models.enum_model import CaptureMethod, HealthStatus
@@ -235,13 +236,15 @@ async def test_a_failed_console_call_shows_no_detail_on_the_historical_page(
     assert STORED_PASSWORD not in response.text
 
 
-class _RefusedCameraManager:
-    async def get_cameras(self) -> list[object]:
-        raise ConnectionError(f"401 Unauthorized for url '{STORED_URL}/cameras'")
+async def test_the_unauthenticated_health_check_does_not_name_what_failed(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fails(_db: AsyncSession) -> object:
+        raise ConnectionError(f"refused for {STORED_URL}")
 
+    monkeypatch.setattr(camera_crud, "count_by_state", fails)
 
-async def test_the_unauthenticated_health_check_does_not_name_the_console() -> None:
-    report = await HealthCoreService(_RefusedCameraManager()).check_camera_manager()
+    report = await HealthCoreService().check_cameras(db)
 
     assert report["status"] == HealthStatus.UNHEALTHY
     assert report["message"] == "Camera manager error"

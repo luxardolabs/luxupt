@@ -1,15 +1,22 @@
 """Health probes return their declared response_model, and the status code follows the body.
 
-Under ASGITransport the lifespan is skipped, so there is no camera manager: /health is at
+Under ASGITransport the lifespan is skipped, so no service runs: /health is at
 best degraded (200) and the storage paths may be missing (503). Either way the body must
 match the schema and 503 must mean ``status == "unhealthy"``.
 """
 
-from httpx import AsyncClient
+import asyncio
 
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.clients.camera_manager import CameraManager
 from app.core import config
+from app.models import Camera
 from app.models.enum_model import HealthStatus
 from app.schemas.health_schema import HealthReport, LivenessReport, ReadinessReport
+from app.web.main import app
 
 
 async def test_health_matches_contract(client: AsyncClient) -> None:
@@ -55,3 +62,73 @@ async def test_liveness_names_the_release_for_prod_deploy(client: AsyncClient) -
     resp = await client.get("/health/live")
     assert resp.status_code == 200
     assert resp.json()["version"] == config.BUILD_VERSION
+
+
+def _camera(name: str, *, connected: bool) -> Camera:
+    return Camera(
+        camera_id=name,
+        name=name,
+        safe_name=name,
+        is_active=True,
+        is_connected=connected,
+    )
+
+
+async def test_a_console_that_never_answers_does_not_delay_health(
+    client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    class _Silent:
+        async def get_cameras(self) -> list[object]:
+            asked.append("get_cameras")
+            await asyncio.Event().wait()
+            return []
+
+    async def silent(self: CameraManager, force_refresh: bool = False) -> list[object]:
+        return await _Silent().get_cameras()
+
+    monkeypatch.setattr(CameraManager, "get_cameras", silent)
+    monkeypatch.setattr(app.state, "camera_manager", _Silent(), raising=False)
+    db.add(_camera("gate", connected=True))
+    await db.flush()
+
+    async with asyncio.timeout(5):
+        resp = await client.get("/health")
+
+    assert asked == []
+    assert resp.json()["checks"]["camera_manager"]["status"] == HealthStatus.HEALTHY
+
+
+async def test_health_counts_the_cameras_as_they_are_now(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    async def check() -> dict[str, object]:
+        report: dict[str, object] = (await client.get("/health")).json()["checks"][
+            "camera_manager"
+        ]
+        return report
+
+    assert await check() == {
+        "status": "degraded",
+        "message": "No cameras discovered",
+        "cameras_total": 0,
+        "cameras_connected": 0,
+    }
+    gate, yard = _camera("gate", connected=True), _camera("yard", connected=False)
+    db.add_all([gate, yard])
+    await db.flush()
+    assert await check() == {
+        "status": "healthy",
+        "message": "Camera manager operational",
+        "cameras_total": 2,
+        "cameras_connected": 1,
+    }
+    gate.is_connected = False
+    await db.flush()
+    assert await check() == {
+        "status": "degraded",
+        "message": "No cameras connected",
+        "cameras_total": 2,
+        "cameras_connected": 0,
+    }

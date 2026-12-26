@@ -566,7 +566,7 @@ LuxUPT includes a built-in database backup system that runs automatically. Confi
 | **Interval**         | Seconds between backups                                           | 3600 (1 hour) |
 | **Backup Directory** | Subdirectory within the output volume for backup files            | `backups`     |
 
-Backups use SQLite's native hot-backup API — they run safely while the application is active with no downtime required. Old backups are automatically pruned based on the retention count.
+Backups use SQLite's native hot-backup API — they run safely while the application is active with no downtime required. Old backups are automatically pruned based on the retention count. A changed setting counts within a minute, also while a backup is being made.
 
 Backup files are stored as `output/backups/timelapse_YYYYMMDD_HHMMSS.db`.
 
@@ -656,8 +656,9 @@ The Docker image includes a health check. You can verify the container is health
 docker inspect --format='{{.State.Health.Status}}' luxupt
 ```
 
-For orchestration tools, the health endpoint is available at `/health`. It answers 503 when `status` is `unhealthy`. A `degraded` status still answers 200, so a monitor should read `status` too. Three of its checks need a word:
+For orchestration tools, the health endpoint is available at `/health`. It answers 503 when `status` is `unhealthy`. A `degraded` status still answers 200, so a monitor should read `status` too. Four of its checks need a word:
 
+- `camera_manager`: how many cameras LuxUPT knows (`cameras_total`) and how many were connected when it last looked them up (`cameras_connected`). The health check itself never asks UniFi Protect, so it answers at once when the console is down, with the last known numbers.
 - `services`: which background services are running. One that stops on its own is started again after a minute.
 - `nightly_timelapse`: degraded when a night's timelapse is more than an hour late and not being made, with the number of nights in `nights_missed`.
 - `database_size`: degraded when the database holds more than 1 GB and captures or activity are kept for ever. Set both ages under [History](#history) to clear it.

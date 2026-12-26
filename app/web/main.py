@@ -357,10 +357,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 # Health check endpoints, registered by create_app (_add_health_routes) before its middleware.
 async def health_check(request: Request, response: Response) -> HealthReport:
     """Comprehensive health check endpoint (503 when unhealthy)."""
-    camera_manager = getattr(request.app.state, "camera_manager", None)
     services: ServiceSupervisor | None = getattr(request.app.state, "services", None)
     health_service = HealthCoreService(
-        camera_manager=camera_manager,
         services_running=services.running if services else None,
     )
 

@@ -101,25 +101,6 @@ def _connected_camera(n: int) -> Camera:
     )
 
 
-# /health/ready asks no camera at all: test_readiness_never_asks_protect
-# (tests/integration/test_sign_in_readiness_and_error_logs.py) holds it to that.
-@pytest.mark.parametrize("route", ["health.health_check"])
-async def test_health_probes_ask_the_cameras_outside_a_transaction(
-    client: AsyncClient,
-    write_lock_free: LockProbe,
-    monkeypatch: pytest.MonkeyPatch,
-    route: str,
-) -> None:
-    cameras = _ProbingCameraManager(write_lock_free, [])
-    monkeypatch.setattr(app.state, "camera_manager", cameras, raising=False)
-
-    resp = await client.get(app.url_path_for(route))
-
-    # 503 is these probes' own "unhealthy" answer (no cameras, bare storage), not a crash.
-    assert resp.status_code in (200, 503)
-    assert cameras.lock_free_during_calls == [True]
-
-
 async def test_health_checks_the_storage_paths_outside_a_transaction(
     client: AsyncClient,
     write_lock_free: LockProbe,
@@ -132,7 +113,6 @@ async def test_health_checks_the_storage_paths_outside_a_transaction(
         return {"status": "healthy", "message": "ok"}
 
     monkeypatch.setattr(HealthCoreService, "check_storage", storage)
-    monkeypatch.setattr(app.state, "camera_manager", None, raising=False)
 
     resp = await client.get(app.url_path_for("health.health_check"))
 
