@@ -84,6 +84,8 @@ def test_each_name_reaches_its_own_app() -> None:
         if key != CATCH_ALL
     } == ROUTES
     assert _values("return", servers[CATCH_ALL]) == ["444"]
+    # nginx takes the first pattern that matches, and this one matches every other site's name too
+    assert list(servers)[-1] == ("443 ssl", r"~^luxupt-(?!bb\.)[a-z0-9]+\.")
 
 
 def test_production_publishes_no_port_on_its_host() -> None:
