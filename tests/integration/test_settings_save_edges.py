@@ -334,9 +334,11 @@ async def test_a_backup_folder_unreachable_for_a_moment_costs_no_interval(
         return write(self, folder)
 
     monkeypatch.setattr(BackupCoreService, "_write_backup_sync", flaky)
-    task = asyncio.create_task(BackupCoreService().start())
+    service = BackupCoreService()
+    task = asyncio.create_task(service.start())
     await asyncio.sleep(2)
-    task.cancel()
+    # Let the round finish: cancelled while a connection opens, it would leave it open
+    service.running = False
     await task
 
     assert tries == failures + 1
