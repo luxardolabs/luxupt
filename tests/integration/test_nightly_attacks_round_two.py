@@ -162,8 +162,8 @@ def encoder(monkeypatch: pytest.MonkeyPatch) -> _Encoder:
     async def probe(*_a: object) -> tuple[float, str, int]:
         return 1.0, "1x1", 1
 
-    async def thumbnail(*_a: object) -> None:
-        return None
+    async def thumbnail(*_a: object) -> bool:
+        return False
 
     monkeypatch.setattr(TimelapseService, "_create_video", create)
     monkeypatch.setattr(JobProcessor, "_validate_decodable", decodes)

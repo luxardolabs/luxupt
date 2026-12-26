@@ -458,6 +458,7 @@ class Lightbox {
 	 * Close the lightbox
 	 */
 	static close() {
+		this._loading = false;
 		const container = document.getElementById('lightbox-container');
 		if (container) {
 			container.innerHTML = '';

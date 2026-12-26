@@ -224,10 +224,9 @@ async def probe_video_metadata(
 
 
 async def generate_thumbnail(
-    output_path: Path, duration_seconds: float, probe_timeout: int
-) -> str | None:
-    """Extract one frame as a 480px JPEG beside the video. Returns its path or None."""
-    thumb_path = output_path.parent / (output_path.stem + "_thumb.jpg")
+    video_path: Path, thumb_path: Path, duration_seconds: float, probe_timeout: int
+) -> bool:
+    """Extract one frame of the video as a 480px JPEG at `thumb_path`. True when it was made."""
     seek_time = min(1.0, duration_seconds * 0.1) if duration_seconds > 0 else 0
 
     def run_ffmpeg_thumb() -> subprocess.CompletedProcess[str]:
@@ -238,7 +237,7 @@ async def generate_thumbnail(
                 "-ss",
                 str(seek_time),
                 "-i",
-                str(output_path),
+                str(video_path),
                 "-vframes",
                 "1",
                 "-vf",
@@ -256,7 +255,7 @@ async def generate_thumbnail(
         result = await asyncio.to_thread(run_ffmpeg_thumb)
         if result.returncode == 0 and await async_fs.path_exists(thumb_path):
             logger.info("Generated thumbnail", extra={"path": str(thumb_path)})
-            return str(thumb_path)
+            return True
         logger.warning("Thumbnail generation failed", extra={"stderr": result.stderr})
     except Exception as e:
         logger.warning(
@@ -265,7 +264,7 @@ async def generate_thumbnail(
             exc_info=True,
         )
 
-    return None
+    return False
 
 
 def format_file_size(size_bytes: int) -> str:

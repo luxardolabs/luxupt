@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -125,16 +125,6 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
         """Delete the record of a day's video, which its file name allows only one of."""
         await db.execute(
             delete(Timelapse).where(*_day_video(camera_safe_name, day, interval))
-        )
-
-    async def set_thumbnail(
-        self, db: AsyncSession, timelapse_id: int, *, thumbnail_path: str | None
-    ) -> None:
-        """Record a video's thumbnail; nothing to do when the video was deleted meanwhile."""
-        await db.execute(
-            update(Timelapse)
-            .where(Timelapse.id == timelapse_id)
-            .values(thumbnail_path=thumbnail_path)
         )
 
     async def get_latest_by_camera(

@@ -1,5 +1,6 @@
 """A cancel the page confirmed must hold, whatever the worker does next."""
 
+import asyncio
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -55,8 +56,9 @@ async def test_a_job_cancelled_while_its_video_is_checked_stays_cancelled(
     async def probe(*_: object) -> tuple[float, str, int]:
         return 1.0, "10x10", 30
 
-    async def thumbnail(*_: object) -> str:
-        return "thumb.jpg"
+    async def thumbnail(_video: Path, thumb: Path, *_: object) -> bool:
+        await asyncio.to_thread(thumb.write_bytes, b"thumb")
+        return True
 
     async def decode(*_: object) -> bool:
         if cancel_during_check:
@@ -83,7 +85,10 @@ async def test_a_job_cancelled_while_its_video_is_checked_stays_cancelled(
     assert video.read_bytes() == (b"earlier" if cancel_during_check else b"new")
     assert not new_encode.exists()
     recorded = list(await db.scalars(select(Timelapse.thumbnail_path)))
-    assert recorded == ([] if cancel_during_check else ["thumb.jpg"])
+    thumb = video.with_name("front_door_20261001_60s_thumb.jpg")
+    assert recorded == ([] if cancel_during_check else [str(thumb)])
+    left = [video] if cancel_during_check else [video, thumb]
+    assert sorted(video.parent.iterdir()) == sorted(left)
 
 
 @pytest.mark.parametrize("verb", ["POST", "DELETE"])

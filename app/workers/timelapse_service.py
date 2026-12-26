@@ -159,7 +159,7 @@ class ProgressTracker:
 
 
 def _partial(output_path: Path) -> Path:
-    """Where a video is encoded before it takes its final name."""
+    """Where a video or its thumbnail is made before it takes its final name."""
     return output_path.with_name(f"{output_path.stem}.partial{output_path.suffix}")
 
 
@@ -177,6 +177,9 @@ class TimelapseService:
 
         # The encoded video and the name it gets once it is checked
         self._unpublished: tuple[Path, Path] | None = None
+
+        # The same for its thumbnail
+        self._unpublished_thumbnail: tuple[Path, Path] | None = None
 
         # Map job_key to job_id for scheduler-initiated jobs
         self._job_key_to_id: dict[str, str] = {}
@@ -369,17 +372,52 @@ class TimelapseService:
         """The file to check before it is published: the new encode, or the video there was."""
         return self._unpublished[0] if self._unpublished else output_path
 
-    async def publish(self) -> None:
-        """Give the checked video its final name, over the one it replaces."""
+    async def make_thumbnail(
+        self, output_path: Path, duration_seconds: float, probe_timeout: int
+    ) -> None:
+        """Make the checked video's thumbnail, to be published with it."""
+        thumb_path = output_path.with_name(f"{output_path.stem}_thumb.jpg")
+        partial_path = _partial(thumb_path)
+        if await ffmpeg.generate_thumbnail(
+            self.video_to_check(output_path),
+            partial_path,
+            duration_seconds,
+            probe_timeout,
+        ):
+            self._unpublished_thumbnail = (partial_path, thumb_path)
+
+    async def publish(self) -> str | None:
+        """Give the checked video and its thumbnail their final names, over the ones they replace.
+
+        Returns the thumbnail's path. A video is published without one that cannot be.
+        """
         if self._unpublished:
             await async_fs.path_replace(*self._unpublished)
             self._unpublished = None
+        if not self._unpublished_thumbnail:
+            return None
+        partial_path, thumb_path = self._unpublished_thumbnail
+        self._unpublished_thumbnail = None
+        try:
+            await async_fs.path_replace(partial_path, thumb_path)
+        except OSError as error:
+            logger.warning(
+                "Could not publish the thumbnail",
+                extra={
+                    "path": str(thumb_path),
+                    "error_type": type(error).__name__,
+                },
+                exc_info=True,
+            )
+            return None
+        return str(thumb_path)
 
     async def discard(self) -> None:
-        """Delete the new encode of a job that was cancelled; the video there was stays."""
-        if self._unpublished:
-            await async_fs.path_unlink(self._unpublished[0], missing_ok=True)
-            self._unpublished = None
+        """Delete what a cancelled job made; the video there was stays."""
+        for unpublished in (self._unpublished, self._unpublished_thumbnail):
+            if unpublished:
+                await async_fs.path_unlink(unpublished[0], missing_ok=True)
+        self._unpublished = self._unpublished_thumbnail = None
 
     async def delete_spent_images(self) -> None:
         """Delete the images the video was built from, once it is checked and recorded.

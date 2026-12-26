@@ -8,6 +8,7 @@ import subprocess
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -291,6 +292,11 @@ class JobProcessor:
         # garbage-collected mid-flight and the job vanishes silently (ruff RUF006).
         self._jobs_in_flight: set[asyncio.Task[None]] = set()
 
+        # One per day video being made; an entry goes when no job holds it
+        self._video_locks: WeakValueDictionary[tuple[str, int, str], asyncio.Lock] = (
+            WeakValueDictionary()
+        )
+
     async def _ensure_semaphore(self, concurrent_jobs: int) -> asyncio.Semaphore:
         """Ensure semaphore exists with proper concurrency limit. Thread-safe.
 
@@ -322,6 +328,12 @@ class JobProcessor:
                 self._concurrent_limit = concurrent_jobs
                 self._semaphore = asyncio.Semaphore(concurrent_jobs)
             return self._semaphore
+
+    def _video_lock(self, camera: str, interval: int, date_str: str) -> asyncio.Lock:
+        """The lock of one day's video, held by the job that is making it."""
+        return self._video_locks.setdefault(
+            (camera, interval, date_str), asyncio.Lock()
+        )
 
     def start_job(
         self,
@@ -473,27 +485,29 @@ class JobProcessor:
                     else None
                 )
 
-                if job_obj.job_type == "historical_combined":
-                    # Multi-day combined assembly — globs across the date range
-                    success = (
-                        await timelapse_service.create_combined_timelapse_for_range(
-                            camera,
-                            interval,
-                            start_date=business_day(job_obj.start_at)
-                            if job_obj.start_at
-                            else date_obj.date(),
-                            end_date=business_day(job_obj.end_at)
-                            if job_obj.end_at
-                            else date_obj.date(),
-                            keep_images=keep_images,
-                            encoding_settings=encoding_settings,
-                            job_id=job_id,
-                            delete_windows=delete_windows,
+                # Two jobs for one day's video share its files: a cancelled job that is still ending
+                # must be gone before the job that replaces it encodes.
+                async with self._video_lock(camera, interval, date_str):
+                    if job_obj.job_type == "historical_combined":
+                        # Multi-day combined assembly — globs across the date range
+                        success = (
+                            await timelapse_service.create_combined_timelapse_for_range(
+                                camera,
+                                interval,
+                                start_date=business_day(job_obj.start_at)
+                                if job_obj.start_at
+                                else date_obj.date(),
+                                end_date=business_day(job_obj.end_at)
+                                if job_obj.end_at
+                                else date_obj.date(),
+                                keep_images=keep_images,
+                                encoding_settings=encoding_settings,
+                                job_id=job_id,
+                                delete_windows=delete_windows,
+                            )
                         )
-                    )
-                else:
-                    success = (
-                        await timelapse_service._create_timelapse_for_camera_interval(
+                    else:
+                        success = await timelapse_service._create_timelapse_for_camera_interval(
                             camera,
                             interval,
                             date_obj,
@@ -502,19 +516,18 @@ class JobProcessor:
                             recreate_existing=scheduler_settings.recreate_existing,
                             delete_windows=delete_windows,
                         )
-                    )
 
-                if success:
-                    if await self._finalize_successful_job(
-                        job_id, camera, date_obj, interval, timelapse_service
-                    ):
-                        await timelapse_service.delete_spent_images()
-                else:
-                    async with get_db_context() as db:
-                        await job_crud.fail_job(
-                            db, job_id, error="Timelapse creation failed"
-                        )
-                        await db.commit()
+                    if success:
+                        if await self._finalize_successful_job(
+                            job_id, camera, date_obj, interval, timelapse_service
+                        ):
+                            await timelapse_service.delete_spent_images()
+                    else:
+                        async with get_db_context() as db:
+                            await job_crud.fail_job(
+                                db, job_id, error="Timelapse creation failed"
+                            )
+                            await db.commit()
 
             except Exception as e:
                 error_msg = shown_error(e)
@@ -652,8 +665,13 @@ class JobProcessor:
                     await db.commit()
                 return False
 
+            await timelapse_service.make_thumbnail(
+                output_path, duration_seconds, probe_timeout
+            )
+
         # The job, the video's final name and its record change together: completing the job takes
-        # the write lock, so a cancel lands before all of it or finds the job completed.
+        # the write lock, so a cancel lands before all of it or finds the job completed. Nothing the
+        # job still has to make comes after it, since a completed job is never run again.
         async with get_db_context() as db:
             job = await job_crud.complete_job(
                 db,
@@ -668,7 +686,7 @@ class JobProcessor:
                     extra={"job_id": job_id},
                 )
                 return False
-            await timelapse_service.publish()
+            thumbnail_path = await timelapse_service.publish()
 
             if job.job_type != JobType.HISTORICAL_COMBINED:
                 if not encoded and await timelapse_crud.has_day_video(
@@ -685,7 +703,7 @@ class JobProcessor:
                     day=date_obj.date(),
                     interval=interval,
                 )
-            record = await timelapse_crud.create_from_dict(
+            await timelapse_crud.create_from_dict(
                 db,
                 data={
                     "camera_id": job.camera_id or "",
@@ -706,20 +724,12 @@ class JobProcessor:
                     "file_name": output_filename,
                     "file_size": file_size,
                     "resolution": resolution,
+                    "thumbnail_path": thumbnail_path,
                     "status": "completed",
                     "completed_at": datetime.now(UTC),
                 },
             )
             await db.commit()
-
-        if output_exists:
-            thumbnail_path = await ffmpeg.generate_thumbnail(
-                output_path, duration_seconds, probe_timeout
-            )
-            async with get_db_context() as db:
-                await timelapse_crud.set_thumbnail(
-                    db, record.id, thumbnail_path=thumbnail_path
-                )
 
         logger.info(
             "Created timelapse record",
