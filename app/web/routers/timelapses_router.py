@@ -11,7 +11,6 @@ from app.web.deps import TemplatesDep, TimelapsesViewDep
 from app.web.query_params import (
     IntervalSeconds,
     IntFilter,
-    IsoDate,
     IsoDateString,
     PageNumber,
     StoredInt,
@@ -153,18 +152,19 @@ async def create_timelapse(
     templates: TemplatesDep,
     view_service: TimelapsesViewDep,
     camera_id: Annotated[str, Form()],
-    date_str: Annotated[IsoDate, Form(alias="date")],
     interval: Annotated[IntervalSeconds, Form()],
+    date_str: Annotated[IsoDateString, Form(alias="date")] = None,
+    start_date: Annotated[IsoDateString, Form()] = None,
+    end_date: Annotated[IsoDateString, Form()] = None,
     user: str = Depends(require_admin_locked),
 ) -> Response:
-    """Create a new timelapse job (HTMX).
-
-    The camera parameter is the camera_id (UUID) from the dropdown.
-    We look up the camera to get safe_name for file paths.
-    """
-    context = await view_service.create_and_start_job(
+    """Create a timelapse job from captured images: of one day (`date`), or one video of every day
+    from `start_date` to `end_date`."""
+    context = await view_service.create_from_captured_images(
         camera_id=camera_id,
         date_str=date_str,
+        start_date=start_date,
+        end_date=end_date,
         interval=interval,
     )
     return templates.TemplateResponse(
@@ -183,11 +183,12 @@ async def dates_select_partial(
     request: Request,
     templates: TemplatesDep,
     view_service: TimelapsesViewDep,
-    camera: str | None = Query(None),
+    camera_id: str | None = Query(None),
+    by_range: bool = Query(False),
     user: str = Depends(get_current_user),
 ) -> Response:
-    """Return date select options based on camera selection."""
-    context = await view_service.get_dates_context(camera=camera)
+    """Return the create panel's day or range fields for a camera."""
+    context = await view_service.get_dates_context(camera_id, by_range=by_range)
 
     return templates.TemplateResponse(
         request,
@@ -205,12 +206,21 @@ async def intervals_select_partial(
     request: Request,
     templates: TemplatesDep,
     view_service: TimelapsesViewDep,
-    camera: str | None = Query(None),
+    camera_id: str | None = Query(None),
     date_str: Annotated[IsoDateString, Query(alias="date")] = None,
+    start_date: Annotated[IsoDateString, Query()] = None,
+    end_date: Annotated[IsoDateString, Query()] = None,
+    interval: IntFilter = None,
     user: str = Depends(get_current_user),
 ) -> Response:
-    """Return interval select options based on camera and date selection."""
-    context = await view_service.get_intervals_context(camera=camera, date_str=date_str)
+    """Return interval select options for a camera and a day or range of days."""
+    context = await view_service.get_intervals_context(
+        camera_id,
+        date_str=date_str,
+        start_date=start_date,
+        end_date=end_date,
+        interval=interval,
+    )
 
     return templates.TemplateResponse(
         request,
@@ -226,16 +236,20 @@ async def preview_partial(
     request: Request,
     templates: TemplatesDep,
     view_service: TimelapsesViewDep,
-    camera: str | None = Query(None),
+    camera_id: str | None = Query(None),
     date_str: Annotated[IsoDateString, Query(alias="date")] = None,
+    start_date: Annotated[IsoDateString, Query()] = None,
+    end_date: Annotated[IsoDateString, Query()] = None,
     interval: IntFilter = None,
     user: str = Depends(get_current_user),
 ) -> Response:
     """Return preview of timelapse to be created."""
 
     context = await view_service.get_preview_context(
-        camera=camera,
+        camera_id,
         date_str=date_str,
+        start_date=start_date,
+        end_date=end_date,
         interval=interval,
     )
 

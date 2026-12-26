@@ -12,7 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.protect_client import ProtectClient
 from app.db.post_commit import after_commit
-from app.models.enum_model import LIVE_JOB_STATUSES, ScheduleSource
+from app.models.enum_model import (
+    LIVE_JOB_STATUSES,
+    CaptureStatus,
+    JobType,
+    ScheduleSource,
+)
 from app.schemas.pagination_schema import build_pagination
 from app.schemas.settings_form_schema import SchedulerSettingsForm
 from app.services.core.camera_core_service import CameraCoreService
@@ -30,11 +35,36 @@ from app.services.views._camera_options import (
     job_urls,
 )
 from app.services.views._settings_validation import validation_message
+from app.utils import ffmpeg
 from app.utils.error_text import shown_error
 from app.utils.route_paths import route_paths
-from app.utils.timezones import business_day, display_zone, to_display
+from app.utils.timezones import (
+    business_day,
+    display_zone,
+    end_of_business_day,
+    start_of_business_day,
+    to_display,
+)
 
 logger = logging.getLogger(__name__)
+
+
+LAST_DAY_FIRST = "The last day is before the first day."
+
+
+def _chosen_days(
+    date_str: str | None, start_date: str | None, end_date: str | None
+) -> tuple[date, date] | None:
+    """The first and last day chosen on the create panel; None while one is still to be chosen."""
+    if date_str:
+        return date.fromisoformat(date_str), date.fromisoformat(date_str)
+    if start_date and end_date:
+        return date.fromisoformat(start_date), date.fromisoformat(end_date)
+    return None
+
+
+def _days_label(first: date, last: date) -> str:
+    return str(first) if first == last else f"{first} to {last}"
 
 
 class TimelapsesViewService:
@@ -143,65 +173,104 @@ class TimelapsesViewService:
             "job_stats": job_summary,
         }
 
-    async def get_dates_context(self, camera: str | None = None) -> dict[str, Any]:
-        """Get available dates for timelapse creation."""
-        if camera:
-            available_dates = await self.capture_service.get_available_dates(
-                camera=camera
-            )
-        else:
-            available_dates = []
+    async def get_dates_context(
+        self, camera_id: str | None = None, *, by_range: bool = False
+    ) -> dict[str, Any]:
+        """The create panel's fields below the camera: its days, their intervals and the preview.
+
+        A range starts out as all of the camera's days.
+        """
+        available_dates = await self.capture_service.get_available_dates(
+            camera=camera_id
+        )
+        first_day, last_day = (
+            (str(available_dates[-1]), str(available_dates[0]))
+            if by_range and available_dates
+            else (None, None)
+        )
         return {
-            "page_urls": self._page_urls(),
-            "available_dates": available_dates,
+            "by_range": by_range,
             "available_date_options": build_date_options(available_dates),
+            "first_day": first_day,
+            "last_day": last_day,
+            **await self.get_intervals_context(
+                camera_id, start_date=first_day, end_date=last_day
+            ),
         }
 
     async def get_intervals_context(
         self,
-        camera: str | None = None,
+        camera_id: str | None = None,
+        *,
         date_str: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        interval: int | None = None,
     ) -> dict[str, Any]:
-        """Get available intervals for timelapse creation."""
-        capture_date = date.fromisoformat(date_str) if date_str else None
-        if camera:
-            available_intervals = await self.capture_service.get_available_intervals(
-                camera=camera,
-                capture_date=capture_date,
-            )
-        else:
-            available_intervals = []
+        """The intervals the chosen days have, with the one chosen before kept, and the preview."""
+        days = _chosen_days(date_str, start_date, end_date)
+        available_intervals = await self.capture_service.get_available_intervals(
+            camera=camera_id,
+            start_date=days[0] if days else None,
+            end_date=days[1] if days else None,
+        )
+        if interval not in available_intervals:
+            interval = available_intervals[0] if len(available_intervals) == 1 else None
         return {
-            "available_intervals": available_intervals,
             "page_urls": self._page_urls(),
+            "available_intervals": available_intervals,
+            **await self.get_preview_context(
+                camera_id,
+                date_str=date_str,
+                start_date=start_date,
+                end_date=end_date,
+                interval=interval,
+            ),
         }
 
     async def get_preview_context(
         self,
-        camera: str | None = None,
+        camera_id: str | None = None,
+        *,
         date_str: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         interval: int | None = None,
     ) -> dict[str, Any]:
-        """Get preview context for timelapse creation."""
-        capture_date = date.fromisoformat(date_str) if date_str else None
-        if camera and capture_date and interval:
-            image_count = await self.capture_service.count_by_filters(
-                camera=camera,
-                capture_date=capture_date,
-                interval=interval,
-            )
-            duration_estimate = image_count / 30 if image_count > 0 else 0
-        else:
-            image_count = 0
-            duration_estimate = 0
-
+        """What a timelapse of the chosen days would be made from, and what becomes of it."""
+        days = _chosen_days(date_str, start_date, end_date)
+        settings = await self.settings_service.get_scheduler_settings()
+        camera = await self.get_camera_info(camera_id) if camera_id else None
+        image_count = 0
+        hint = "Select camera, date, and interval to see preview"
+        if days and days[1] < days[0]:
+            hint = LAST_DAY_FIRST
+        elif camera and days and interval:
+            hint = "No images found for this selection"
+            image_count = await self._count_images(camera["camera_id"], days, interval)
         return {
-            "image_count": image_count,
-            "duration_estimate": duration_estimate,
-            "camera": camera,
-            "date": capture_date,
             "interval": interval,
+            "image_count": image_count,
+            "hint": hint,
+            "duration_estimate": ffmpeg.format_duration(
+                image_count / settings.frame_rate
+            ),
+            "camera_name": camera["name"] if camera else "",
+            "days": _days_label(*days) if days else "",
+            "keep_images": settings.keep_images,
         }
+
+    async def _count_images(
+        self, camera_id: str, days: tuple[date, date], interval: int
+    ) -> int:
+        """How many images a camera has for these days, both included."""
+        return await self.capture_service.count_by_filters(
+            camera=camera_id,
+            start_date=days[0],
+            end_date=days[1],
+            interval=interval,
+            status=CaptureStatus.SUCCESS,
+        )
 
     async def get_job_context(self, job_id: str) -> dict[str, Any]:
         """Get context for a single job.
@@ -442,6 +511,81 @@ class TimelapsesViewService:
                 job_id, date_str, camera_safe_name, interval
             ),
         )
+
+    async def create_from_captured_images(
+        self,
+        *,
+        camera_id: str,
+        date_str: str | None,
+        start_date: str | None,
+        end_date: str | None,
+        interval: int,
+    ) -> dict[str, Any]:
+        """Create the job for the day, or the range of days, chosen on the create panel.
+
+        A range of one day is that day's own video. Returns context for create_result.html.
+        """
+        days = _chosen_days(date_str, start_date, end_date)
+        if days is None:
+            raise HTTPException(
+                status_code=422, detail="Choose a day, or a first and a last day"
+            )
+        if days[0] == days[1]:
+            return await self.create_and_start_job(
+                camera_id=camera_id, date_str=str(days[0]), interval=interval
+            )
+        return await self._create_range_job(camera_id, days, interval)
+
+    async def _create_range_job(
+        self, camera_id: str, days: tuple[date, date], interval: int
+    ) -> dict[str, Any]:
+        """Create one job for one video of several days, from the images already captured."""
+        first, last = days
+        if last < first:
+            return {"success": False, "error": LAST_DAY_FIRST}
+        camera_info = await self.get_camera_info(camera_id)
+        if not camera_info:
+            return {"success": False, "error": "Camera not found"}
+        camera_safe_name = camera_info["safe_name"]
+        label = _days_label(first, last)
+        if not await self._count_images(camera_id, days, interval):
+            return {
+                "success": False,
+                "error": f"There are no images of {camera_info['name']} "
+                f"from {label} at {interval}s",
+            }
+        start_at, end_at = start_of_business_day(first), end_of_business_day(last)
+        if await self.job_service.get_active_combined_job(
+            camera_safe_name=camera_safe_name,
+            interval=interval,
+            start_at=start_at,
+            end_at_min=end_at,
+            end_at_max=end_at,
+            job_type=JobType.COMBINED_EXISTING,
+        ):
+            return {
+                "success": False,
+                "error": f"This timelapse of {camera_info['name']} from {label} "
+                "is already waiting or being made",
+            }
+        job = await self.job_service.create(
+            title=f"{camera_safe_name}_{first}_to_{last}_{interval}s",
+            camera_safe_name=camera_safe_name,
+            camera_id=camera_info["camera_id"],
+            target_date=first,
+            interval=interval,
+            job_type=JobType.COMBINED_EXISTING,
+            start_at=start_at,
+            end_at=end_at,
+        )
+        self._schedule_kickoff(job.job_id, str(first), camera_safe_name, interval)
+        return {
+            "success": True,
+            "job_id": job.job_id,
+            "camera": camera_safe_name,
+            "date": label,
+            "interval": interval,
+        }
 
     async def create_and_start_job(
         self, *, camera_id: str, date_str: str, interval: int
@@ -908,25 +1052,9 @@ class TimelapsesViewService:
     ) -> dict[str, Any]:
         """Get data for timelapse creation form."""
         cameras = await self.camera_service.get_active()
-
-        # Get available dates with captures
-        if camera:
-            available_dates = await self.capture_service.get_available_dates(
-                camera=camera
-            )
-            available_intervals = await self.capture_service.get_available_intervals(
-                camera=camera
-            )
-        else:
-            available_dates = await self.capture_service.get_available_dates()
-            available_intervals = await self.capture_service.get_available_intervals()
-
         return {
-            "page_urls": self._page_urls(),
             "cameras": cameras,
             "camera_options": build_camera_options(cameras),
-            "available_dates": available_dates,
-            "available_date_options": build_date_options(available_dates),
-            "available_intervals": available_intervals,
             "selected_camera": camera,
+            **await self.get_dates_context(camera),
         }

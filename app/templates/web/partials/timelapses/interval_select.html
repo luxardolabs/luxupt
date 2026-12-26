@@ -1,4 +1,8 @@
-{# Interval select dropdown - swapped via HTMX when date changes #}
+{# Interval select and the preview - swapped via HTMX when the days change #}
 {% from "macros/forms.html" import select %}
 
-{{ select("interval", available_intervals, label="Interval", placeholder="Select interval...", required=true, hx_attrs={"hx-get": page_urls.preview, "hx-target": "#preview-area", "hx-swap": "innerHTML", "hx-trigger": "change", "hx-include": "#camera_id, #date"}) }}
+{{ select("interval", available_intervals, id="create-interval", label="Interval (seconds)", selected=interval, placeholder="Select interval...", required=true, hx_attrs={"hx-get": page_urls.preview, "hx-target": "#preview-area", "hx-swap": "innerHTML", "hx-trigger": "change", "hx-include": "closest form"}) }}
+
+<div id="preview-area" class="rounded-xl border border-surface-400/50 bg-surface-900/50 p-4" aria-live="polite">
+    {% include "partials/timelapses/preview.html" %}
+</div>

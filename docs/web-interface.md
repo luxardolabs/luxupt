@@ -339,26 +339,27 @@ Access via **Create Timelapse** button on the Timelapses page. Manually create a
 
 ### Step 1: Select Camera
 
-Choose which camera's images to use. Only cameras with captured images appear in the list.
+Choose which camera's images to use.
 
-### Step 2: Select Date
+### Step 2: One Day or a Range
 
-After selecting a camera, available dates are populated. Only dates with images for that camera are shown.
+- **One day** makes that day's own video. Pick the day from the list; only days with captures of the camera are in it.
+- **A range of days** makes one video of every day from the first to the last, both included, from the images LuxUPT has already captured. It fetches nothing from Protect. The range starts out as all of the camera's days. Days without images are skipped.
 
 ### Step 3: Select Interval
 
-After selecting a date, available intervals are populated. Only intervals with images for that camera and date are shown.
+Only the intervals the chosen days have captures at are listed. When there is just one, it is chosen for you.
 
 ### Step 4: Preview
 
-Once all selections are made, a preview appears showing:
+The preview shows, before anything is made:
 
-- **First Frame**: The earliest image that will be included
-- **Last Frame**: The latest image that will be included
-- **Image Count**: Total number of images to compile
-- **Estimated Duration**: Approximate video length based on frame rate
+- **Images**: how many images the video will have
+- **Est. Duration**: the length of the video at the scheduler's frame rate
+- **Camera** and **Date**, or the first and last day
+- What happens to the images: they are kept, or, when **Keep Source Images** is off in the Scheduler Panel, deleted once the video is finished
 
-This helps you verify you're creating the right timelapse before starting.
+A day or range without images is refused.
 
 ### Step 5: Create
 
@@ -370,8 +371,11 @@ Click **Create Timelapse** to queue the job. The panel closes and you can:
 **Notes:**
 
 - Creating uses the encoding settings from the Scheduler Panel (frame rate, CRF, preset)
-- If a timelapse already exists for this camera/date/interval, it will be replaced
-- Large timelapses (thousands of images) may take several minutes to encode
+- With **Recreate Existing** on, a day's existing video for the same camera and interval is replaced. A range's video is a file of its own and replaces nothing
+- A range follows **Keep Source Images** exactly as a day does. With it off, the images of every day in the range are deleted after the video is checked and saved, and those days can then no longer get a video of their own
+- An image captured in the last 2 minutes may still be being written, so it is left for the next video
+- Large timelapses (thousands of images) may take several minutes to encode. Half a year at 60 seconds is about 260,000 images and takes hours: raise **Timeout** in the Scheduler Panel first if your machine encodes fewer than 18 images a second
+- If the camera's capture method was changed within a range, its PNG and JPG images are joined at the size of the first image, for up to 7 changes
 
 *Example: To create a timelapse of last Saturday's garden activity: select your garden camera, pick Saturday's date, choose the 60s interval. The preview shows 1,440 images spanning 6 AM to 8 PM — click Create Timelapse and check the Jobs tab for progress.*
 
@@ -396,7 +400,7 @@ This is the panel to use when you want footage of something that already happene
 
 The available range is shown in **your browser's** time zone, not the server's.
 
-Fetching is rate-limited the same way live capture is, so a long range takes a while — it runs as a normal job and appears on the **Jobs** tab with progress. A range ending too close to now is pulled back automatically, because Protect needs roughly a minute before a frame is in the recording stream.
+Fetching is rate-limited the same way live capture is, so a long range takes a while — it runs as a normal job and appears on the **Jobs** tab with progress. With **Keep images** off, a day that already has a video, which **Recreate Existing** in the Scheduler Panel says to leave alone, is not fetched again. A range ending too close to now is pulled back automatically, because Protect needs roughly a minute before a frame is in the recording stream.
 
 ## Scheduler Panel
 
@@ -422,6 +426,7 @@ If LuxUPT is not running at the run time, is restarted before the videos are fin
 
 - It is made as soon as LuxUPT can, the oldest missed night first. While Protect does not answer, it is tried again after 15 minutes, and with **Recordings** as the source less and less often, up to every 4 hours.
 - A camera whose video fails is tried 4 times, 15 minutes apart, and then given up. The activity log says so.
+- With **Recordings** as the source, a camera whose recordings Protect does not give is given up after 8 tries, over more than 15 hours, and only when a later night is waiting and another video has been made.
 - With **Recordings** as the source, a fetch in which Protect failed on more than 1 frame in 10 makes no video and is tried again. The images it got stay on disk. A camera Protect has no recordings of is not tried again.
 - Cancelling one of the night's jobs is final: that video is not made up.
 - With **Captured** as the source, a missed night is made from the images that are still there, so it does not need Protect. A day without images gets no video.
@@ -512,6 +517,7 @@ Jobs are organized by status:
 - Finished jobs from the current session
 - Shows success or failure status
 - Failed jobs display error message
+- A finished video that has fewer images than it was made from says so, for example when an image file is damaged. Its source images are then kept, whatever **Keep Source Images** says
 - Successful jobs show file size and duration
 
 **Cancelling and removing:**
@@ -536,6 +542,7 @@ Jobs are organized by status:
 - FFmpeg timeout (increase timeout in Scheduler settings)
 - Images were deleted while the video was being made, for example by another job for the same day with **Keep Source Images** off. The images that are left are kept
 - Images corrupted or unreadable
+- The day already has a video made from more images, and the job is a **Historical** one for only some hours of it. Delete that video first to replace it
 
 ______________________________________________________________________
 
@@ -702,6 +709,7 @@ There is a full **Activity** page in the navigation, in addition to the summary 
 The page and the feed show the same system events, including:
 
 - **Capture failures** — Individual camera capture errors (timeouts, connection failures, retry exhaustion) are logged with camera name, interval, and error message
+- **Timelapses** — Each job's start, and its completion or failure with the reason
 - **Cycle skips** — If the capture system falls behind (previous cycles still running when a new one would start), an error is logged identifying the affected interval
 
 Check the activity feed when diagnosing capture rate issues or investigating why a camera is missing images.

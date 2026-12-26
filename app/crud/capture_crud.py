@@ -62,14 +62,20 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         capture_date: date | None = None,
         interval: int | None = None,
         status: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> int:
-        """Count captures matching filters, from the totals."""
+        """Count captures matching filters, from the totals. Both range ends are inclusive."""
         query = select(func.sum(CaptureTotal.captures))
 
         if camera:
             query = query.where(CaptureTotal.camera_id == camera)
         if capture_date:
             query = query.where(CaptureTotal.capture_date == capture_date)
+        if start_date:
+            query = query.where(CaptureTotal.capture_date >= start_date)
+        if end_date:
+            query = query.where(CaptureTotal.capture_date <= end_date)
         if interval:
             query = query.where(CaptureTotal.interval == interval)
         if status:
@@ -197,14 +203,20 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         *,
         camera: str | None = None,
         capture_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> list[int]:
-        """Get list of intervals used."""
+        """Get list of intervals used. Both range ends are inclusive."""
         query = select(CaptureTotal.interval).distinct()
 
         if camera:
             query = query.where(CaptureTotal.camera_id == camera)
         if capture_date:
             query = query.where(CaptureTotal.capture_date == capture_date)
+        if start_date:
+            query = query.where(CaptureTotal.capture_date >= start_date)
+        if end_date:
+            query = query.where(CaptureTotal.capture_date <= end_date)
 
         query = query.order_by(CaptureTotal.interval)
         result = await db.execute(query)

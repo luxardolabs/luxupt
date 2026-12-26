@@ -794,19 +794,47 @@
             "type": "string"
           },
           "date": {
-            "title": "Date",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
           },
           "interval": {
             "maximum": 9.223372036854776e+18,
             "minimum": 1.0,
             "title": "Interval",
             "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
           }
         },
         "required": [
           "camera_id",
-          "date",
           "interval"
         ],
         "title": "Body_timelapses_create_timelapse_timelapses_create_post",
@@ -5523,7 +5551,7 @@
         ]
       },
       "post": {
-        "description": "Create a new timelapse job (HTMX).\n\nThe camera parameter is the camera_id (UUID) from the dropdown.\nWe look up the camera to get safe_name for file paths.",
+        "description": "Create a timelapse job from captured images: of one day (`date`), or one video of every day\nfrom `start_date` to `end_date`.",
         "operationId": "timelapses_create_timelapse_timelapses_create_post",
         "requestBody": {
           "content": {
@@ -5907,12 +5935,12 @@
     },
     "/timelapses/partials/dates": {
       "get": {
-        "description": "Return date select options based on camera selection.",
+        "description": "Return the create panel's day or range fields for a camera.",
         "operationId": "timelapses_dates_select_partial_timelapses_partials_dates_get",
         "parameters": [
           {
             "in": "query",
-            "name": "camera",
+            "name": "camera_id",
             "required": false,
             "schema": {
               "anyOf": [
@@ -5923,7 +5951,17 @@
                   "type": "null"
                 }
               ],
-              "title": "Camera"
+              "title": "Camera Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "by_range",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "By Range",
+              "type": "boolean"
             }
           }
         ],
@@ -5968,12 +6006,12 @@
     },
     "/timelapses/partials/intervals": {
       "get": {
-        "description": "Return interval select options based on camera and date selection.",
+        "description": "Return interval select options for a camera and a day or range of days.",
         "operationId": "timelapses_intervals_select_partial_timelapses_partials_intervals_get",
         "parameters": [
           {
             "in": "query",
-            "name": "camera",
+            "name": "camera_id",
             "required": false,
             "schema": {
               "anyOf": [
@@ -5984,7 +6022,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Camera"
+              "title": "Camera Id"
             }
           },
           {
@@ -6001,6 +6039,56 @@
                 }
               ],
               "title": "Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interval",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": -9223372036854775808,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Interval"
             }
           }
         ],
@@ -6272,7 +6360,7 @@
         "parameters": [
           {
             "in": "query",
-            "name": "camera",
+            "name": "camera_id",
             "required": false,
             "schema": {
               "anyOf": [
@@ -6283,7 +6371,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Camera"
+              "title": "Camera Id"
             }
           },
           {
@@ -6300,6 +6388,38 @@
                 }
               ],
               "title": "Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
             }
           },
           {

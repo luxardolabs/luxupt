@@ -1,9 +1,7 @@
 {# Create timelapse panel - loaded via HTMX #}
 {% from "macros/panels.html" import panel_backdrop, panel_header, panel_footer, panel_drawer %}
 {% from "macros/buttons.html" import primary, ghost %}
-{% from "macros/forms.html" import select %}
-
-{# Build camera options with camera_id as value #}
+{% from "macros/forms.html" import select, radio_card %}
 
 {{ panel_backdrop() }}
 
@@ -18,24 +16,25 @@
               hx-swap="innerHTML"
               class="space-y-6">
 
-            <!-- Camera Selection (sends camera_id, display shows name) -->
-            {{ select("camera_id", camera_options, label="Camera", placeholder="Select a camera...", required=true, hx_attrs={"hx-get": page_urls.dates, "hx-target": "#date-field", "hx-swap": "innerHTML", "hx-trigger": "change"}) }}
+            <!-- Camera (sends camera_id, display shows name), and one day or a range: both decide the fields below -->
+            <div class="space-y-6"
+                 x-data="{ by_range: 'false' }"
+                 hx-get="{{ page_urls.dates }}"
+                 hx-target="#create-fields"
+                 hx-swap="innerHTML"
+                 hx-trigger="change"
+                 hx-include="closest form">
+                {{ select("camera_id", camera_options, label="Camera", selected=selected_camera, placeholder="Select a camera...", required=true) }}
 
-            <!-- Date Selection -->
-            <div id="date-field">
-                {{ select("date", available_date_options, label="Date", placeholder="Select a date...", required=true, hx_attrs={"hx-get": page_urls.intervals, "hx-target": "#interval-field", "hx-swap": "innerHTML", "hx-trigger": "change", "hx-include": "#camera_id"}) }}
-            </div>
-
-            <!-- Interval Selection -->
-            <div id="interval-field">
-                {{ select("interval", available_intervals, label="Interval", placeholder="Select interval...", required=true, hx_attrs={"hx-get": page_urls.preview, "hx-target": "#preview-area", "hx-swap": "innerHTML", "hx-trigger": "change", "hx-include": "#camera_id, #date"}) }}
-            </div>
-
-            <!-- Preview Area -->
-            <div id="preview-area" class="rounded-xl border border-surface-400/50 bg-surface-900/50 p-4">
-                <div class="text-center text-surface-200">
-                    <p>Select camera, date, and interval to see preview</p>
+                <div class="grid grid-cols-2 gap-2">
+                    {{ radio_card("by_range", "false", "One day", description="That day's own video.", checked=true, model="by_range") }}
+                    {{ radio_card("by_range", "true", "A range of days", description="One video of every day in the range.", model="by_range") }}
                 </div>
+            </div>
+
+            <!-- Days, interval and preview -->
+            <div id="create-fields" class="space-y-6">
+                {% include "partials/timelapses/date_select.html" %}
             </div>
 
             <!-- Result Area (for responses) -->

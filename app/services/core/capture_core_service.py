@@ -91,12 +91,16 @@ class CaptureCoreService:
         *,
         camera: str | None = None,
         capture_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> list[int]:
-        """Get list of intervals used."""
+        """Get list of intervals used. Both range ends are inclusive."""
         return await capture_crud.get_available_intervals(
             self.db,
             camera=camera,
             capture_date=capture_date,
+            start_date=start_date,
+            end_date=end_date,
         )
 
     async def get_available_dates(
@@ -114,14 +118,18 @@ class CaptureCoreService:
         capture_date: date | None = None,
         interval: int | None = None,
         status: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> int:
-        """Count captures matching filters."""
+        """Count captures matching filters. Both range ends are inclusive."""
         return await capture_crud.count_by_filters(
             self.db,
             camera=camera,
             capture_date=capture_date,
             interval=interval,
             status=status,
+            start_date=start_date,
+            end_date=end_date,
         )
 
     async def get_by_filters(
