@@ -97,6 +97,15 @@ class App {
 			}
 		});
 
+		// A refusal is shown where the request was made from. When that is gone (the panel was closed
+		// meanwhile) nothing would say that the change was not made.
+		document.addEventListener('htmx:beforeOnLoad', function(event) {
+			const { xhr, target, requestConfig } = event.detail;
+			if (xhr.status >= 400 && xhr.status < 500 && !target.isConnected) {
+				App._warnUnsaved(requestConfig);
+			}
+		});
+
 		// Allow HTMX to swap content on 4xx responses (for validation errors)
 		document.addEventListener('htmx:beforeSwap', function(event) {
 			// A "delete" swap removes its target whatever the answer says. When the server refused

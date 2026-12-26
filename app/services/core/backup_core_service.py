@@ -57,8 +57,11 @@ class BackupCoreService:
                 if settings.enabled and (
                     last is None or clock() - last >= settings.interval
                 ):
-                    last = clock()
-                    if await self._create_backup(settings.backup_dir):
+                    started = clock()
+                    made = await self._create_backup(settings.backup_dir)
+                    # A folder that could not be reached raises above, and is tried again soon
+                    last = started
+                    if made:
                         await self._prune_to_setting(settings.backup_dir)
 
                 await asyncio.sleep(CHECK_SECONDS)

@@ -23,6 +23,7 @@ from app.models.fetch_settings_model import FetchSettings
 from app.models.scheduler_settings_model import SchedulerSettings
 from app.services.core import backup_core_service
 from app.services.core.backup_core_service import BackupCoreService
+from app.utils import async_fs
 from app.workers.fetch_service import FetchService
 
 FETCH_URL = "/cameras/fetch-settings"
@@ -302,3 +303,38 @@ async def test_the_save_button_is_not_marked_twice_for_one_request(
     marked = set(re.findall(r'hx-indicator="([^"]+)"', form))
     assert disabled
     assert not disabled & marked
+
+
+@pytest.mark.parametrize("failures", [0, 1])
+async def test_a_backup_folder_unreachable_for_a_moment_costs_no_interval(
+    durable_db: Maker,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failures: int,
+) -> None:
+    """A network disk that answers EIO once, with a week between backups (0: the control)."""
+    async with durable_db() as session:
+        await backup_settings_crud.update_settings(
+            session, obj_in={"retention": 5, "interval": 168 * 3600}
+        )
+        await session.commit()
+    monkeypatch.setattr(backup_core_service, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(backup_core_service, "CHECK_SECONDS", 0.05)
+    tries = 0
+    mkdir = async_fs.path_mkdir
+
+    async def flaky(path: Path, *, parents: bool, exist_ok: bool) -> None:
+        nonlocal tries
+        tries += 1
+        if tries <= failures:
+            raise OSError(5, "Input/output error")
+        await mkdir(path, parents=parents, exist_ok=exist_ok)
+
+    monkeypatch.setattr(async_fs, "path_mkdir", flaky)
+    task = asyncio.create_task(BackupCoreService().start())
+    await asyncio.sleep(2)
+    task.cancel()
+    await task
+
+    assert tries == failures + 1
+    assert len(_files(tmp_path / "backups")) == 1
