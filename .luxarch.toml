@@ -130,6 +130,15 @@ push = "agent"
 front = "nginx"
 service = "nginx-dev"
 
+# Production is reached through its host's edge alone: it hands each site's name to this service at
+# its pinned prod-edge address, and nothing publishes a host port.
+[prod_host]
+front = "nginx"
+service = "nginx"
+network = "prod-edge"
+edge = "172.30.1.2"
+address = "172.30.1.28"
+
 # The expand step of dropping a column: nothing in the app maps it, and the build before this release
 # still reads it while a deploy migrates. The next release's migration drops it, and this row with it.
 [[migrations.contract]]

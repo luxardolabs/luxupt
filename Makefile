@@ -5166,6 +5166,9 @@ PROD_FILES        := deploy/nginx-prod.conf
 # /health/live answers 200 with the running `version` whatever the Protect controller is doing;
 # /health is rightly 503 while it is down, and that is not "the release is not live".
 PROD_VERSION_PATH := /health/live
+# The site's prod name, its dev name without `dev-`. Only the first label is committed, as for
+# SMOKE_DEV_NAME: the domain is the organization's own. Makefile.local gives the whole address.
+PROD_URL          ?= https://luxupt-bb
 # alembic.ini is under app/, not at the build context (see DEV_MIGRATE).
 PROD_MIGRATE      := alembic -c app/alembic.ini upgrade head
 

@@ -42,7 +42,7 @@ services:
     # INTERPOLATION above via --env-file. Both are needed; they are different mechanisms.
     #
     # A consequence worth knowing rather than debugging: because it is ONE file, the container
-    # also receives the deployment keys (REGISTRY, TAG, STACK_NAME, CERT_ROOT, NGINX_PORT_*).
+    # also receives the deployment keys (REGISTRY, TAG, STACK_NAME, CERT_ROOT).
     # The app ignores what it does not recognise. Splitting them into two files per
     # environment would buy tidiness at the cost of doubling the things an operator has to
     # keep in step, which is the trade the one-file rule already made.
@@ -152,11 +152,9 @@ services:
         bind:
           create_host_path: false
       - ${CERT_ROOT:?set CERT_ROOT in .env.<env>}:/etc/nginx/ssl:ro
-    ports:
-      - "${NGINX_PORT_PRIMARY:?set NGINX_PORT_PRIMARY}:${NGINX_PORT_PRIMARY:?set NGINX_PORT_PRIMARY}"
-      - "${NGINX_PORT_SECONDARY:?set NGINX_PORT_SECONDARY}:${NGINX_PORT_SECONDARY:?set NGINX_PORT_SECONDARY}"
     # The app's own network, at the address the app believes for the client (FORWARDED_ALLOW_IPS),
-    # and the production host's edge network, where the edge sends each site's name.
+    # and the production host's edge network, where the edge sends each site's name. No host port:
+    # the edge is the only way in.
     networks:
       app:
         ipv4_address: 172.28.48.10

@@ -13,8 +13,6 @@ CONF = REPO / "deploy" / "nginx-prod.conf"
 ROUTES = {
     ("443 ssl", r"~^luxupt-bb\."): "http://172.28.48.11:11001",
     ("443 ssl", r"~^luxupt-(?!bb\.)[a-z0-9]+\."): "http://172.28.48.12:11000",
-    ("11000 ssl", "_"): "http://172.28.48.12:11000",
-    ("11001 ssl", "_"): "http://172.28.48.11:11001",
 }
 CATCH_ALL = ("443 ssl default_server", "_")
 
@@ -76,7 +74,7 @@ def test_the_prod_front_runs_the_committed_config() -> None:
     )
 
 
-def test_each_name_and_port_reaches_its_own_app() -> None:
+def test_each_name_reaches_its_own_app() -> None:
     servers = _servers()
 
     assert set(servers) == {*ROUTES, CATCH_ALL}
@@ -86,6 +84,17 @@ def test_each_name_and_port_reaches_its_own_app() -> None:
         if key != CATCH_ALL
     } == ROUTES
     assert _values("return", servers[CATCH_ALL]) == ["444"]
+
+
+def test_production_publishes_no_port_on_its_host() -> None:
+    """The edge on prod-edge is the only way in: every request to a site comes by its name."""
+    for name in ("luxupt", "nginx"):
+        service = _service(name)
+        assert "ports:" not in service
+        assert "network_mode:" not in service
+    assert [port for key in _servers() for port in re.findall(r"\d+", key[0])] == [
+        "443"
+    ] * (len(ROUTES) + 1)
 
 
 def test_only_the_edge_names_the_client() -> None:
