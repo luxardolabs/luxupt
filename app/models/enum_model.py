@@ -72,6 +72,11 @@ class JobType(StrEnum):
     LIVE_DAILY = "live_daily"
     HISTORICAL = "historical"
     HISTORICAL_COMBINED = "historical_combined"
+    COMBINED_EXISTING = "combined_existing"
+
+
+# One video of several days, in a file of its own beside each day's.
+COMBINED_JOB_TYPES = (JobType.HISTORICAL_COMBINED, JobType.COMBINED_EXISTING)
 
 
 class ScheduleSource(StrEnum):

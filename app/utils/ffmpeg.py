@@ -12,6 +12,7 @@ import logging
 import re
 import subprocess
 from collections.abc import Awaitable, Callable
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -46,28 +47,85 @@ def redact_stream_address(text: str, stream_url: str) -> str:
     return _UNRESOLVED_HOST.sub(r"\1<redacted>\2", redacted)
 
 
+# How long reading one image's size may take.
+PROBE_IMAGE_SECONDS = 60
+
 _FRAME_PATTERN = re.compile(r"frame=\s*(\d+)")
 
 
-async def concat_input_args(
-    concat_file: Path, image_files: list[Path], frame_rate: int
-) -> list[str]:
-    """Write an ffconcat list of ``image_files`` and return the input args that read it.
+# ffmpeg opens every input at once, each with a decoder of its own.
+MAX_FORMAT_RUNS = 8
 
-    The list carries no per-file ``duration`` lines; the input framerate is set with ``-r`` so
+
+class TooManyFormatChangesError(ValueError):
+    """The images change between PNG and JPG more often than one encode can follow."""
+
+    def __init__(self) -> None:
+        """Say what to do about it."""
+        super().__init__(
+            f"The images change between PNG and JPG more than {MAX_FORMAT_RUNS - 1} times. "
+            "Choose fewer days."
+        )
+
+
+def format_runs(image_files: list[Path]) -> list[list[Path]]:
+    """The images, in their order, split wherever their format changes.
+
+    The concat demuxer decodes its whole list as the first image's format, and drops the others.
+    """
+    runs = [list(run) for _, run in groupby(image_files, key=lambda p: p.suffix)]
+    if len(runs) > MAX_FORMAT_RUNS:
+        raise TooManyFormatChangesError
+    return runs
+
+
+async def concat_input_args(
+    lists: list[tuple[Path, list[Path]]], frame_rate: int, *, pixel_format: str
+) -> list[str]:
+    """Write one ffconcat list per run of images and return the input args that read them in turn.
+
+    A list carries no per-file ``duration`` lines; the input framerate is set with ``-r`` so
     each image maps 1:1 to an output frame. Per-file durations caused cumulative
     floating-point drift that dropped ~16% of frames on long sequences.
+
+    Two or more runs are joined by the concat filter, which takes one size and pixel format: the
+    first image's size, as ffmpeg itself does within one input.
     """
 
     def _write() -> None:
-        with concat_file.open("w", encoding="utf-8") as f:
-            f.write("ffconcat version 1.0\n")
-            for src in image_files:
-                escaped = str(src.resolve()).replace("'", "'\\''")
-                f.write(f"file '{escaped}'\n")
+        folders: dict[Path, Path] = {}
+        for concat_file, image_files in lists:
+            with concat_file.open("w", encoding="utf-8") as f:
+                f.write("ffconcat version 1.0\n")
+                for src in image_files:
+                    if src.parent not in folders:
+                        folders[src.parent] = src.parent.resolve()
+                    path = str(folders[src.parent] / src.name)
+                    escaped = path.replace("'", "'\\''")
+                    f.write(f"file '{escaped}'\n")
 
     await asyncio.to_thread(_write)
-    return ["-r", str(frame_rate), "-f", "concat", "-safe", "0", "-i", str(concat_file)]
+    several = len(lists) > 1
+    args: list[str] = []
+    for concat_file, _ in lists:
+        # A graph rebuilt for an image of another size would start the join again
+        args += ["-reinit_filter", "0"] if several else []
+        args += ["-r", str(frame_rate), "-f", "concat", "-safe", "0"]
+        args += ["-i", str(concat_file)]
+    if not several:
+        return args
+
+    first = lists[0][1][0]
+    _, size, _ = await probe_video_metadata(first, frame_rate, PROBE_IMAGE_SECONDS)
+    if size is None:
+        raise ValueError(f"The image {first.name} could not be read")
+    scaled = "".join(
+        f"[{n}:v]scale={size.replace('x', ':')},setsar=1,format={pixel_format}[v{n}];"
+        for n in range(len(lists))
+    )
+    joined = "".join(f"[v{n}]" for n in range(len(lists)))
+    graph = f"{scaled}{joined}concat=n={len(lists)}:v=1:a=0[video]"
+    return [*args, "-filter_complex", graph, "-map", "[video]"]
 
 
 def glob_input_args(input_pattern: str, frame_rate: int) -> list[str]:

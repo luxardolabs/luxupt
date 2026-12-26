@@ -587,6 +587,7 @@ class SystemViewService:
                 "camera_safe_name": "front_door",
                 "interval": 60,
                 "target_date": today,
+                "days": str(today),
                 "current_image": None,
                 "progress": 63,
                 "message": "Encoding frames…",
@@ -596,6 +597,7 @@ class SystemViewService:
                 "camera_safe_name": "back_yard",
                 "interval": 300,
                 "target_date": today,
+                "days": str(today),
                 "total_frames": 288,
             },
             "demo_completed_job": {
@@ -603,6 +605,7 @@ class SystemViewService:
                 "status": "completed",
                 "camera_safe_name": "front_door",
                 "target_date": (now - timedelta(days=1)).date().isoformat(),
+                "days": (now - timedelta(days=1)).date().isoformat(),
                 "interval": 60,
                 "total_frames": 1440,
                 "started_at": now - timedelta(minutes=8),

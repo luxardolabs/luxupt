@@ -5,7 +5,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enum_model import JobStatus, JobType
+from app.models.enum_model import COMBINED_JOB_TYPES, JobStatus, JobType
+from app.utils.timezones import business_day
 
 
 class JobBase(BaseModel):
@@ -63,3 +64,10 @@ class JobRead(JobBase):
     error: str | None = None
     output_file: str | None = Field(default=None, max_length=512)
     result_details: dict[str, Any] | None = None
+
+    @property
+    def days(self) -> str:
+        """The day the video is of, or its first and last day."""
+        if self.job_type in COMBINED_JOB_TYPES and self.end_at:
+            return f"{self.target_date} to {business_day(self.end_at)}"
+        return str(self.target_date)

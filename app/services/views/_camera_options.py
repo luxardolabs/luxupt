@@ -11,9 +11,11 @@ does not import an ORM model (fw.views_dont_import_models).
 """
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Protocol
 from urllib.parse import urlencode
+
+from app.utils.timezones import business_day
 
 
 class PathFor(Protocol):
@@ -59,9 +61,6 @@ class _HasJobIdentity(Protocol):
 
     @property
     def interval(self) -> int: ...
-
-    @property
-    def target_date(self) -> date: ...
 
     @property
     def current_image(self) -> str | None: ...
@@ -191,14 +190,13 @@ def job_thumbnail_url(
     *,
     camera_safe_name: str,
     interval: int,
-    target_date: object,
     current_image: str | None,
 ) -> str:
     """The thumbnail of the frame a job is on, "" when it has none to show.
 
-    The encoder records the frame's epoch timestamp (digits); that names a frame in the job's
-    own day. A historical fetch records the frame's file path, whose day can differ from the
-    job's, so it has no thumbnail URL and the card shows its placeholder.
+    The encoder records the frame's epoch timestamp (digits), whose local day is the folder it is
+    in: a job over several days is not always on its first. A historical fetch records the frame's
+    file path instead, so it has no thumbnail URL and the card shows its placeholder.
     """
     if not current_image or not current_image.isdigit():
         return ""
@@ -206,7 +204,7 @@ def job_thumbnail_url(
         path,
         camera=camera_safe_name,
         interval=interval,
-        capture_date=target_date,
+        capture_date=business_day(datetime.fromtimestamp(int(current_image), UTC)),
         timestamp=current_image,
         size=512,
     )
@@ -233,7 +231,6 @@ def job_urls(path: PathFor, job: _HasJobIdentity) -> dict[str, str]:
             path,
             camera_safe_name=job.camera_safe_name,
             interval=job.interval,
-            target_date=job.target_date,
             current_image=job.current_image,
         ),
     )

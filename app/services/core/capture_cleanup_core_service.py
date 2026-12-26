@@ -134,8 +134,8 @@ class CaptureCleanupCoreService:
         frames: list[tuple[int, str]],
         first_timestamp: int,
         last_timestamp: int,
-    ) -> dict[str, Any]:
-        """Delete exactly these frames of one camera: their rows, image files and thumbnails.
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Delete the rows of exactly these frames of one camera.
 
         Args:
             camera_safe_name: The camera folder the frames were found in.
@@ -143,14 +143,15 @@ class CaptureCleanupCoreService:
             capture_date: The day folder the frames were found in.
             frames: (timestamp, file_path) pairs, file_path as found on disk, all in one
                 folder. A capture goes when its camera, interval, timestamp, file name and
-                folder match one pair, so a frame that is not listed keeps its row, its file
-                and its thumbnails. Only frames between the two timestamps are deleted.
+                folder match one pair, so a frame that is not listed keeps its row and is not
+                among the files returned. Only frames between the two timestamps are deleted.
             first_timestamp: The start of the range the delete owns.
             last_timestamp: The end of that range. The day's captures with no file (failed
                 captures) inside it go too.
 
         Returns:
-            Dict with db_records_deleted and files_to_clean.
+            How many rows went, and what `delete_images` and `delete_thumbnails` need to delete
+            these frames' files, which the caller does once the transaction is committed (ADR-003).
         """
         frames = [
             (timestamp, file_path)
@@ -176,19 +177,7 @@ class CaptureCleanupCoreService:
             first_timestamp=first_timestamp,
             last_timestamp=last_timestamp,
         )
-        # File + thumbnail cleanup after the commit, as in delete_by_filters (ADR-003).
-        if file_info:
-            after_commit(
-                self.db,
-                lambda: asyncio.create_task(
-                    asyncio.to_thread(delete_capture_files, file_info)
-                ),
-            )
-        return {
-            "db_records_deleted": count,
-            # post-db-filter: counted off the file list already loaded for deletion (added 2026-10-30)
-            "files_to_clean": len(file_info),
-        }
+        return count, file_info
 
     async def get_deletion_preview(
         self,

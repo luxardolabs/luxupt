@@ -6,7 +6,7 @@ import os
 import signal
 import subprocess
 from contextlib import nullcontext
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from weakref import WeakValueDictionary
@@ -14,9 +14,19 @@ from weakref import WeakValueDictionary
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
-from app.crud import job_crud, scheduler_settings_crud, timelapse_crud
+from app.crud import (
+    activity_crud,
+    job_crud,
+    scheduler_settings_crud,
+    timelapse_crud,
+)
 from app.db.database import get_db_context
-from app.models.enum_model import HistoricalFailure, JobStatus, JobType
+from app.models.enum_model import (
+    COMBINED_JOB_TYPES,
+    HistoricalFailure,
+    JobStatus,
+    JobType,
+)
 from app.models.job_model import Job
 from app.schemas.job_schema import JobRead
 from app.services.core.historical_fetch_core_service import (
@@ -27,7 +37,12 @@ from app.services.core.historical_fetch_core_service import (
 )
 from app.utils import async_fs, ffmpeg
 from app.utils.error_text import shown_error
-from app.utils.timezones import business_day, display_zone
+from app.utils.timezones import (
+    business_day,
+    display_zone,
+    end_of_business_day,
+    start_of_business_day,
+)
 from app.workers.timelapse_service import EncodingSettings, TimelapseService
 
 logger = logging.getLogger(__name__)
@@ -68,8 +83,9 @@ class JobCoreService:
         start_at: datetime,
         end_at_min: datetime,
         end_at_max: datetime,
+        job_type: JobType = JobType.HISTORICAL_COMBINED,
     ) -> JobRead | None:
-        """Find a pending/running historical_combined job for camera/interval/range (fuzzy end bound)."""
+        """Find a pending/running combined job for camera/interval/range (fuzzy end bound)."""
         job = await job_crud.get_active_combined_job(
             self.db,
             camera_safe_name=camera_safe_name,
@@ -77,6 +93,7 @@ class JobCoreService:
             start_at=start_at,
             end_at_min=end_at_min,
             end_at_max=end_at_max,
+            job_type=job_type,
         )
         return JobRead.model_validate(job) if job else None
 
@@ -95,7 +112,7 @@ class JobCoreService:
         daily_window_start: time | None = None,
         daily_window_end: time | None = None,
     ) -> JobRead:
-        """Create a new timelapse job (live_daily or historical).
+        """Create a new timelapse job.
 
         `keep_images` is recorded on the job, which keeps or deletes its source images by
         it; None records the scheduler's Keep Source Images setting.
@@ -273,9 +290,35 @@ _unrecorded_failures: dict[str, str] = {}
 async def record_failures() -> None:
     """Record the failed jobs that could not be recorded when they ended."""
     for job_id, error in list(_unrecorded_failures.items()):
-        async with get_db_context() as db:
-            await job_crud.fail_job(db, job_id, error=error)
+        await _fail(job_id, error)
         del _unrecorded_failures[job_id]
+
+
+async def _fail(
+    job_id: str, error: str, result_details: dict[str, Any] | None = None
+) -> None:
+    """End a job as failed, in the activity log too, unless it has ended already."""
+    async with get_db_context() as db:
+        job = await job_crud.fail_job(
+            db, job_id, error=error, result_details=result_details
+        )
+        if job:
+            await activity_crud.log_timelapse_failed(
+                db,
+                camera_safe_name=job.camera_safe_name,
+                target_date=JobRead.model_validate(job).days,
+                interval=job.interval,
+                error_message=error,
+            )
+
+
+def _is_whole_day(day: date, windows: list[tuple[datetime, datetime]] | None) -> bool:
+    """Whether a job's fetch windows (None: it fetches nothing) cover the day to its last minute."""
+    return windows is None or any(
+        start <= start_of_business_day(day)
+        and end >= end_of_business_day(day) - timedelta(minutes=1)
+        for start, end in windows
+    )
 
 
 class JobProcessor:
@@ -399,6 +442,8 @@ class JobProcessor:
           - "live_daily" (default): assemble MP4 from existing JPEGs in the image tree
           - "historical": fetch JPEGs from Protect via uiprotect-style recording-snapshot,
             write them into the same image tree, then run the live_daily assembly step.
+          - "historical_combined": the same over several days, assembled into one MP4
+          - "combined_existing": one MP4 of several days, from the JPEGs in the image tree
         """
         # Get settings and ensure semaphore exists (thread-safe)
         async with get_db_context(read_only=True) as db:
@@ -416,6 +461,13 @@ class JobProcessor:
                 # Now mark job as running
                 async with get_db_context() as db:
                     started = await job_crud.start_job(db, job_id)
+                    if started:
+                        await activity_crud.log_timelapse_started(
+                            db,
+                            camera_safe_name=started.camera_safe_name,
+                            target_date=JobRead.model_validate(started).days,
+                            interval=started.interval,
+                        )
                     await db.commit()
                 if started is None:
                     logger.info(
@@ -423,10 +475,29 @@ class JobProcessor:
                     )
                     return
 
+                # Create timelapse service instance
+                timelapse_service = TimelapseService()
+                timelapse_service.set_progress_callback(self, job_id)
+                # A calendar day, parsed as one: strptime would build a naive
+                # midnight instant whose zone is whatever the process happens to
+                # be in. This day is the archive folder and the title.
+                day = date.fromisoformat(date_str)
+                keep_images = job_obj.keep_images
+
                 # HISTORICAL (single-day or combined-range): pull frames from Protect
                 # first, then fall through to assembly. The assembly branch picks the
-                # right method based on job_type further down.
-                if job_obj.job_type in ("historical", "historical_combined"):
+                # right method based on job_type further down. A day whose video stays is not
+                # fetched for images that no video would use and nothing would delete.
+                if job_obj.job_type == JobType.HISTORICAL_COMBINED or (
+                    job_obj.job_type == JobType.HISTORICAL
+                    and (
+                        keep_images
+                        or scheduler_settings.recreate_existing
+                        or not await timelapse_service.has_day_video(
+                            camera, day, interval
+                        )
+                    )
+                ):
                     try:
                         result = await HistoricalFetchCoreService().run_historical_job(
                             job_id
@@ -441,27 +512,19 @@ class JobProcessor:
                             if result.protect_failed
                             else HistoricalFailure.NO_RECORDING
                         )
-                        async with get_db_context() as db:
-                            await job_crud.fail_job(
-                                db,
-                                job_id,
-                                error=f"Fetched {result.frames_succeeded}/{result.frames_attempted} "
-                                f"frames from Protect ({result.errors} errors)",
-                                result_details={"reason": why},
-                            )
-                            await db.commit()
+                        await _fail(
+                            job_id,
+                            f"Fetched {result.frames_succeeded}/{result.frames_attempted} "
+                            f"frames from Protect ({result.errors} errors)",
+                            {"reason": why},
+                        )
                         return
-
-                # Create timelapse service instance
-                timelapse_service = TimelapseService()
-                timelapse_service.set_progress_callback(self, job_id)
 
                 # Load encoding settings from database
                 encoding_settings = EncodingSettings.from_scheduler_settings(
                     scheduler_settings
                 )
 
-                keep_images = job_obj.keep_images
                 if keep_images and not scheduler_settings.keep_images:
                     await self.update_job_progress(
                         job_id,
@@ -469,10 +532,6 @@ class JobProcessor:
                         "Keeping images for this job (job override)",
                     )
 
-                # A calendar day, parsed as one: strptime would build a naive
-                # midnight instant whose zone is whatever the process happens to
-                # be in. This day is the archive folder and the title.
-                day = date.fromisoformat(date_str)
                 date_obj = datetime.combine(day, time(0, 0), tzinfo=display_zone())
                 # A historical job deletes only the frames inside the windows it fetched.
                 delete_windows = (
@@ -482,7 +541,9 @@ class JobProcessor:
                         daily_start=job_obj.daily_window_start,
                         daily_end=job_obj.daily_window_end,
                     )
-                    if job_obj.start_at and job_obj.end_at
+                    if job_obj.job_type != JobType.COMBINED_EXISTING
+                    and job_obj.start_at
+                    and job_obj.end_at
                     else None
                 )
 
@@ -491,7 +552,7 @@ class JobProcessor:
                 # carry its job's id, so it waits for none.
                 async with (
                     nullcontext()
-                    if job_obj.job_type == JobType.HISTORICAL_COMBINED
+                    if job_obj.job_type in COMBINED_JOB_TYPES
                     else self._video_lock(camera, interval, date_str)
                 ):
                     async with get_db_context(read_only=True) as db:
@@ -502,7 +563,7 @@ class JobProcessor:
                         )
                         return
 
-                    if job_obj.job_type == "historical_combined":
+                    if job_obj.job_type in COMBINED_JOB_TYPES:
                         # Multi-day combined assembly — globs across the date range
                         success = (
                             await timelapse_service.create_combined_timelapse_for_range(
@@ -529,19 +590,24 @@ class JobProcessor:
                             encoding_settings=encoding_settings,
                             recreate_existing=scheduler_settings.recreate_existing,
                             delete_windows=delete_windows,
+                            keep_longer_video=not _is_whole_day(day, delete_windows),
                         )
 
-                    if success:
-                        if await self._finalize_successful_job(
-                            job_id, camera, date_obj, interval, timelapse_service
-                        ):
-                            await timelapse_service.delete_spent_images()
-                    else:
-                        async with get_db_context() as db:
-                            await job_crud.fail_job(
-                                db, job_id, error="Timelapse creation failed"
-                            )
-                            await db.commit()
+                    if not success:
+                        await _fail(
+                            job_id,
+                            "There are no images to make a video of"
+                            if success is None
+                            else "Timelapse creation failed",
+                        )
+                    elif await self._finalize_successful_job(
+                        job_id, camera, date_obj, interval, timelapse_service
+                    ):
+                        await timelapse_service.delete_spent_images(
+                            (lambda day: self._video_lock(camera, interval, str(day)))
+                            if job_obj.job_type in COMBINED_JOB_TYPES
+                            else None
+                        )
 
             except Exception as e:
                 error_msg = shown_error(e)
@@ -555,11 +621,7 @@ class JobProcessor:
                     extra={"job_id": job_id, "error_type": type(e).__name__},
                 )
                 try:
-                    async with get_db_context() as db:
-                        await job_crud.fail_job(
-                            db, job_id, error=error_msg, result_details=details
-                        )
-                        await db.commit()
+                    await _fail(job_id, error_msg, details)
                 except Exception as db_err:
                     _unrecorded_failures[job_id] = error_msg
                     logger.exception(
@@ -582,7 +644,7 @@ class JobProcessor:
 
         Filename layout depends on job_type:
           live_daily / historical:   {camera_safe_name}_{YYYYMMDD}_{interval}s.mp4
-          historical_combined:       {camera_safe_name}_{YYYYMMDD}_to_{YYYYMMDD}_{interval}s.mp4
+          either combined type:      {camera_safe_name}_{YYYYMMDD}_to_{YYYYMMDD}_{interval}s.mp4
         """
         # Pull the job upfront so we can branch on job_type
         async with get_db_context(read_only=True) as db:
@@ -590,7 +652,7 @@ class JobProcessor:
 
         if (
             job is not None
-            and job.job_type == "historical_combined"
+            and job.job_type in COMBINED_JOB_TYPES
             and job.start_at
             and job.end_at
         ):
@@ -671,19 +733,23 @@ class JobProcessor:
                         },
                         exc_info=True,
                     )
-                async with get_db_context() as db:
-                    await job_crud.fail_job(
-                        db,
-                        job_id,
-                        error="Output file is corrupted (decode validation failed). The file has been deleted."
-                        if encoded
-                        else "The day's existing video could not be read to its end. It was left as it is.",
-                    )
-                    await db.commit()
+                await _fail(
+                    job_id,
+                    "Output file is corrupted (decode validation failed). The file has been deleted."
+                    if encoded
+                    else "The day's existing video could not be read to its end. It was left as it is.",
+                )
                 return False
 
             await timelapse_service.make_thumbnail(
                 output_path, duration_seconds, probe_timeout
+            )
+
+        missing_images = timelapse_service.note_missing_images(frame_count)
+        if missing_images:
+            logger.warning(
+                "The video lacks some of its images",
+                extra={"job_id": job_id, "frames": frame_count},
             )
 
         # The job, the video's final name and its record change together: completing the job takes
@@ -695,6 +761,7 @@ class JobProcessor:
                 job_id,
                 output_file=str(output_path) if output_exists else None,
                 total_frames=frame_count if frame_count > 0 else None,
+                message=missing_images,
             )
             if job is None:
                 await timelapse_service.discard()
@@ -703,9 +770,16 @@ class JobProcessor:
                     extra={"job_id": job_id},
                 )
                 return False
+            await activity_crud.log_timelapse_completed(
+                db,
+                camera_safe_name=camera_safe_name,
+                target_date=JobRead.model_validate(job).days,
+                interval=interval,
+                output_file=job.output_file,
+            )
             thumbnail_path = await timelapse_service.publish()
 
-            if job.job_type != JobType.HISTORICAL_COMBINED:
+            if job.job_type not in COMBINED_JOB_TYPES:
                 if not encoded and await timelapse_crud.has_day_video(
                     db,
                     camera_safe_name=camera_safe_name,
@@ -734,7 +808,7 @@ class JobProcessor:
                     # can render the date span instead of pinning it to start_date.
                     "end_date": (
                         business_day(job.end_at)
-                        if job.job_type == "historical_combined" and job.end_at
+                        if job.job_type in COMBINED_JOB_TYPES and job.end_at
                         else None
                     ),
                     "interval": interval,

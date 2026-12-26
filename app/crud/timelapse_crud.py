@@ -119,6 +119,18 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
         )
         return result.first() is not None
 
+    async def count_day_video_frames(
+        self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
+    ) -> int:
+        """How many images a day's completed video was made from; 0 when there is none."""
+        result = await db.execute(
+            select(func.max(Timelapse.frame_count)).where(
+                *_day_video(camera_safe_name, day, interval),
+                Timelapse.status == TimelapseStatus.COMPLETED,
+            )
+        )
+        return result.scalar() or 0
+
     async def delete_day_video(
         self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
     ) -> None:

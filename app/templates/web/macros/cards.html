@@ -344,7 +344,7 @@
         </div>
         <p class="text-xs text-surface-200 truncate mb-1">{{ job.message or 'Processing...' }}</p>
         <div class="flex items-center gap-3 text-xs text-surface-200">
-            <span>{{ job.target_date }}</span>
+            <span>{{ job.days }}</span>
             <span>{{ job.interval }}s</span>
         </div>
     </div>
@@ -372,7 +372,7 @@
     <div class="mt-auto space-y-1 text-xs text-surface-200">
         <div class="flex items-center gap-1.5">
             {{ icon("calendar", "w-3.5 h-3.5 text-surface-200") }}
-            <span>{{ job.target_date }}</span>
+            <span>{{ job.days }}</span>
         </div>
         <div class="flex items-center gap-1.5">
             {{ icon("clock", "w-3.5 h-3.5 text-surface-200") }}
@@ -401,7 +401,7 @@
         {% if session_is_admin %}{{ delete_icon_button(hx_delete=urls.remove, hx_target=urls.ended_target, hx_swap='delete', title='Remove from list', element_id='remove-' ~ job.job_id) }}{% endif %}
     </div>
     <p class="text-xs text-surface-200 mt-0.5">
-        for <span class="text-surface-100">{{ job.target_date }}</span> · {{ job.interval }}s
+        for <span class="text-surface-100">{{ job.days }}</span> · {{ job.interval }}s
         {%- if job.total_frames %} · {{ "{:,}".format(job.total_frames) }} frames{% endif %}
         {%- if job.started_at and job.completed_at %} · took {{ (job.completed_at - job.started_at) | duration }}{% endif %}
     </p>
@@ -410,6 +410,8 @@
     </p>
     {% if job.status == 'failed' and (job.message or job.error) %}
     <p class="text-xs text-danger-400 truncate" title="{{ job.message or job.error }}">{{ job.message or job.error }}</p>
+    {% elif job.message and job.message != 'Completed' %}
+    <p class="text-xs text-warning-400" title="{{ job.message }}">{{ job.message }}</p>
     {% endif %}
 </article>
 {% endmacro %}

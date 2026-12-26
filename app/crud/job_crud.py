@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import config
 from app.crud.base_crud import CRUDBase
 from app.db.dml import execute_rowcount
-from app.models.enum_model import JobStatus, JobType
+from app.models.enum_model import COMBINED_JOB_TYPES, JobStatus, JobType
 from app.models.job_model import Job
 from app.schemas.job_schema import JobCreate, JobUpdate
 from app.utils.timezones import end_of_business_day, start_of_business_day
@@ -192,6 +192,7 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         output_file: str | None = None,
         result_details: dict[str, Any] | None = None,
         total_frames: int | None = None,
+        message: str | None = None,
     ) -> Job | None:
         """Mark a waiting or running job as completed; one that has ended stays as it ended.
 
@@ -207,7 +208,7 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
                 status=JobStatus.COMPLETED,
                 progress=100.0,
                 completed_at=datetime.now(UTC),
-                message="Completed",
+                message=message or "Completed",
                 pid=None,
                 output_file=output_file,
                 result_details=result_details,
@@ -315,12 +316,13 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         target_date: date,
         interval: int,
     ) -> Job | None:
-        """Check if a job already exists for camera/date/interval."""
+        """The waiting or running job for a camera and interval's own video of a day, if any."""
         result = await db.execute(
             select(Job).where(
                 Job.camera_safe_name == camera_safe_name,
                 Job.target_date == target_date,
                 Job.interval == interval,
+                Job.job_type.not_in(COMBINED_JOB_TYPES),
                 or_(Job.status == JobStatus.PENDING, Job.status == JobStatus.RUNNING),
             )
         )
@@ -360,13 +362,14 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         start_at: datetime,
         end_at_min: datetime,
         end_at_max: datetime,
+        job_type: JobType = JobType.HISTORICAL_COMBINED,
     ) -> Job | None:
-        """Find a pending/running historical_combined job for camera/interval/range (fuzzy end bound)."""
+        """Find a pending/running combined job for camera/interval/range (fuzzy end bound)."""
         result = await db.execute(
             select(Job).where(
                 Job.camera_safe_name == camera_safe_name,
                 Job.interval == interval,
-                Job.job_type == "historical_combined",
+                Job.job_type == job_type,
                 Job.start_at == start_at,
                 Job.end_at >= end_at_min,
                 Job.end_at <= end_at_max,
