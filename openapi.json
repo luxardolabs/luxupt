@@ -4767,6 +4767,49 @@
         ]
       }
     },
+    "/system/backups": {
+      "post": {
+        "description": "Start a database backup and answer at once; the panel then asks how it is going.",
+        "operationId": "system_start_backup_system_backups_post",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "System.Start Backup",
+        "tags": [
+          "system",
+          "system"
+        ]
+      }
+    },
     "/system/components": {
       "get": {
         "description": "Render the component library page (dev mode only).",
@@ -4952,6 +4995,49 @@
           }
         },
         "summary": "System.Activity Feed Partial",
+        "tags": [
+          "system",
+          "system"
+        ]
+      }
+    },
+    "/system/partials/backup-run": {
+      "get": {
+        "description": "Render how the latest database backup ended, or nothing (204) while it runs.",
+        "operationId": "system_backup_run_system_partials_backup_run_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "System.Backup Run",
         "tags": [
           "system",
           "system"

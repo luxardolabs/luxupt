@@ -9,12 +9,32 @@ from pathlib import Path
 
 from app.crud.backup_settings_crud import backup_settings_crud
 from app.db.database import DATABASE_PATH, OUTPUT_DIR, get_db_context
-from app.utils import async_fs
+from app.models.enum_model import JobStatus
+from app.schemas.backup_run_schema import BackupRunRead
 
 logger = logging.getLogger(__name__)
 
-# How often the backup settings are looked at.
-CHECK_SECONDS = 60
+# The copy while it is being written. Pruning and restoring look for `timelapse_*.db`.
+PARTIAL_NAME = "timelapse.partial"
+
+_OUTSIDE = (
+    "The backup folder is outside the output folder, so nothing was written. "
+    "Set another folder in the settings below."
+)
+_NOT_WRITTEN = (
+    "The backup could not be written. Check that the output folder has free space and that "
+    "LuxUPT may write to it. The container's log has the details."
+)
+
+
+class BackupRuns:
+    """The process's one backup at a time: the schedule and the button share it."""
+
+    task: asyncio.Task[Path | None] | None = None
+    latest: BackupRunRead | None = None
+
+
+backup_runs = BackupRuns()
 
 
 def _inside_output_dir(backup_dir: str) -> Path | None:
@@ -40,32 +60,27 @@ class BackupCoreService:
     def __init__(self) -> None:
         self.running = False
         self._task: asyncio.Task[None] | None = None
-        logger.info("BackupCoreService initialized")
 
     async def start(self) -> None:
         """Start the backup service loop."""
         self.running = True
         logger.info("BackupCoreService started")
 
-        clock = asyncio.get_running_loop().time
-        last: float | None = None
         while self.running:
             try:
-                # Read at every check, so a save counts at once and not after the old interval
+                # Load settings from database
                 async with get_db_context(read_only=True) as session:
                     settings = await backup_settings_crud.get_settings(session)
 
-                if settings.enabled and (
-                    last is None or clock() - last >= settings.interval
-                ):
-                    started = clock()
-                    made = await self._create_backup(settings.backup_dir)
-                    # A folder that could not be reached raises above, and is tried again soon
-                    last = started
-                    if made:
-                        await self._prune_to_setting(settings.backup_dir)
+                if not settings.enabled:
+                    # Check again in 60 seconds
+                    await asyncio.sleep(60)
+                    continue
 
-                await asyncio.sleep(CHECK_SECONDS)
+                await self.backup_now()
+
+                # Wait for next interval
+                await asyncio.sleep(settings.interval)
 
             except asyncio.CancelledError:
                 logger.info("BackupCoreService cancelled")
@@ -75,7 +90,7 @@ class BackupCoreService:
                     "BackupCoreService error", extra={"error_type": type(e).__name__}
                 )
                 # Wait before retrying on error
-                await asyncio.sleep(CHECK_SECONDS)
+                await asyncio.sleep(60)
 
     async def stop(self) -> None:
         """Stop the backup service."""
@@ -84,60 +99,75 @@ class BackupCoreService:
             self._task.cancel()
         logger.info("BackupCoreService stopped")
 
-    async def _create_backup(self, backup_dir: str) -> Path | None:
-        """Create a database backup using SQLite's backup API.
-
-        Returns the backup path on success, None on failure.
-        """
-        backup_path = _inside_output_dir(backup_dir)
-        if backup_path is None:
-            return None
-        await async_fs.path_mkdir(backup_path, parents=True, exist_ok=True)
-
-        # Filename/identifier stamp -- machine output, not display: filesystem-safe, sortable,
-        # and kept on the line that names the extension so it reads as the filename it is
-        # (fw.strftime_is_display_only explicitly exempts this shape).
-        backup_file = backup_path / f"timelapse_{datetime.now(UTC):%Y%m%d_%H%M%S}.db"
-
+    async def _run(self) -> Path | None:
+        """Make one backup and prune, and keep how it ended for `latest_backup`."""
+        run = BackupRunRead(status=JobStatus.FAILED, problem=_NOT_WRITTEN)
+        backup_file = None
         try:
-            # Use SQLite's backup API (hot backup, works while DB is in use)
-            # Run in thread pool to not block event loop
-            await asyncio.to_thread(
-                self._backup_sync, str(DATABASE_PATH), str(backup_file)
+            async with get_db_context(read_only=True) as session:
+                settings = await backup_settings_crud.get_settings(session)
+            folder = _inside_output_dir(settings.backup_dir)
+            if folder is None:
+                run = BackupRunRead(status=JobStatus.FAILED, problem=_OUTSIDE)
+                return None
+            backup_file, size = await asyncio.to_thread(self._write_backup_sync, folder)
+            run = BackupRunRead(
+                status=JobStatus.COMPLETED,
+                file=str(backup_file.relative_to(OUTPUT_DIR.resolve())),
+                size=size,
             )
-
-            # Get file size for logging
-            stat_result = await async_fs.path_stat(backup_file)
-            file_size = stat_result.st_size
-            file_size_mb = round(file_size / 1024 / 1024, 2)
-
             logger.info(
                 "Database backup created",
-                extra={"path": str(backup_file), "size_mb": file_size_mb},
+                extra={
+                    "path": str(backup_file),
+                    "size_mb": round(size / 1024 / 1024, 2),
+                },
             )
-            return backup_file
-
+            await self._prune_backups(settings.backup_dir, settings.retention)
         except Exception as e:
             logger.exception(
                 "Database backup failed", extra={"error_type": type(e).__name__}
             )
-            return None
-
-    def _backup_sync(self, source_path: str, dest_path: str) -> None:
-        """Synchronous SQLite backup using the backup API."""
-        # Under another name until it is whole: a part of one would count as a backup to keep
-        part = Path(f"{dest_path}.part")
-        for left in part.parent.glob("timelapse_*.db.part*"):
-            left.unlink(missing_ok=True)  # by a backup that was killed
-        try:
-            with (
-                closing(sqlite3.connect(source_path)) as source,
-                closing(sqlite3.connect(part)) as dest,
-            ):
-                source.backup(dest)
-            part.replace(dest_path)
         finally:
-            part.unlink(missing_ok=True)
+            backup_runs.latest = run
+        return backup_file
+
+    def _write_backup_sync(self, folder: Path) -> tuple[Path, int]:
+        """Copy the database into `folder` with SQLite's backup API: (the file, its size).
+
+        The copy is written under another name and renamed once it is complete, so a file with a
+        backup's name is always a whole backup, even when the process is killed half way.
+        """
+        folder.mkdir(parents=True, exist_ok=True)
+        partial = folder / PARTIAL_NAME
+        # Filename/identifier stamp -- machine output, not display: filesystem-safe, sortable,
+        # and kept on the line that names the extension so it reads as the filename it is
+        # (fw.strftime_is_display_only explicitly exempts this shape).
+        backup_file = folder / f"timelapse_{datetime.now(UTC):%Y%m%d_%H%M%S}.db"
+        # What a killed process left: SQLite would replay an old journal onto the new copy.
+        self._remove_partial(partial)
+        try:
+            self._backup_sync(DATABASE_PATH, partial)
+            size = partial.stat().st_size
+            partial.replace(backup_file)
+        except BaseException:
+            self._remove_partial(partial)
+            raise
+        return backup_file, size
+
+    def _remove_partial(self, partial: Path) -> None:
+        for name in (partial.name, f"{partial.name}-journal"):
+            partial.with_name(name).unlink(missing_ok=True)
+
+    def _backup_sync(self, source_path: Path, dest_path: Path) -> None:
+        """Synchronous SQLite backup using the backup API."""
+        # mode=rw: a database that is not there is an error, never an empty one to copy.
+        source_uri = f"{source_path.resolve().as_uri()}?mode=rw"
+        with (
+            closing(sqlite3.connect(source_uri, uri=True)) as source,
+            closing(sqlite3.connect(dest_path)) as dest,
+        ):
+            source.backup(dest)
 
     def _prune_backups_sync(self, backup_dir: str, retention: int) -> None:
         """Synchronous prune logic — runs in thread pool."""
@@ -162,32 +192,41 @@ class BackupCoreService:
                     exc_info=True,
                 )
 
-    async def _prune_to_setting(self, backup_dir: str) -> None:
-        """Delete the backups beyond the number to keep, as it is stored now.
-
-        A backup takes a while, and a save meanwhile that keeps more must not lose the older ones.
-        One that names another folder says nothing about this one.
-        """
-        async with get_db_context(read_only=True) as session:
-            settings = await backup_settings_crud.get_settings(session)
-        if settings.enabled and settings.backup_dir == backup_dir:
-            await self._prune_backups(backup_dir, settings.retention)
-
     async def _prune_backups(self, backup_dir: str, retention: int) -> None:
-        """Delete old backups beyond retention limit."""
-        await asyncio.to_thread(self._prune_backups_sync, backup_dir, retention)
+        """Delete old backups beyond the retention limit; 0 (the schedule is off) keeps them all.
+
+        A backup is good whether or not the old ones could be deleted, so a failure is only logged.
+        """
+        if retention <= 0:
+            return
+        try:
+            await asyncio.to_thread(self._prune_backups_sync, backup_dir, retention)
+        except OSError as e:
+            logger.exception(
+                "Could not delete old backups", extra={"error_type": type(e).__name__}
+            )
+
+    def start_backup(self) -> BackupRunRead:
+        """Start a backup, unless one is already running, and return at once."""
+        self._current_run()
+        return BackupRunRead(status=JobStatus.RUNNING)
+
+    def latest_backup(self) -> BackupRunRead | None:
+        """The backup running now, else how the latest one of this process ended, if any did."""
+        if backup_runs.task is not None and not backup_runs.task.done():
+            return BackupRunRead(status=JobStatus.RUNNING)
+        return backup_runs.latest
 
     async def backup_now(self) -> Path | None:
-        """Trigger an immediate backup (for manual/API use).
+        """Make a backup and wait for it, joining the one that is already running.
 
         Returns the backup path on success, None on failure.
         """
-        async with get_db_context(read_only=True) as session:
-            settings = await backup_settings_crud.get_settings(session)
+        # shield: the caller may be cancelled, and another may be waiting for the same backup.
+        return await asyncio.shield(self._current_run())
 
-        backup_path = await self._create_backup(settings.backup_dir)
-
-        if backup_path:
-            await self._prune_to_setting(settings.backup_dir)
-
-        return backup_path
+    def _current_run(self) -> asyncio.Task[Path | None]:
+        """The backup running now, or a new one. Two never write at once: every start is here."""
+        if backup_runs.task is None or backup_runs.task.done():
+            backup_runs.task = asyncio.create_task(self._run(), name="database-backup")
+        return backup_runs.task

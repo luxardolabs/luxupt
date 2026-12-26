@@ -36,6 +36,7 @@ ADMIN_ONLY_PANELS = {
     "cameras.camera_settings_panel",
     "images.delete_images_panel",
     "images.delete_images_preview",
+    "system.backup_run",
     "system.backup_settings_panel",
     "timelapse_scheduler.scheduler_panel",
     "timelapses.create_timelapse_panel",

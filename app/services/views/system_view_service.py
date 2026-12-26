@@ -14,10 +14,12 @@ from pydantic import ValidationError
 
 from app.core import config
 from app.db.database import DATABASE_PATH
-from app.models.enum_model import ACTIVITY_TYPE_LABELS, ActivityType
+from app.models.enum_model import ACTIVITY_TYPE_LABELS, ActivityType, JobStatus
+from app.schemas.backup_run_schema import BackupRunRead
 from app.schemas.pagination_schema import build_pagination
 from app.schemas.settings_form_schema import BackupSettingsForm
 from app.services.core.activity_core_service import ActivityCoreService
+from app.services.core.backup_core_service import BackupCoreService
 from app.services.core.camera_core_service import CameraCoreService
 from app.services.core.capture_stats_core_service import CaptureStatsCoreService
 from app.services.core.retention_core_service import RetentionCoreService
@@ -215,6 +217,7 @@ class SystemViewService:
     async def get_backup_settings_context(self) -> dict[str, Any]:
         """Get data for backup settings panel."""
         backup_settings = await self.settings_service.get_backup_settings()
+        run = BackupCoreService().latest_backup()
 
         # Calculate interval in hours for display
         interval_hours = backup_settings.interval // 3600
@@ -223,6 +226,35 @@ class SystemViewService:
             "save_url": str(self.path("system.update_backup_settings")),
             "backup_settings": backup_settings,
             "interval_hours": interval_hours,
+            # A backup that ended before the panel opened is not this visit's news.
+            **self._backup_run_context(
+                run if run and run.status == JobStatus.RUNNING else None
+            ),
+        }
+
+    def start_backup(self, *, requested_by: str) -> dict[str, Any]:
+        """Start a backup (or join the one running) and show it."""
+        logger.info("Database backup requested", extra={"requested_by": requested_by})
+        return self._backup_run_context(BackupCoreService().start_backup())
+
+    def get_backup_run_context(self) -> dict[str, Any] | None:
+        """What a panel watching a backup shows next, or None while it still runs."""
+        run = BackupCoreService().latest_backup()
+        if run is None:
+            run = BackupRunRead(
+                status=JobStatus.FAILED,
+                problem="LuxUPT was restarted before the backup finished. Start it again.",
+            )
+        elif run.status == JobStatus.RUNNING:
+            return None
+        return self._backup_run_context(run)
+
+    def _backup_run_context(self, run: BackupRunRead | None) -> dict[str, Any]:
+        return {
+            "backup_run": run,
+            "backup_size": self._format_file_size(run.size) if run else "",
+            "start_backup_url": str(self.path("system.start_backup")),
+            "backup_run_url": str(self.path("system.backup_run")),
         }
 
     async def _get_config_summary(self) -> dict[str, Any]:

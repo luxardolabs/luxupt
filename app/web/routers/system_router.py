@@ -447,3 +447,38 @@ async def update_backup_settings(
         context,
         status_code=status_code,
     )
+
+
+@router.post("/backups", name="system.start_backup", response_class=HTMLResponse)
+async def start_backup(
+    request: Request,
+    templates: TemplatesDep,
+    view_service: SystemViewDep,
+    user: str = Depends(require_admin),
+) -> Response:
+    """Start a database backup and answer at once; the panel then asks how it is going."""
+    return templates.TemplateResponse(
+        request,
+        "partials/system/backup_run.html",
+        view_service.start_backup(requested_by=user),
+    )
+
+
+@router.get(
+    "/partials/backup-run", name="system.backup_run", response_class=HTMLResponse
+)
+async def backup_run(
+    request: Request,
+    templates: TemplatesDep,
+    view_service: SystemViewDep,
+    user: str = Depends(require_admin),
+) -> Response:
+    """Render how the latest database backup ended, or nothing (204) while it runs."""
+    context = view_service.get_backup_run_context()
+    if context is None:
+        return Response(status_code=204)
+    return templates.TemplateResponse(
+        request,
+        "partials/system/backup_run.html",
+        context,
+    )

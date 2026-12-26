@@ -1,0 +1,22 @@
+{# The "Back up now" button and how the backup is going. While one runs, this asks again
+   every 2 seconds; the answer is empty (204) until it ends. #}
+{% from "macros/alerts.html" import alert, alert_block %}
+{% from "macros/buttons.html" import secondary %}
+{% set status = backup_run.status if backup_run else none %}
+{% set running = status == "running" %}
+<div id="backup-run"
+     class="space-y-3"
+     {% if running %}hx-get="{{ backup_run_url }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+    {{ secondary("Back Up Now", icon_name="circle-stack", disabled=running,
+                 hx_attrs={"hx-post": start_backup_url, "hx-target": "#backup-run",
+                           "hx-swap": "outerHTML", "hx-disabled-elt": "this"}) }}
+    {% if running %}
+    {{ alert("Backing up the database. You can close this panel: the backup carries on.", icon_name="arrow-path", spin=true) }}
+    {% elif status == "completed" %}
+    {% call alert_block(type="success", title="Backup saved") %}
+    <span class="break-all">{{ backup_run.file }}</span> ({{ backup_size }})
+    {% endcall %}
+    {% elif status == "failed" %}
+    {{ alert(backup_run.problem, type="danger", title="Backup failed") }}
+    {% endif %}
+</div>

@@ -71,6 +71,8 @@ async def _store_secrets(db: AsyncSession) -> FetchSettings:
         ("post", "cameras.test_protect_connection"),
         ("get", "system.backup_settings_panel"),
         ("post", "system.update_backup_settings"),
+        ("post", "system.start_backup"),
+        ("get", "system.backup_run"),
     ],
 )
 async def test_a_non_admin_is_refused(

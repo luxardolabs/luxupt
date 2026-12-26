@@ -7,10 +7,18 @@
 {{ panel_backdrop() }}
 
 {% call panel_drawer('max-w-md') %}
-    {{ panel_header('Database Backup', 'Configure automatic SQLite backups') }}
+    {{ panel_header('Database Backup', 'Back up now, or on a schedule') }}
 
     <!-- Content -->
     <div class="flex-1 min-h-0 overflow-y-auto p-6">
+        <!-- Outside the form: a backup does not save the settings -->
+        <div class="mb-5 rounded-xl border border-surface-400/50 bg-surface-900/50 p-4" aria-live="polite">
+            <p class="mb-3 text-sm text-surface-200">
+                Make one backup now, whether or not the schedule is on. It goes in the saved backup folder.
+            </p>
+            {% include "partials/system/backup_run.html" %}
+        </div>
+
         <form id="backup-form"
               hx-post="{{ save_url }}"
               hx-target="#backup-form-result"

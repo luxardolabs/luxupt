@@ -570,9 +570,13 @@ Backups use SQLite's native hot-backup API — they run safely while the applica
 
 Backup files are stored as `output/backups/timelapse_YYYYMMDD_HHMMSS.db`.
 
+While a backup is being written it is called `timelapse.partial`, so a file named `timelapse_….db` is always complete. A backup is a full copy of the database, with the password hashes and the UniFi Protect credentials in it: keep it where only you can read it.
+
 ### Manual Backup
 
-For a one-off manual backup without the automatic system:
+An administrator can make one from the web UI: **System → Backup Settings → Back Up Now**. It works with automatic backups off too. The panel shows the file's name and size when it is done.
+
+From a shell:
 
 ```bash
 # No need to stop the container — SQLite hot backup is safe
