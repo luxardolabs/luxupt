@@ -2582,8 +2582,11 @@ audit: ## Scan pinned deps against the live vulnerability feed (luxaudit)
 # emitted [tool.deptry] block in pyproject.toml, which `make audit` checks.
 .PHONY: deps
 deps: ## Declared dependencies match the imports (deptry, in the lock's own image)
-	@# Run by the id the build prints: another checkout may move the tag in between.
-	@image=$$(docker build -q -f Dockerfile.test -t $(TEST_DEPS_IMAGE) .) && \
+	@# A tag of this run's own: gate legs and other checkouts build this image at the same time, and
+	@# docker deletes one whose shared tag the next build takes.
+	@set -e; image=$(TEST_DEPS_IMAGE):deps-$$$$; \
+	trap 'docker image rm "$$image" >/dev/null 2>&1 || true' EXIT; \
+	docker build -q -f Dockerfile.test -t "$$image" . >/dev/null; \
 	docker run --rm --network none --memory=1g --memory-swap=1g -v "$(CURDIR)":/w:ro -w /w \
 	  --env PYTHONDONTWRITEBYTECODE=1 "$$image" deptry .
 
@@ -2727,12 +2730,14 @@ unexport dbv_key dbv_key_env
 .PHONY: db-verify
 db-verify: ## FRESH EMPTY DB -> alembic upgrade head -> diff vs models (fails on ANY structural diff)
 	@rm -rf $(VERIFY_DB_DIR); mkdir -p $(VERIFY_DB_DIR)
-	@set -e; $(dbv_key); \
-	docker build -q -f Dockerfile.test -t $(TEST_DEPS_IMAGE) . >/dev/null; \
+	@# The image tag is this run's own, as in `deps`.
+	@set -e; $(dbv_key); image=$(TEST_DEPS_IMAGE):db-verify-$$$$; \
+	trap 'docker image rm "$$image" >/dev/null 2>&1 || true' EXIT; \
+	docker build -q -f Dockerfile.test -t "$$image" . >/dev/null; \
 	docker run --rm $(dbv_key_env) -v "$(CURDIR)":/w -w /w -v $(VERIFY_DB_DIR):$(VERIFY_DB_DIR) \
 	  --env DATABASE_DIR=$(VERIFY_DB_DIR) --env VERIFY_DATABASE_URL=$(VERIFY_DATABASE_URL) \
 	  --env ALLOWED_HOSTS=db-verify.invalid \
-	  $(TEST_DEPS_IMAGE) sh -c 'cd /w/app && PYTHONPATH=/w alembic upgrade head && cd /w && PYTHONPATH=/w python scripts/verify_migration_chain.py'; \
+	  "$$image" sh -c 'cd /w/app && PYTHONPATH=/w alembic upgrade head && cd /w && PYTHONPATH=/w python scripts/verify_migration_chain.py'; \
 	status=$$?; rm -rf $(VERIFY_DB_DIR); exit $$status
 
 .PHONY: honest
