@@ -141,9 +141,6 @@ class NightlyTimelapseService:
 
         finally:
             await self.stop()
-            if self._turn:
-                self._turn.close()
-                self._turn = None
 
     async def stop(self) -> None:
         """Stop the time-lapse service."""
@@ -222,13 +219,22 @@ class NightlyTimelapseService:
             )
 
     async def _run_creation_loop(self) -> None:
+        """Make the nights while it is this process's turn to."""
+        await self._wait_for_turn()
+        try:
+            await self._make_nights()
+        finally:
+            if self._turn:
+                self._turn.close()
+                self._turn = None
+
+    async def _make_nights(self) -> None:
         """Make each night's timelapses once they are due, and the nights missed before that.
 
         Wakes up every minute and reads the settings from the database, so a change to them
         takes effect quickly.
         """
         db_ready = False
-        await self._wait_for_turn()
 
         while self.running:
             ran = False
