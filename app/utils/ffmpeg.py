@@ -49,6 +49,7 @@ def redact_stream_address(text: str, stream_url: str) -> str:
 
 # How long reading one image's size may take.
 PROBE_IMAGE_SECONDS = 60
+PROBED_IMAGES = 20
 
 _FRAME_PATTERN = re.compile(r"frame=\s*(\d+)")
 
@@ -79,6 +80,15 @@ def format_runs(image_files: list[Path]) -> list[list[Path]]:
     return runs
 
 
+async def _first_size(image_files: list[Path]) -> str:
+    """The size (`1920x1080`) of the first image that can be read, of those tried."""
+    for path in image_files[:PROBED_IMAGES]:
+        _, size, _ = await probe_video_metadata(path, 1, PROBE_IMAGE_SECONDS)
+        if size is not None:
+            return size
+    raise ValueError(f"The image {image_files[0].name} and those after it are damaged")
+
+
 async def concat_input_args(
     lists: list[tuple[Path, list[Path]]], frame_rate: int, *, pixel_format: str
 ) -> list[str]:
@@ -107,10 +117,7 @@ async def concat_input_args(
     several = len(lists) > 1
     size = None
     if several:
-        first = lists[0][1][0]
-        _, size, _ = await probe_video_metadata(first, frame_rate, PROBE_IMAGE_SECONDS)
-        if size is None:
-            raise ValueError(f"The image {first.name} could not be read")
+        size = await _first_size([path for _, files in lists for path in files])
     await asyncio.to_thread(_write)
     args: list[str] = []
     for concat_file, _ in lists:

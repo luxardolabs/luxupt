@@ -852,6 +852,26 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
             )
         return rows
 
+    async def get_image_timestamps(
+        self,
+        db: AsyncSession,
+        *,
+        camera_safe_name: str,
+        interval: int,
+        first_timestamp: int,
+        last_timestamp: int,
+    ) -> set[int]:
+        """The timestamps a camera and interval has images recorded for, both ends included."""
+        result = await db.execute(
+            select(Capture.timestamp).where(
+                Capture.camera_safe_name == camera_safe_name,
+                Capture.interval == interval,
+                Capture.timestamp.between(first_timestamp, last_timestamp),
+                Capture.file_path.is_not(None),
+            )
+        )
+        return set(result.scalars())
+
     async def bulk_delete_frames(
         self,
         db: AsyncSession,

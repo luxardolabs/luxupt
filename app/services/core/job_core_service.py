@@ -722,6 +722,7 @@ class JobProcessor:
                 )
                 return False
 
+            output_path = timelapse_service.name_if_short(output_path, frame_count)
             await timelapse_service.make_thumbnail(
                 output_path, duration_seconds, probe_timeout
             )
@@ -798,9 +799,7 @@ class JobProcessor:
                     "file_size": file_size,
                     "resolution": resolution,
                     "thumbnail_path": thumbnail_path,
-                    "is_only_copy": timelapse_service.deletes_images
-                    if encoded
-                    else None,
+                    "image_timestamps": timelapse_service.image_timestamps,
                     "status": "completed",
                     "completed_at": datetime.now(UTC),
                 },

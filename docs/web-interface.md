@@ -371,7 +371,7 @@ Click **Create Timelapse** to queue the job. The panel closes and you can:
 **Notes:**
 
 - Creating uses the encoding settings from the Scheduler Panel (frame rate, CRF, preset)
-- With **Recreate Existing** on, a day's existing video for the same camera and interval is replaced, but only while its images are still there. When they were deleted, or the day has fewer images now, that video may be their only copy: it stays, and the new one is listed beside it
+- With **Recreate Existing** on, a day's existing video for the same camera and interval is replaced, but only by one made from all of its images. When some of them were deleted since, or it was made before LuxUPT kept that record (2026.12.7 and older), that video may be their only copy: it stays, and the new one is listed beside it. Delete the one you do not want
 - A range's video is a file of its own and replaces nothing
 - A range follows **Keep Source Images** exactly as a day does. With it off, the images of every day in the range are deleted after the video is checked and saved, and those days can then no longer get a video of their own
 - An image captured in the last 2 minutes may still be being written, so it is left for the next video

@@ -26,6 +26,7 @@ from app.services.core.capture_cleanup_core_service import CaptureCleanupCoreSer
 from app.services.core.retention_core_service import VACUUM_PAGES
 from app.utils import async_fs, ffmpeg
 from app.utils.capture_files import delete_images, delete_thumbnails
+from app.utils.timestamp_sets import pack_timestamps, unpack_timestamps
 from app.utils.timezones import business_day
 
 # Module logger
@@ -186,6 +187,26 @@ def _written_at(path: Path) -> int | None:
         return None
 
 
+def _is_there(path: Path) -> bool:
+    """Whether a file exists. A disk that cannot say raises: an answer of no loses a video."""
+    try:
+        path.stat()
+    except FileNotFoundError, NotADirectoryError:
+        return False
+    return True
+
+
+def _made_from_some_of(record: Timelapse, images: set[int]) -> bool:
+    """Whether every image a video was made from is known and is one of these."""
+    packed = record.image_timestamps
+    made_from = unpack_timestamps(packed) if packed else set()
+    return bool(made_from) and made_from <= images
+
+
+def _video_folder(camera_safe_name: str, day: date, interval: int) -> Path:
+    return config.VIDEO_OUTPUT_PATH / f"{day:%Y/%m}" / camera_safe_name / f"{interval}s"
+
+
 def _day_video_name(camera_safe_name: str, day: date, interval: int) -> str:
     return f"{camera_safe_name}_{day:%Y%m%d}_{interval}s.mp4"
 
@@ -233,9 +254,13 @@ class TimelapseService:
         # When each listed image was last written: one written again since is not in the video
         self._written: dict[Path, int] = {}
 
+        # Those images' timestamps, packed for the video's record
+        self.image_timestamps: bytes | None = None
+
         # The video's final name, and the records it takes the place of
         self.output_path: Path | None = None
         self.replaced_records: list[int] = []
+        self._replaced_frames = 0
 
         # The encoded video and the name it gets once it is checked
         self._unpublished: tuple[Path, Path] | None = None
@@ -260,23 +285,25 @@ class TimelapseService:
         is a capture too recent to be sure it is written. What is left out is counted, is not in
         the video, and so is not deleted.
         """
-        files = list(images_path.glob(f"{camera_safe_name}_*.png"))
-        jpgs = list(images_path.glob(f"{camera_safe_name}_*.jpg"))
-        other_format = len(jpgs) if files else 0
-        files = files or jpgs
         settled = time.time() - SETTLING_SECONDS
-        recent = {
-            path
-            for timestamp, path in self._encoded_frames(files, camera_safe_name)
-            if timestamp > settled
-        }
         usable: list[Path] = []
-        for path in files:
-            written = None if str(path) in recent else _written_at(path)
-            if written is not None:
-                usable.append(path)
-                self._written[path] = written
-        self._left_out += other_format + len(files) - len(usable)
+        listed = 0
+        for extension in ("png", "jpg"):
+            files = list(images_path.glob(f"{camera_safe_name}_*.{extension}"))
+            listed += len(files)
+            if usable:
+                break
+            recent = {
+                path
+                for timestamp, path in self._encoded_frames(files, camera_safe_name)
+                if timestamp > settled
+            }
+            for path in files:
+                written = None if str(path) in recent else _written_at(path)
+                if written is not None:
+                    usable.append(path)
+                    self._written[path] = written
+        self._left_out += listed - len(usable)
         return usable
 
     async def _create_timelapse_for_camera_interval(
@@ -368,11 +395,7 @@ class TimelapseService:
         await async_fs.path_mkdir(videos_path, parents=True, exist_ok=True)
 
         output_path = await self._choose_day_video(
-            camera_safe_name,
-            target_date.date(),
-            interval,
-            images=len(image_files),
-            keep_images=keep_images,
+            camera_safe_name, target_date.date(), interval, image_files
         )
         self.output_path = output_path
 
@@ -397,6 +420,10 @@ class TimelapseService:
             await self._refuse_if_images_went(image_files, partial_path)
             self._unpublished = (partial_path, output_path)
             self._encoded_images = len(image_files)
+            self.image_timestamps = pack_timestamps(
+                timestamp
+                for timestamp, _ in self._encoded_frames(image_files, camera_safe_name)
+            )
 
         if success and not keep_images:
             capture_date = target_date.date()
@@ -418,84 +445,86 @@ class TimelapseService:
 
     async def _day_videos(
         self, camera_safe_name: str, day: date, interval: int
-    ) -> tuple[dict[Path, Timelapse | None], list[int]]:
-        """A day's videos on disk with their records, and the records whose file is gone.
+    ) -> tuple[dict[Path, list[Timelapse]], dict[Path, list[Timelapse]]]:
+        """A day's videos in the video folder, and those that are not there, by where they belong.
 
-        A file can have no record: one from before the records.
+        Each comes with its records: none for a file from before the records. A record is looked
+        for in today's video folder, which may have been moved since, as the pages do.
         """
         async with get_db_context(read_only=True) as db:
             records = await timelapse_crud.get_day_videos(
                 db, camera_safe_name=camera_safe_name, day=day, interval=interval
             )
-        first = (
-            config.VIDEO_OUTPUT_PATH
-            / f"{day:%Y/%m}"
-            / camera_safe_name
-            / f"{interval}s"
-            / _day_video_name(camera_safe_name, day, interval)
-        )
-        found: dict[Path, Timelapse | None] = {}
-        gone: list[int] = []
+        folder = _video_folder(camera_safe_name, day, interval)
+        by_path: dict[Path, list[Timelapse]] = {
+            folder / _day_video_name(camera_safe_name, day, interval): []
+        }
         for record in records:
-            path = Path(record.file_path) if record.file_path else None
-            if path and await async_fs.path_exists(path):
-                found[path] = record
-            else:
-                gone.append(record.id)
-        if first not in found and await async_fs.path_exists(first):
-            found[first] = None
-        return found, gone
+            name = record.file_name or Path(record.file_path or "").name
+            if name:
+                by_path.setdefault(folder / name, []).append(record)
+        found: dict[Path, list[Timelapse]] = {}
+        away: dict[Path, list[Timelapse]] = {}
+        for path, its_records in by_path.items():
+            there = await asyncio.to_thread(_is_there, path)
+            (found if there else away)[path] = its_records
+        return found, away
 
     async def find_day_video(
         self, camera_safe_name: str, day: date, interval: int
     ) -> Path | None:
-        """A day's video on disk, if it has one."""
+        """A day's video in the video folder, if it has one."""
         found, _ = await self._day_videos(camera_safe_name, day, interval)
         return next(iter(found), None)
 
     async def _choose_day_video(
-        self,
-        camera_safe_name: str,
-        day: date,
-        interval: int,
-        *,
-        images: int,
-        keep_images: bool,
+        self, camera_safe_name: str, day: date, interval: int, image_files: list[Path]
     ) -> Path:
         """The name for a day's new video: of the video it replaces, or one of its own.
 
-        A video is replaced only while its images are still there to have gone into the new one. It
-        stays when they were deleted, when it has more of them than there are now, or when that is
-        not known.
+        A video is replaced only by one made from all of its images and maybe more. Whatever
+        deleted some of them since, it may be their only copy, and so may one whose images are not
+        known. A name whose file is still in an earlier video folder is taken too.
         """
-        found, self.replaced_records = await self._day_videos(
-            camera_safe_name, day, interval
-        )
-        for path, record in found.items():
-            if record is None or not record.frame_count or record.frame_count > images:
-                continue
-            only_copy = record.is_only_copy
-            if only_copy is None:
-                only_copy = not keep_images
-            if not only_copy:
-                self.replaced_records.append(record.id)
+        images = {
+            timestamp
+            for timestamp, _ in self._encoded_frames(image_files, camera_safe_name)
+        }
+        found, away = await self._day_videos(camera_safe_name, day, interval)
+        for path, records in found.items():
+            if records and all(
+                _made_from_some_of(record, images) for record in records
+            ):
+                self.replaced_records = [record.id for record in records]
+                self._replaced_frames = max(record.frame_count for record in records)
                 return path
-        name = _day_video_name(camera_safe_name, day, interval)
-        folder = (
-            config.VIDEO_OUTPUT_PATH
-            / f"{day:%Y/%m}"
-            / camera_safe_name
-            / f"{interval}s"
-        )
-        if folder / name not in found:
-            return folder / name
-        made_by = (self._current_job_id or uuid4().hex)[:8]
-        return folder / f"{Path(name).stem}_{made_by}.mp4"
+        folder = _video_folder(camera_safe_name, day, interval)
+        path = folder / _day_video_name(camera_safe_name, day, interval)
+        taken = path in found
+        for record in away.get(path, []):
+            stored = record.file_path
+            taken = taken or bool(
+                stored and await asyncio.to_thread(_is_there, Path(stored))
+            )
+        if taken:
+            return self._own_name(path)
+        self.replaced_records = [record.id for record in away[path]]
+        return path
 
-    @property
-    def deletes_images(self) -> bool:
-        """Whether the video's images are deleted once it is recorded."""
-        return bool(self._spent_images)
+    def _own_name(self, path: Path) -> Path:
+        """A day video's name with the job's id in it, which no other video has."""
+        made_by = (self._current_job_id or uuid4().hex)[:8]
+        return path.with_name(f"{path.stem}_{made_by}{path.suffix}")
+
+    def name_if_short(self, output_path: Path, frame_count: int) -> Path:
+        """The video's name once its frames are counted: its own, not that of the one it was to
+        replace, when it has fewer: some of the images were damaged since."""
+        if self._unpublished and frame_count < self._replaced_frames:
+            output_path = self._own_name(output_path)
+            self._unpublished = (self._unpublished[0], output_path)
+            self.output_path = output_path
+            self.replaced_records = []
+        return output_path
 
     def note_missing_images(self, frame_count: int, *, expected: int = 0) -> str | None:
         """What to say of a video that lacks images; None when it has all of them.

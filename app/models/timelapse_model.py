@@ -5,12 +5,12 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
-    Boolean,
     Date,
     Float,
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
 )
@@ -60,8 +60,8 @@ class Timelapse(Base, TimestampMixin):
         String(32), nullable=True
     )  # e.g., "1920x1080"
     thumbnail_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    # Whether its source images were deleted, so that it is their only copy; None: not known
-    is_only_copy: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The images it was made from (app/utils/timestamp_sets.py); None: not known
+    image_timestamps: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
 
     # Status tracking
     status: Mapped[TimelapseStatus] = mapped_column(

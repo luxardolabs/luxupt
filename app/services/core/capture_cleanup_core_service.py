@@ -166,6 +166,27 @@ class CaptureCleanupCoreService:
         for item in file_info:
             name = item["file_name"] or Path(item["file_path"]).name
             item["file_path"] = found_at.get(name, item["file_path"])
+        if len(file_info) < len(frames):
+            # A file no capture names: its row went before a stop, or could never be written
+            recorded = await capture_crud.get_image_timestamps(
+                self.db,
+                camera_safe_name=camera_safe_name,
+                interval=interval,
+                first_timestamp=first_timestamp,
+                last_timestamp=last_timestamp,
+            )
+            file_info += [
+                {
+                    "camera": camera_safe_name,
+                    "date": capture_date,
+                    "interval": interval,
+                    "timestamp": timestamp,
+                    "file_name": Path(file_path).name,
+                    "file_path": file_path,
+                }
+                for timestamp, file_path in frames
+                if timestamp not in recorded
+            ]
         count = await capture_crud.bulk_delete_frames(
             self.db, camera_safe_name=camera_safe_name, interval=interval, frames=frames
         )

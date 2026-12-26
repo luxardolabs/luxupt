@@ -1,4 +1,4 @@
-"""timelapses: whether a video's source images were deleted, so that it is their only copy
+"""timelapses: which images a video was made from, so that a new one replaces it only with all of them
 
 NULL for the videos made before this revision: it is not known of them.
 
@@ -22,16 +22,16 @@ depends_on: str | Sequence[str] | None = None
 
 def _has_column() -> bool:
     columns = sa.inspect(op.get_bind()).get_columns("timelapses")
-    return "is_only_copy" in {c["name"] for c in columns}
+    return "image_timestamps" in {c["name"] for c in columns}
 
 
 def upgrade() -> None:
     if not _has_column():
         op.add_column(
-            "timelapses", sa.Column("is_only_copy", sa.Boolean(), nullable=True)
+            "timelapses", sa.Column("image_timestamps", sa.LargeBinary(), nullable=True)
         )
 
 
 def downgrade() -> None:
     if _has_column():
-        op.drop_column("timelapses", "is_only_copy")
+        op.drop_column("timelapses", "image_timestamps")
