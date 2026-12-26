@@ -25,7 +25,7 @@ from app.models.enum_model import (
 from app.models.user_model import User
 from app.services.core import admin_bootstrap_core_service as core
 from app.services.core.api_key_core_service import ApiKeyCoreService
-from app.utils.password_hash import hash_password, needs_rehash, verify_password
+from app.utils.password_hash import hash_password, verify_password
 from app.web.main import app
 
 Maker = async_sessionmaker[AsyncSession]
@@ -122,7 +122,8 @@ async def test_a_reset_during_the_rehash_wins_and_ends_the_session(
     assert await _sign_in(client) == 302
     temporary = await asyncio.wait_for(asyncio.wrap_future(resets[0]), 10)
     assert verify_password(temporary, await _stored_hash(durable_db))
-    assert (await client.get("/cameras")).status_code != 200
+    # To sign in, not to the change form a reset also asks for: the session itself has ended
+    assert (await client.get("/cameras")).headers["location"] == "/login"
 
 
 async def test_a_client_that_leaves_mid_rehash_leaves_the_row_and_no_lock(
@@ -133,18 +134,22 @@ async def test_a_client_that_leaves_mid_rehash_leaves_the_row_and_no_lock(
         await _add_user(db, older)
     loop = asyncio.get_running_loop()
     started = asyncio.Event()
+    hashed = asyncio.Event()
 
     def slow(password: str) -> str:
         loop.call_soon_threadsafe(started.set)
         time.sleep(0.3)
-        return hash_password(password)
+        made = hash_password(password)
+        loop.call_soon_threadsafe(hashed.set)
+        return made
 
     monkeypatch.setattr(core, "get_password_hash", slow)
     attempt = asyncio.create_task(_sign_in(client))
     await asyncio.wait_for(started.wait(), 10)
     attempt.cancel()
     await asyncio.gather(attempt, return_exceptions=True)
-    await asyncio.sleep(0.5)
+    await asyncio.wait_for(hashed.wait(), 10)
+    await asyncio.sleep(0.5)  # time for a write that must not come
     assert await _stored_hash(durable_db) == older
     assert _write_lock_free_now()
 
@@ -172,7 +177,8 @@ async def test_another_variant_signs_in_and_is_replaced(
     assert await _sign_in(client) == 302
     kept = await db.scalar(select(User.password_hash))
     assert kept is not None
-    assert not needs_rehash(kept)
+    assert kept != stored
+    assert kept.startswith("$argon2id$v=19$")
     assert verify_password(PASSWORD, kept)
     assert await _sign_in(client) == 302
 
