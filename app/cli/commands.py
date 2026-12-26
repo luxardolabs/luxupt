@@ -4,10 +4,19 @@
 
 import logging
 import sys
+import tempfile
 from datetime import UTC, date, datetime
+from pathlib import Path
 
+import httpx
+
+from app.clients.camera_manager import (
+    Camera,
+    CameraManager,
+    ProtectApiUnavailableError,
+)
 from app.core.startup import print_banner, print_configuration
-from app.db.database import get_db_context
+from app.db.database import get_db_context, init_db
 from app.schemas.retention_schema import PruneCounts
 from app.services.core.settings_core_service import SettingsCoreService
 from app.utils.timezones import business_day
@@ -80,41 +89,59 @@ async def create_timelapse_now() -> None:
         )
 
 
-async def test_cameras() -> None:
-    """Test camera connectivity by doing a one-off capture using FetchService."""
-    fetch_service = FetchService()
+async def test_cameras() -> bool:
+    """Ask UniFi Protect for its cameras and one snapshot of each. True when every one answered.
 
-    try:
-        # Initialize the service (loads settings, cameras, etc.)
-        await fetch_service.start()
-
-        # Do a one-off capture at 60s interval
-        timestamp = int(datetime.now(UTC).timestamp())
-        results = await fetch_service.capture_once(timestamp, interval=60)
-
-        # Report results
-        successful = sum(1 for result in results.values() if result.success)
-        total = len(results)
-        camera_results = {
-            name: "accessible" if result.success else "failed"
-            for name, result in results.items()
-        }
-
-        logger.info(
-            "Camera test completed",
-            extra={
-                "successful": successful,
-                "total": total,
-                "cameras": camera_results,
-            },
+    Nothing is kept: the snapshots go to a temporary folder, and no capture is recorded. The report
+    goes to standard output: it is the command's answer, whatever LOG_LEVEL is.
+    """
+    await init_db()
+    async with get_db_context(read_only=True) as db:
+        settings = await SettingsCoreService(db).get_camera_manager_settings()
+    if not settings.base_url or not settings.api_key:
+        sys.stdout.write(
+            "UniFi Protect is not set up: its address or API key is missing. Set both under "
+            "Cameras → Capture Settings, or in the environment\n"
         )
+        return False
+    async with CameraManager(settings) as manager:
+        try:
+            cameras = await manager.get_cameras(force_refresh=True)
+        except (
+            httpx.HTTPError,
+            ProtectApiUnavailableError,
+            TimeoutError,
+            ValueError,
+        ) as e:
+            reason = str(e) or f"no answer in {settings.request_timeout} seconds"
+            sys.stdout.write(
+                f"UniFi Protect did not give its list of cameras: {reason}\n"
+            )
+            return False
+        if not cameras:
+            sys.stdout.write("UniFi Protect answered, but it has no cameras\n")
+            return False
+        return await _snapshot_each(manager, cameras)
 
-    except Exception as e:
-        logger.exception(
-            "Error testing cameras", extra={"error_type": type(e).__name__}
-        )
-    finally:
-        await fetch_service.stop()
+
+async def _snapshot_each(manager: CameraManager, cameras: list[Camera]) -> bool:
+    """Take one snapshot of each camera, and say how it went."""
+    working = 0
+    with tempfile.TemporaryDirectory() as folder:
+        for number, camera in enumerate(cameras):
+            result = await manager.capture_snapshot(
+                camera,
+                str(Path(folder) / f"{number}.jpg"),
+                interval=60,
+                timestamp=int(datetime.now(UTC).timestamp()),
+                retry_count=0,
+                high_quality=False,
+            )
+            working += result.success
+            outcome = "OK" if result.success else f"failed: {result.error_message}"
+            sys.stdout.write(f"{camera.name}: {outcome}\n")
+    sys.stdout.write(f"{working} of {len(cameras)} cameras gave a snapshot\n")
+    return working == len(cameras)
 
 
 async def set_protect_creds(username: str, password: str) -> None:
@@ -274,7 +301,8 @@ async def handle_cli_command(command: str) -> bool:
     if command == "test":
         print_banner()
         logger.info("Running camera connectivity test")
-        await test_cameras()
+        if not await test_cameras():
+            sys.exit(1)
         return True
 
     elif command == "create":

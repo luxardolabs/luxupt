@@ -503,7 +503,7 @@ ______________________________________________________________________
 For advanced users, LuxUPT supports command-line modes for testing and manual operation:
 
 ```bash
-# Test camera connectivity
+# Test camera connectivity: one snapshot of each camera, nothing kept. Exits 1 if any fails
 docker exec luxupt python -m app.main test
 
 # Create timelapses immediately (all cameras, yesterday)

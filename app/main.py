@@ -6,7 +6,7 @@ The web server is `python -m app.web` (the container's start, entrypoint.sh).
 
 This module provides CLI commands for testing and maintenance (run as a module, so `app.*`
 imports resolve; an unknown command exits 2):
-    python -m app.main test              - Test camera connectivity
+    python -m app.main test              - Test camera connectivity (exits 1 when it fails)
     python -m app.main create            - Create time-lapses now
     python -m app.main fetch             - Run fetch service only
     python -m app.main timelapse         - Run timelapse service only
