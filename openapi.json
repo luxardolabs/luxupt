@@ -5670,7 +5670,7 @@
     },
     "/timelapses/job/{job_id}": {
       "delete": {
-        "description": "Delete/cancel a job.",
+        "description": "Remove a finished job's record. A live job is left as it is.",
         "operationId": "timelapse_jobs_delete_job_timelapses_job__job_id__delete",
         "parameters": [
           {
@@ -5716,6 +5716,60 @@
           }
         },
         "summary": "Timelapse Jobs.Delete Job",
+        "tags": [
+          "timelapses",
+          "timelapses"
+        ]
+      }
+    },
+    "/timelapses/job/{job_id}/cancel": {
+      "post": {
+        "description": "Cancel a running or pending job. Its record stays, however often this is sent.",
+        "operationId": "timelapse_jobs_cancel_job_timelapses_job__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Timelapse Jobs.Cancel Job",
         "tags": [
           "timelapses",
           "timelapses"
