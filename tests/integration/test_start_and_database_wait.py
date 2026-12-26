@@ -107,6 +107,18 @@ def test_an_http_error_without_templates_is_plain_text() -> None:
     assert bytes(response.body) == b"404 Not Found"
 
 
+@pytest.mark.parametrize("status", [403, 500, 503])
+def test_an_http_error_has_its_page(status: int) -> None:
+    request = _request(with_templates=True)
+    request.scope["router"] = app.router
+
+    response = web_error_page(request, StarletteHTTPException(status, "no"), status)
+
+    assert response is not None
+    assert response.status_code == status
+    assert b"<html" in bytes(response.body)
+
+
 def test_an_error_that_is_neither_is_left_to_the_default() -> None:
     assert web_error_page(_request(with_templates=True), ValueError("x"), 500) is None
 

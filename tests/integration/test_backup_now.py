@@ -311,3 +311,24 @@ async def test_a_copy_with_another_name_is_not_pruned(
 
     assert made is not None
     assert _names(folder) == [made.name, "timelapse_before_upgrade.db"]
+
+
+async def test_an_admin_demoted_while_watching_gets_a_message_in_the_panel(
+    admin: AsyncClient,
+    durable_db: async_sessionmaker[AsyncSession],
+    output: Path,
+    held: threading.Event,
+) -> None:
+    await admin.post(START)
+    async with durable_db() as db:
+        user = await user_crud.get_by_username(db, "backup-admin")
+        assert user is not None
+        user.is_admin = False
+        await db.commit()
+
+    refused = await admin.get(WATCH, headers={"HX-Request": "true"})
+
+    assert refused.status_code == 403
+    assert "Administrators only" in refused.text
+    assert "<html" not in refused.text
+    assert WATCH not in refused.text

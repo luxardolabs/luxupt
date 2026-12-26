@@ -37,13 +37,22 @@ def web_error_page(request: Request, exc: Exception, status: int) -> Response | 
 
 
 def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
-    """An HTTP error as its branded page."""
+    """An HTTP error as its branded page, or as a message where HTMX asked for part of a page."""
     templates: Jinja2Templates | None = getattr(request.app.state, "templates", None)
     if templates is None:
         # Last resort: the template engine itself is unavailable, so a template cannot be the
         # answer. Plain text keeps markup out of Python entirely (fw.no_inline_html).
         return PlainTextResponse(
             f"{exc.status_code} {exc.detail}", status_code=exc.status_code
+        )
+    title = _ERROR_TITLES.get(exc.status_code, f"Error {exc.status_code}")
+    headers = request.headers
+    if headers.get("HX-Request") == "true" and headers.get("HX-Boosted") != "true":
+        return templates.TemplateResponse(
+            request,
+            "partials/errors/refused.html",
+            {"title": title, "message": exc.detail},
+            status_code=exc.status_code,
         )
     template_name = (
         f"pages/errors/{exc.status_code}.html"
@@ -55,8 +64,9 @@ def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
         template_name,
         {
             "status_code": exc.status_code,
-            "title": _ERROR_TITLES.get(exc.status_code, f"Error {exc.status_code}"),
+            "title": title,
             "message": exc.detail,
+            "request_id": getattr(request.state, "request_id", None),
         },
         status_code=exc.status_code,
     )

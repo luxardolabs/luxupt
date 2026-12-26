@@ -1,0 +1,4 @@
+{# An HTTP error (403, 404, 503, ...) answered to an HTMX request: app.js swaps a 4xx into the part of
+   the page that asked, so it is a message and never a whole page. #}
+{% from "macros/alerts.html" import alert %}
+{{ alert(message, type="danger", title=title) }}
