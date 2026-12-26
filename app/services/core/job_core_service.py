@@ -264,6 +264,7 @@ async def end_stale_jobs(
     """End every live job, `but_not` these, as failed, in the activity log too. Returns them."""
     jobs = await job_crud.mark_stale_failed(db, error, but_not=but_not)
     for job in jobs:
+        # n-plus-one: a write, one activity line for each job a restart cut off (added 2026-12-26)
         await activity_crud.log_timelapse_failed(
             db,
             camera_safe_name=job.camera_safe_name,

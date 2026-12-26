@@ -61,6 +61,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def get_active(self, db: AsyncSession) -> list[Camera]:
         """Get all active cameras."""
+        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
         result = await db.execute(
             select(Camera).where(Camera.is_active.is_(True)).order_by(Camera.name)
         )
@@ -81,6 +82,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def get_inactive(self, db: AsyncSession) -> list[Camera]:
         """Get all inactive (disabled) cameras."""
+        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
         result = await db.execute(
             select(Camera).where(Camera.is_active.is_(False)).order_by(Camera.name)
         )
@@ -88,6 +90,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def get_connected(self, db: AsyncSession) -> list[Camera]:
         """Get all connected cameras."""
+        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
         result = await db.execute(
             select(Camera)
             .where(Camera.is_active.is_(True), Camera.is_connected == True)  # noqa: E712
@@ -116,12 +119,14 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def list_camera_ids(self, db: AsyncSession) -> list[str]:
         """The Protect id of every stored camera."""
+        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
         return list((await db.scalars(select(Camera.camera_id))).all())
 
     async def list_solar_names(self, db: AsyncSession) -> list[str]:
         """The names of the cameras captured from sunrise to sunset."""
         return list(
             (
+                # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
                 await db.scalars(
                     select(Camera.name)
                     .where(Camera.capture_times == CaptureTimesKind.SOLAR)
@@ -269,6 +274,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
         # 2. timelapse counts, per camera
         tl_rows = (
+            # unbounded-reads: a COUNT per camera asked for (added 2026-12-26)
             await db.execute(
                 select(Timelapse.camera_id, func.count(Timelapse.id).label("n"))
                 .where(Timelapse.camera_id.in_(ids))
@@ -282,6 +288,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         # filed under, so "today's captures" must use the same boundary.
         today = business_day()
         interval_rows = (
+            # unbounded-reads: one day's totals: a row per camera and interval (added 2026-12-26)
             await db.execute(
                 select(
                     Capture.camera_id,
@@ -417,6 +424,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         - enabled_intervals is None (use all intervals), OR
         - the interval is in the enabled_intervals list
         """
+        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
         result = await db.execute(
             select(Camera).where(Camera.is_active.is_(True)).order_by(Camera.name)
         )

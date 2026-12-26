@@ -7,6 +7,7 @@ so a restart in between loses nothing.
 """
 
 import logging
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -288,12 +289,11 @@ class ClipCoreService:
         events = await clip_crud.list_events(
             self.db, api_key_id=key.id, identifier=identifier
         )
-        clips = await clip_crud.clips_of(self.db, [e.event_id for e in events])
+        clips: dict[str, list[ClipRead]] = defaultdict(list)
+        for clip in await clip_crud.clips_of(self.db, [e.event_id for e in events]):
+            clips[clip.event_id].append(ClipRead.model_validate(clip))
         return [
-            self.answer(
-                ClipEventRead.model_validate(e),
-                [ClipRead.model_validate(c) for c in clips if c.event_id == e.event_id],
-            )
+            self.answer(ClipEventRead.model_validate(e), clips[e.event_id])
             for e in events
         ]
 
@@ -407,4 +407,5 @@ class ClipCoreService:
         expired = await clip_crud.list_expired(self.db, before)
         for clip in expired:
             await self.delete_clip(clip.clip_id)
+        # post-db-filter: counts the one batch this call deleted (added 2026-12-26)
         return len(expired)

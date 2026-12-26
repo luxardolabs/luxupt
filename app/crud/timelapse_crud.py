@@ -154,6 +154,7 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
             query = query.where(Timelapse.status == status)
 
         query = query.order_by(Timelapse.timelapse_date.desc())
+        # unbounded-reads: DISTINCT: one row per day with a video, 365 a year (added 2026-12-26)
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
 
@@ -192,6 +193,7 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
             query = query.where(Timelapse.status == status)
 
         query = query.order_by(Timelapse.interval)
+        # unbounded-reads: DISTINCT: one row per capture interval in use (added 2026-12-26)
         result = await db.execute(query)
         return [row[0] for row in result.fetchall()]
 

@@ -50,9 +50,7 @@ async def save_fetch_settings_durable(
         if not (base_url and username and password):
             # Read with the login, and nothing would keep them right without it
             await camera_crud.clear_details(db)
-        for camera_id in reactivate_cameras:
-            camera = await camera_crud.get_by_camera_id(db, camera_id)
-            if camera is not None:
-                await camera_crud.update(db, db_obj=camera, obj_in={"is_active": True})
+        for camera in await camera_crud.get_by_camera_ids(db, list(reactivate_cameras)):
+            await camera_crud.update(db, db_obj=camera, obj_in={"is_active": True})
         await db.commit()
     return saved

@@ -214,6 +214,7 @@ class TimelapsesViewService:
             end_date=days[1] if days else None,
         )
         if interval not in available_intervals:
+            # post-db-filter: asks if the DISTINCT intervals are one, all of which the page lists (added 2026-12-26)
             interval = available_intervals[0] if len(available_intervals) == 1 else None
         return {
             "page_urls": self._page_urls(),

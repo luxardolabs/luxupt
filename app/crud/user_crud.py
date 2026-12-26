@@ -10,9 +10,6 @@ from app.models.user_model import User, new_session_version
 from app.schemas.user_schema import UserCreate
 from app.utils.password_hash import hash_password, verify_password
 
-# Argon2 for new passwords, legacy bcrypt still verifiable — see app/utils/password_hash.py
-# for why this no longer goes through passlib's argon2 handler.
-
 
 def login_matches(login: str) -> ColumnElement[bool]:
     """The user who signs in as `login`. Logins are stored stripped, and the database allows one
@@ -159,6 +156,7 @@ class CRUDUser(CRUDBase[User, UserCreate, UserCreate]):
     async def get_retired_env_logins(self, db: AsyncSession) -> list[str]:
         """Usernames still on the retired WEB_PASSWORD login's placeholder hash, which verifies
         against nothing: they sign in again only after reset-password."""
+        # unbounded-reads: the sign-in accounts of one install, created by its admin: a handful (added 2026-12-26)
         result = await db.execute(
             select(User.username).where(User.password_hash == "ENV_MANAGED")
         )

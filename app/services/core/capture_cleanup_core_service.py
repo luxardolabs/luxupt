@@ -166,6 +166,7 @@ class CaptureCleanupCoreService:
         for item in file_info:
             name = item["file_name"] or Path(item["file_path"]).name
             item["file_path"] = found_at.get(name, item["file_path"])
+        # post-db-filter: compares the rows found for these frames with the frames asked for (added 2026-12-26)
         if len(file_info) < len(frames):
             # A file no capture names: its row went before a stop, or could never be written
             recorded = await capture_crud.get_image_timestamps(

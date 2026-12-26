@@ -192,6 +192,7 @@ class CRUDActivity(CRUDBase[Activity, ActivityCreate, ActivityUpdate]):
     ) -> ActivitySummary:
         """Get activity summary for the last N hours: one count per type, off the index."""
         since = datetime.now(UTC) - timedelta(hours=hours)
+        # unbounded-reads: a COUNT per activity type: one row per type (added 2026-12-26)
         result = await db.execute(
             select(Activity.activity_type, func.count())
             # Naming every type lets the (type, timestamp) index seek each one's window.

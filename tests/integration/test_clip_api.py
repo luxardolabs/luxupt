@@ -420,3 +420,38 @@ async def test_a_day_of_footage_is_the_most_one_key_saves(
 
     # The trigger that finds the day exactly full is the last one taken.
     assert refused == 60 - (config.CLIP_MAX_DAILY_MINUTES // 60 + 1)
+
+
+async def test_each_event_answers_with_its_own_clips(
+    client: AsyncClient, db: AsyncSession, cameras: None
+) -> None:
+    headers = await _key(db)
+    wanted = {"front": [DOOR, YARD], "back": [YARD], "side": []}
+    for identifier in wanted:
+        opened = await client.post(
+            URL, headers=headers, json={"identifier": identifier}
+        )
+        assert opened.status_code in (200, 201), opened.text
+    events = {e.identifier: e for e in (await db.execute(select(ClipEvent))).scalars()}
+    # Out of step with the events, so neither the first event nor the last gets them all by luck
+    for identifier, camera_id in (("back", YARD), ("front", DOOR), ("front", YARD)):
+        event = events[identifier]
+        db.add(
+            Clip(
+                event_id=event.event_id,
+                identifier=identifier,
+                camera_id=camera_id,
+                camera_name=camera_id,
+                camera_safe_name=camera_id,
+                start_at=event.start_at,
+                end_at=event.end_at,
+                next_attempt_at=event.end_at,
+            )
+        )
+    await db.commit()
+
+    answered = (await client.get(URL, headers=headers)).json()["data"]["events"]
+
+    assert {
+        e["identifier"]: [c["camera_id"] for c in e["clips"]] for e in answered
+    } == wanted

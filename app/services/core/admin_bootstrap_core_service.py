@@ -77,7 +77,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # --- EDIT THIS: the crud module and your password hashing (fleet homes shown).
 from app.crud import admin_bootstrap_crud
 from app.utils.password_hash import hash_password as get_password_hash
-from app.utils.password_hash import verify_password
+from app.utils.password_hash import needs_rehash, verify_password
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +98,7 @@ async def password_policy_problem(db: AsyncSession, password: str) -> str:
 
 # --- EDIT THIS: the app's own rule for a new login, after the fleet's (`login_policy_problem`): a message,
 # safe to show, for one your users table or your own forms refuse, "" for one they accept.
+# dropped-input: this app's users table takes every login login_policy_problem accepts (added 2026-12-26)
 def app_login_problem(login: str) -> str:
     return ""
 
@@ -107,6 +108,7 @@ def app_login_problem(login: str) -> str:
 # back here. A raise undoes the admin: `/setup` fails, its token still working, and a seed stops startup.
 # Work the admin can do without runs in `async with db.begin_nested()` (an error caught outside one
 # undoes the admin too), its own `except` around that.
+# dropped-input: a new account of this app has nothing besides its row (added 2026-12-26)
 async def after_admin_created(
     db: AsyncSession, user: admin_bootstrap_crud.UserRow
 ) -> None:
@@ -141,6 +143,7 @@ _change_checks: dict[str, list[float]] = {}
 
 
 # --- EDIT THIS: count one change check; a message while the account is locked, "" to go on.
+# dropped-input: the count is kept per account, on its stored hash, never per login typed (added 2026-12-26)
 async def current_password_attempt(db: AsyncSession, login: str, stored: str) -> str:
     now = time.monotonic()
     recent = [
@@ -160,6 +163,7 @@ async def current_password_attempt(db: AsyncSession, login: str, stored: str) ->
 
 
 # --- EDIT THIS: the current password matched: clear the account's count.
+# dropped-input: the count is kept per account, on its stored hash, never per login typed (added 2026-12-26)
 async def current_password_verified(db: AsyncSession, login: str, stored: str) -> None:
     _change_checks.pop(stored, None)
 
@@ -311,6 +315,7 @@ async def sign_in_reserve(db: AsyncSession, key: str) -> float:
 
 # --- EDIT THIS: an attempt for `key` gave up while it waited (its client went away). It keeps its slot:
 # moving the key's next slot back let a reserved-and-abandoned decoy send the next guess through.
+# dropped-input: this store's slot stays booked whoever gave it up, so no key is needed (added 2026-12-26)
 async def sign_in_released(db: AsyncSession, key: str) -> None:
     return None
 
@@ -635,7 +640,7 @@ def _cut_off_seconds(valid_after: object) -> float | None:
 # replaced on the next successful sign-in: passlib's `pwd_context.needs_update(stored)`, argon2's
 # `PasswordHasher().check_needs_rehash(stored)`. False never rehashes.
 def password_needs_rehash(stored: str) -> bool:
-    return False
+    return needs_rehash(stored)
 
 
 # --- EDIT THIS: where the one-time setup token lives while there are no users. Every worker in one
