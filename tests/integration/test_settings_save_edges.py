@@ -23,7 +23,6 @@ from app.models.fetch_settings_model import FetchSettings
 from app.models.scheduler_settings_model import SchedulerSettings
 from app.services.core import backup_core_service
 from app.services.core.backup_core_service import BackupCoreService
-from app.utils import async_fs
 from app.workers.fetch_service import FetchService
 
 FETCH_URL = "/cameras/fetch-settings"
@@ -238,14 +237,16 @@ async def test_a_save_during_a_backup_decides_which_backups_stay(
             )
             await db.commit()
 
-    async def slow(self: BackupCoreService, backup_dir: str) -> Path:
-        await store(saved)
-        made = backups / f"timelapse_{datetime.now(UTC):%Y%m%d_%H%M%S}.db"
+    loop = asyncio.get_running_loop()
+
+    def slow(self: BackupCoreService, folder: Path) -> tuple[Path, int]:
+        asyncio.run_coroutine_threadsafe(store(saved), loop).result(10)
+        made = folder / f"timelapse_{datetime.now(UTC):%Y%m%d_%H%M%S}.db"
         made.write_bytes(b"")
-        return made
+        return made, 0
 
     await store(3)
-    monkeypatch.setattr(BackupCoreService, "_create_backup", slow)
+    monkeypatch.setattr(BackupCoreService, "_write_backup_sync", slow)
 
     made = await BackupCoreService().backup_now()
 
@@ -255,7 +256,7 @@ async def test_a_save_during_a_backup_decides_which_backups_stay(
 
 
 async def test_a_shorter_interval_counts_without_waiting_for_the_old_one(
-    durable_db: Maker, monkeypatch: pytest.MonkeyPatch
+    durable_db: Maker, backups: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     made = 0
     service = BackupCoreService()
@@ -267,13 +268,14 @@ async def test_a_shorter_interval_counts_without_waiting_for_the_old_one(
             )
             await db.commit()
 
-    async def make(self: BackupCoreService, backup_dir: str) -> None:
+    def make(self: BackupCoreService, folder: Path) -> tuple[Path, int]:
         nonlocal made
         made += 1
         if made == 2:
             service.running = False
+        return folder / f"timelapse_20260201_00000{made}.db", 0
 
-    monkeypatch.setattr(BackupCoreService, "_create_backup", make)
+    monkeypatch.setattr(BackupCoreService, "_write_backup_sync", make)
     monkeypatch.setattr(backup_core_service, "CHECK_SECONDS", 0.05, raising=False)
     await store(168 * 3600)
     running = asyncio.create_task(service.start())
@@ -320,17 +322,18 @@ async def test_a_backup_folder_unreachable_for_a_moment_costs_no_interval(
         await session.commit()
     monkeypatch.setattr(backup_core_service, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(backup_core_service, "CHECK_SECONDS", 0.05)
+    monkeypatch.setattr(backup_core_service, "RETRY_SECONDS", 0.1)
     tries = 0
-    mkdir = async_fs.path_mkdir
+    write = BackupCoreService._write_backup_sync
 
-    async def flaky(path: Path, *, parents: bool, exist_ok: bool) -> None:
+    def flaky(self: BackupCoreService, folder: Path) -> tuple[Path, int]:
         nonlocal tries
         tries += 1
         if tries <= failures:
             raise OSError(5, "Input/output error")
-        await mkdir(path, parents=parents, exist_ok=exist_ok)
+        return write(self, folder)
 
-    monkeypatch.setattr(async_fs, "path_mkdir", flaky)
+    monkeypatch.setattr(BackupCoreService, "_write_backup_sync", flaky)
     task = asyncio.create_task(BackupCoreService().start())
     await asyncio.sleep(2)
     task.cancel()
@@ -358,14 +361,16 @@ async def test_a_new_folder_saved_during_a_backup_does_not_thin_the_old_one(
             )
             await db.commit()
 
-    async def slow(self: BackupCoreService, backup_dir: str) -> Path:
-        await store(1, folder)
-        made = old / f"timelapse_{datetime.now(UTC):%Y%m%d_%H%M%S}.db"
+    loop = asyncio.get_running_loop()
+
+    def slow(self: BackupCoreService, target: Path) -> tuple[Path, int]:
+        asyncio.run_coroutine_threadsafe(store(1, folder), loop).result(10)
+        made = target / f"timelapse_{datetime.now(UTC):%Y%m%d_%H%M%S}.db"
         made.write_bytes(b"")
-        return made
+        return made, 0
 
     await store(30, "backups")
-    monkeypatch.setattr(BackupCoreService, "_create_backup", slow)
+    monkeypatch.setattr(BackupCoreService, "_write_backup_sync", slow)
     await BackupCoreService().backup_now()
 
     assert len(_files(old)) == (1 if folder == "backups" else 21)
@@ -465,6 +470,6 @@ async def test_a_backup_cut_short_leaves_no_file_that_counts_as_one(
     unreadable.write_bytes(b"x" * 8192)
     monkeypatch.setattr(backup_core_service, "DATABASE_PATH", unreadable)
 
-    assert await BackupCoreService()._create_backup("backups") is None
+    assert await BackupCoreService().backup_now() is None
 
     assert _files(backups) == before

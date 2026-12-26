@@ -15,6 +15,10 @@ from app.schemas.backup_run_schema import BackupRunRead
 
 logger = logging.getLogger(__name__)
 
+# How often the backup settings are looked at, and how soon a failed backup is tried again.
+CHECK_SECONDS = 60
+RETRY_SECONDS = 600
+
 # The copy while it is being written, and what it is called once it is complete.
 PARTIAL_NAME = "timelapse.partial"
 _BACKUP_NAME = re.compile(r"timelapse_\d{8}_\d{6}\.db")
@@ -68,21 +72,26 @@ class BackupCoreService:
         self.running = True
         logger.info("BackupCoreService started")
 
+        clock = asyncio.get_running_loop().time
+        last: float | None = None
+        failed = False
         while self.running:
             try:
-                # Load settings from database
+                # Read at every check, so a save counts at once and not after the old interval
                 async with get_db_context(read_only=True) as session:
                     settings = await backup_settings_crud.get_settings(session)
 
-                if not settings.enabled:
-                    # Check again in 60 seconds
-                    await asyncio.sleep(60)
-                    continue
+                # A failure (a network disk away for a moment, a full one) is tried again soon
+                wait = (
+                    min(settings.interval, RETRY_SECONDS)
+                    if failed
+                    else settings.interval
+                )
+                if settings.enabled and (last is None or clock() - last >= wait):
+                    last = clock()
+                    failed = await self.backup_now() is None
 
-                await self.backup_now()
-
-                # Wait for next interval
-                await asyncio.sleep(settings.interval)
+                await asyncio.sleep(CHECK_SECONDS)
 
             except asyncio.CancelledError:
                 logger.info("BackupCoreService cancelled")
@@ -92,7 +101,7 @@ class BackupCoreService:
                     "BackupCoreService error", extra={"error_type": type(e).__name__}
                 )
                 # Wait before retrying on error
-                await asyncio.sleep(60)
+                await asyncio.sleep(CHECK_SECONDS)
 
     async def stop(self) -> None:
         """Stop the backup service."""
@@ -201,13 +210,17 @@ class BackupCoreService:
         """Delete the backups beside `made` beyond the number to keep, as it is stored now.
 
         A backup takes a while, and a save meanwhile that keeps more must not lose the older ones.
-        With the schedule off nothing is deleted. The new backup is good either way, so a failure
+        With the schedule off nothing is deleted, and a number saved with another folder says
+        nothing about this one. The new backup is good either way, so a failure
         here is only logged.
         """
         try:
             async with get_db_context(read_only=True) as session:
                 settings = await backup_settings_crud.get_settings(session)
-            if settings.enabled:
+            if (
+                settings.enabled
+                and _inside_output_dir(settings.backup_dir) == made.parent
+            ):
                 await asyncio.to_thread(
                     self._prune_backups_sync, made, settings.retention
                 )

@@ -17,8 +17,8 @@ from app.services.core.backup_core_service import BackupCoreService
 Maker = async_sessionmaker[AsyncSession]
 
 
-def _run_backup(source: str, dest: str) -> None:
-    BackupCoreService()._backup_sync(source, dest)
+def _run_backup(folder: Path) -> None:
+    BackupCoreService()._write_backup_sync(folder)
 
 
 @pytest.fixture
@@ -51,14 +51,13 @@ def _names(folder: Path) -> list[str]:
 
 def _kill_a_backup(folder: Path) -> int | None:
     """Kill a process once its backup has written a part. Returns how the process ended."""
-    dest = folder / "timelapse_20260101_000000.db"
     child = multiprocessing.get_context("fork").Process(
-        target=_run_backup, args=(str(folder.parent / "timelapse.db"), str(dest))
+        target=_run_backup, args=(folder,)
     )
     child.start()
     until = time.monotonic() + 30
     while time.monotonic() < until and child.is_alive():
-        if sum(path.stat().st_size for path in folder.glob("*.part")) > 1_000_000:
+        if sum(path.stat().st_size for path in folder.glob("*.partial")) > 1_000_000:
             break
         time.sleep(0.001)
     child.kill()
