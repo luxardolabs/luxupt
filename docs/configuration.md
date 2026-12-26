@@ -446,8 +446,10 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      # Database + backups on NVMe
+      # Database on NVMe
       - /mnt/nvme/luxupt/data:/app/luxupt/data
+      # Backups on HDD/NAS (without this mount they are lost with the container)
+      - /mnt/nas/luxupt/output:/app/luxupt/output
       # Capture scratch on NVMe (high-volume writes, deleted daily)
       - /mnt/nvme/luxupt/images:/app/luxupt/images
       # Thumbnail cache on NVMe (random reads for web UI)
@@ -478,6 +480,7 @@ Each path is independently configurable — mount each to whatever storage tier 
    mkdir -p /mnt/nvme/luxupt/thumbnails
 
    # HDD/NAS storage
+   mkdir -p /mnt/nas/luxupt/output
    mkdir -p /mnt/nas/luxupt/videos
    mkdir -p /mnt/nas/luxupt/clips
    ```
@@ -614,7 +617,8 @@ The backup is checked and copied before anything is replaced, so when it is dama
 Everything the database holds is then as it was when the backup was made:
 
 - Images and videos made since stay on the disk, but LuxUPT does not list them. What was deleted since is listed and does not open.
-- The nights since the backup are made again where their images are still there, beside the videos you have. If **Keep Source Images** was off in the backup, those images are then deleted as after any night.
+- LuxUPT does not know the images captured since, so the nights since the backup get no timelapse from them. For a day that has none, use **Historical** on the Timelapses page, as long as UniFi Protect still has the recordings.
+- How many backups and how many days of clips are kept, and **Keep Source Images**, stay as they are set now. Every other setting is the backup's.
 - A timelapse that was waiting or being made at the time shows as failed.
 - Users, passwords and API keys are the old ones too. A user you deleted or a key you revoked since is back, so remove it again.
 - A sign-in that was ended since then works again until it expires, 7 days after it was made. Changing that user's password ends it.
