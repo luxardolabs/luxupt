@@ -57,7 +57,7 @@ async def _save(client: AsyncClient, form: dict[str, str]) -> str:
         app.url_path_for("cameras.save_camera_settings", camera_id=CAMERA_ID),
         data={**FORM, **form},
     )
-    assert resp.status_code == 200
+    assert resp.status_code == (200 if "Settings saved" in resp.text else 400)
     return resp.text
 
 
@@ -65,7 +65,7 @@ async def _save_global(client: AsyncClient, form: dict[str, str]) -> str:
     resp = await client.post(
         app.url_path_for("cameras.save_fetch_settings"), data={**FETCH_FORM, **form}
     )
-    assert resp.status_code == 200
+    assert resp.status_code == (200 if "Settings saved" in resp.text else 400)
     return resp.text
 
 
@@ -107,10 +107,10 @@ async def test_fixed_times_are_saved_and_shown(
     [
         ({**FIXED, "capture_end": ""}, "choose both a start and an end time"),
         ({**FIXED, "capture_end": "08:00"}, "choose All day"),
-        ({**FIXED, "capture_start": "25:00"}, "capture_start"),
-        ({"capture_times": "dusk"}, "capture_times"),
-        ({**SOLAR, "minutes_after_sunset": "181"}, "minutes_after_sunset"),
-        ({**SOLAR, "minutes_after_sunset": "-1"}, "minutes_after_sunset"),
+        ({**FIXED, "capture_start": "25:00"}, "capture start"),
+        ({"capture_times": "dusk"}, "capture times"),
+        ({**SOLAR, "minutes_after_sunset": "181"}, "minutes after sunset"),
+        ({**SOLAR, "minutes_after_sunset": "-1"}, "minutes after sunset"),
         (SOLAR, "set the location in Capture Settings first"),
     ],
 )

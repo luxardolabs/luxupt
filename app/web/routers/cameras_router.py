@@ -208,6 +208,7 @@ async def save_fetch_settings(
         {"success": True, "message": message}
         if success
         else {"success": False, "error": "Settings not saved", "details": message},
+        status_code=200 if success else 400,
     )
     # Refresh the camera list in place (covers reactivated cameras and any
     # setting that changes a card) instead of a full page reload
@@ -359,6 +360,7 @@ async def save_camera_settings(
             request,
             "partials/cameras/camera_settings_result.html",
             {"success": False, "error": message},
+            status_code=400,
         )
 
     response = templates.TemplateResponse(

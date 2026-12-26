@@ -44,6 +44,9 @@ def _nothing_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         async def sync_cameras(self) -> int:
             return 0
 
+        async def close(self) -> None:
+            """Nothing was opened."""
+
     monkeypatch.setattr(cameras_view_module, "FetchService", _FetchService)
 
 

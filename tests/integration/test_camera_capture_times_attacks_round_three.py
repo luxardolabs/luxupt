@@ -69,7 +69,7 @@ async def _save(client: AsyncClient, form: dict[str, str]) -> str:
     resp = await client.post(
         app.url_path_for("cameras.save_camera_settings", camera_id="cam"), data=form
     )
-    assert resp.status_code == 200
+    assert resp.status_code == (200 if "Settings saved" in resp.text else 400)
     return resp.text
 
 

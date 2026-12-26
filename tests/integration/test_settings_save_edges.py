@@ -338,3 +338,133 @@ async def test_a_backup_folder_unreachable_for_a_moment_costs_no_interval(
 
     assert tries == failures + 1
     assert len(_files(tmp_path / "backups")) == 1
+
+
+@pytest.mark.parametrize("folder", ["backups", "elsewhere"], ids=["control", "moved"])
+async def test_a_new_folder_saved_during_a_backup_does_not_thin_the_old_one(
+    durable_db: Maker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    """The number saved with another folder is for that folder. (control: same folder, 1 kept.)"""
+    monkeypatch.setattr(backup_core_service, "OUTPUT_DIR", tmp_path)
+    old = tmp_path / "backups"
+    old.mkdir()
+    for n in range(20):
+        (old / f"timelapse_202601{n + 1:02d}_000000.db").write_bytes(b"")
+
+    async def store(retention: int, backup_dir: str) -> None:
+        async with durable_db() as db:
+            await backup_settings_crud.update_settings(
+                db, obj_in={"retention": retention, "backup_dir": backup_dir}
+            )
+            await db.commit()
+
+    async def slow(self: BackupCoreService, backup_dir: str) -> Path:
+        await store(1, folder)
+        made = old / f"timelapse_{datetime.now(UTC):%Y%m%d_%H%M%S}.db"
+        made.write_bytes(b"")
+        return made
+
+    await store(30, "backups")
+    monkeypatch.setattr(BackupCoreService, "_create_backup", slow)
+    await BackupCoreService().backup_now()
+
+    assert len(_files(old)) == (1 if folder == "backups" else 21)
+
+
+@pytest.mark.parametrize(
+    ("model", "url", "form"),
+    [
+        (
+            FetchSettings,
+            "/cameras/fetch-settings",
+            {
+                "rtsp_output_format": "png",
+                "min_offset_seconds": "3",
+                "max_offset_seconds": "9",
+            },
+        ),
+        (
+            BackupSettings,
+            "/system/backup-settings",
+            {"enabled": "true", "retention": "3", "interval_hours": "2"},
+        ),
+        (BackupSettings, "/system/backup-settings", {}),
+    ],
+)
+async def test_a_save_works_with_its_row_missing(
+    auth_client: AsyncClient,
+    db: AsyncSession,
+    model: type[FetchSettings | BackupSettings],
+    url: str,
+    form: dict[str, str],
+) -> None:
+    await db.execute(delete(model))
+    await db.flush()
+    db.expunge_all()
+
+    saved = await auth_client.post(url, data=form)
+
+    assert saved.status_code == 200
+    assert "aved" in saved.text
+    row = (await db.execute(select(model))).scalar_one()
+    assert row.created_at is not None
+    assert row.updated_at is not None
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("GET", "/images/delete"),
+        ("GET", "/images/delete/preview?camera=x"),
+        ("DELETE", "/images/delete?camera=x&expected_count=0&expected_timestamp_sum=0"),
+        ("POST", "/system/backup-settings"),
+        ("POST", "/cameras/fetch-settings"),
+    ],
+)
+@pytest.mark.parametrize("signed_in", [True, False])
+async def test_only_an_admin_reaches_the_changed_routes(
+    client: AsyncClient, db: AsyncSession, method: str, url: str, signed_in: bool
+) -> None:
+    if signed_in:
+        await user_crud.create_user(
+            db, username="plain", password="plain-pass-123", is_admin=False
+        )
+        login = {"username": "plain", "password": "plain-pass-123"}
+        assert (await client.post("/login", data=login)).status_code in (302, 303)
+
+    answer = await client.request(method, url, headers={"HX-Request": "true"})
+
+    if signed_in:
+        assert answer.status_code == 403
+    else:
+        assert answer.headers["HX-Redirect"].endswith(("/login", "/setup"))
+
+
+@pytest.mark.parametrize(
+    ("url", "form"),
+    [
+        (FETCH_URL, {**FORM, "min_offset_seconds": "60", "max_offset_seconds": "10"}),
+        (FETCH_URL, {**FORM, "max_retries": "99"}),
+        ("/cameras/nowhere/settings", {}),
+        ("/timelapses/scheduler", {"days_ago": "99"}),
+        (BACKUP_URL, {"enabled": "true", "retention": "500", "interval_hours": "1"}),
+    ],
+)
+async def test_a_refused_save_answers_400(
+    auth_client: AsyncClient, url: str, form: dict[str, str]
+) -> None:
+    """The page tells a refusal by the status, also when the panel that would show it is gone."""
+    assert (await auth_client.post(url, data=form)).status_code == 400
+
+
+async def test_a_backup_cut_short_leaves_no_file_that_counts_as_one(
+    backups: Path, monkeypatch: pytest.MonkeyPatch, durable_db: Maker
+) -> None:
+    before = _files(backups)
+    unreadable = backups.parent / "not-a-database"
+    unreadable.write_bytes(b"x" * 8192)
+    monkeypatch.setattr(backup_core_service, "DATABASE_PATH", unreadable)
+
+    assert await BackupCoreService()._create_backup("backups") is None
+
+    assert _files(backups) == before

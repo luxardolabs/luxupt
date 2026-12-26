@@ -207,7 +207,9 @@ async def test_the_capture_settings_form_leaves_it_alone(
 ) -> None:
     await auth_client.post(URL, data={"clip_retention_days": "7"})
 
-    saved = await auth_client.post("/cameras/fetch-settings", data={"enabled": "true"})
+    saved = await auth_client.post(
+        "/cameras/fetch-settings", data={"enabled": "true", "rtsp_output_format": "png"}
+    )
 
     assert saved.status_code == 200
     assert await _stored(db) == 7

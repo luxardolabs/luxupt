@@ -37,6 +37,9 @@ def syncs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             calls.append("sync")
             return 0
 
+        async def close(self) -> None:
+            """Nothing was opened."""
+
     monkeypatch.setattr(cameras_view_module, "FetchService", _FetchService)
     for name in (
         "UNIFI_PROTECT_BASE_URL",
@@ -61,7 +64,7 @@ async def _save(client: AsyncClient, **fields: str) -> str:
     resp = await client.post(
         app.url_path_for("cameras.save_fetch_settings"), data={**FORM, **fields}
     )
-    assert resp.status_code < 500
+    assert resp.status_code == (200 if "Settings saved" in resp.text else 400)
     return resp.text
 
 

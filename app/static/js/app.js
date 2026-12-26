@@ -63,6 +63,7 @@ class App {
 			if (indicator) {
 				indicator.style.opacity = '1';
 			}
+			App._watchForLostAnswer(event.detail);
 		});
 
 		document.addEventListener('htmx:afterRequest', function(event) {
@@ -94,15 +95,6 @@ class App {
 		document.addEventListener('htmx:responseError', function(event) {
 			if (event.detail.xhr.status === 401) {
 				window.location.href = document.body.dataset.loginUrl;
-			}
-		});
-
-		// A refusal is shown where the request was made from. When that is gone (the panel was closed
-		// meanwhile) nothing would say that the change was not made.
-		document.addEventListener('htmx:beforeOnLoad', function(event) {
-			const { xhr, target, requestConfig } = event.detail;
-			if (xhr.status >= 400 && xhr.status < 500 && !target.isConnected) {
-				App._warnUnsaved(requestConfig);
 			}
 		});
 
@@ -244,12 +236,28 @@ class App {
 	}
 
 	/**
+	 * Warn when a change is refused or gets no answer after its panel was closed.
+	 *
+	 * The answer is shown in the panel, and HTMX's own events stay on the form that left the page
+	 * with it, so the request itself is watched. Its state changes before HTMX swaps anything.
+	 */
+	static _watchForLostAnswer({ xhr, target, requestConfig }) {
+		xhr.addEventListener('readystatechange', () => {
+			const failed = xhr.status === 0 || xhr.status >= 400;
+			if (xhr.readyState === XMLHttpRequest.DONE && failed && !target.isConnected) {
+				App._warnUnsaved(requestConfig);
+			}
+		});
+	}
+
+	/**
 	 * Say that a change got no answer. The notice stays until it is closed: the "Server
 	 * unavailable" one goes away at the next successful refresh, and with it the only sign that
 	 * the change was lost.
 	 */
 	static _warnUnsaved(requestConfig) {
-		if (requestConfig && requestConfig.verb !== 'get') {
+		if (requestConfig && requestConfig.verb !== 'get' && !requestConfig.warnedUnsaved) {
+			requestConfig.warnedUnsaved = true;
 			Toast.show('Your change may not have been saved. Reload the page to check.', 'error', 0);
 		}
 	}

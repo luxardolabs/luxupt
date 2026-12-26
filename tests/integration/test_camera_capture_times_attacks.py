@@ -52,7 +52,7 @@ async def _clear_location(client: AsyncClient, **more: str) -> str:
         app.url_path_for("cameras.save_fetch_settings"),
         data={**FETCH_FORM, "latitude": "", "longitude": "", **more},
     )
-    assert resp.status_code == 200
+    assert resp.status_code == (200 if "Settings saved" in resp.text else 400)
     return resp.text
 
 

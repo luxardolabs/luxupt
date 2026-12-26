@@ -87,4 +87,5 @@ async def save_scheduler_settings(
         request,
         "partials/timelapses/scheduler_result.html",
         {**context},
+        status_code=200 if context["success"] else 400,
     )

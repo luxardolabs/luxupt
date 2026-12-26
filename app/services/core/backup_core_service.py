@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -124,14 +125,17 @@ class BackupCoreService:
 
     def _backup_sync(self, source_path: str, dest_path: str) -> None:
         """Synchronous SQLite backup using the backup API."""
-        source = sqlite3.connect(source_path)
-        dest = sqlite3.connect(dest_path)
-
+        # Under another name until it is whole: a part of one would count as a backup to keep
+        part = Path(f"{dest_path}.part")
         try:
-            source.backup(dest)
+            with (
+                closing(sqlite3.connect(source_path)) as source,
+                closing(sqlite3.connect(part)) as dest,
+            ):
+                source.backup(dest)
+            part.replace(dest_path)
         finally:
-            dest.close()
-            source.close()
+            part.unlink(missing_ok=True)
 
     def _prune_backups_sync(self, backup_dir: str, retention: int) -> None:
         """Synchronous prune logic — runs in thread pool."""
@@ -160,10 +164,11 @@ class BackupCoreService:
         """Delete the backups beyond the number to keep, as it is stored now.
 
         A backup takes a while, and a save meanwhile that keeps more must not lose the older ones.
+        One that names another folder says nothing about this one.
         """
         async with get_db_context(read_only=True) as session:
             settings = await backup_settings_crud.get_settings(session)
-        if settings.enabled:
+        if settings.enabled and settings.backup_dir == backup_dir:
             await self._prune_backups(backup_dir, settings.retention)
 
     async def _prune_backups(self, backup_dir: str, retention: int) -> None:
