@@ -336,7 +336,12 @@ class HistoricalFetchCoreService:
                             error_msg = _why_no_frame(e)
                             logger.warning(
                                 "Protect gave no past image",
-                                extra={"camera": camera.name, "answer": str(e)},
+                                extra={
+                                    "camera": camera.name,
+                                    "status": e.status,
+                                    "error_type": type(e).__name__,
+                                },
+                                exc_info=True,
                             )
                     except Exception as e:
                         logger.warning(
