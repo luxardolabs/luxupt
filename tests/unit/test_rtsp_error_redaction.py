@@ -75,6 +75,25 @@ def test_a_redirect_target_loses_its_address() -> None:
     assert "other" not in redacted
 
 
+def test_the_streams_own_title_and_comment_are_removed() -> None:
+    redacted = redact_stream_address(
+        "Input #0, rtsp, from 'x':\n"
+        "  Metadata:\n"
+        "    title           : console.invalid\n"
+        "    comment         : served by console.invalid\n"
+        "                    : and console.invalid again\n"
+        "  Duration: N/A, start: 0.03, bitrate: N/A\n"
+        "  Stream #0:0: Video: hevc (Main), yuv420p\n"
+        "Conversion failed!\n",
+        "rtsps://10.0.0.1:7441/alias",
+    )
+
+    assert ".invalid" not in redacted
+    assert "Duration: N/A" in redacted
+    assert "Video: hevc" in redacted
+    assert redacted.endswith("Conversion failed!\n")
+
+
 def test_an_unresolved_host_with_a_space_is_removed() -> None:
     redacted = redact_stream_address(
         "Failed to resolve hostname bad host.invalid: Name not known", STREAM_URL

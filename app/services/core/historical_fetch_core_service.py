@@ -20,6 +20,8 @@ import time as time_module
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
+import httpx
+
 from app.clients.protect_client import (
     ProtectAuthError,
     ProtectClient,
@@ -35,6 +37,7 @@ from app.schemas.capture_schema import CaptureCreate
 from app.schemas.historical_fetch_schema import ERROR_SHARE, HistoricalFetchResult
 from app.services.core.settings_core_service import SettingsCoreService
 from app.utils.async_fs import path_mkdir
+from app.utils.error_text import shown_error
 from app.utils.timezones import business_day, display_zone
 
 logger = logging.getLogger(__name__)
@@ -152,6 +155,20 @@ def _frame_path(safe_name: str, interval: int, ts: datetime) -> Path:
         / f"{day.day:02d}"
         / f"{safe_name}_{int(ts.timestamp())}.jpg"
     )
+
+
+def _why_no_frame(error: Exception) -> str:
+    """What a failed capture says. The client's own text can name the console, and every signed-in
+    user reads this; the log has the whole of it."""
+    match error:
+        case httpx.TimeoutException():
+            return "Protect did not answer in time"
+        case httpx.HTTPError() | httpx.InvalidURL():
+            return f"The connection to Protect failed ({type(error).__name__})"
+        case OSError():
+            return f"The image could not be saved: {error.strerror or type(error).__name__}"
+        case _:
+            return f"{type(error).__name__}: {shown_error(error)[:500]}"
 
 
 def _write_whole(path: Path, image: bytes) -> None:
@@ -322,7 +339,7 @@ class HistoricalFetchCoreService:
                         )
                         status = CaptureStatus.FAILED
                         failure_kind = "error"
-                        error_msg = f"{type(e).__name__}: {str(e)[:500]}"
+                        error_msg = _why_no_frame(e)
                         stopped = stopped or isinstance(e, ProtectAuthError)
 
                     # Record capture row

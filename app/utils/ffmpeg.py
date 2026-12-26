@@ -21,6 +21,10 @@ from app.utils import async_fs
 logger = logging.getLogger(__name__)
 
 _URL_IN_TEXT = re.compile(r"(?<![a-zA-Z0-9+.-])([a-zA-Z0-9+.-]+)://\S+")
+# A stream's own title and comment, as ffmpeg lists them: the console's words, on one line or more
+_STREAM_WORDS = re.compile(
+    r"^([ \t]+(?:title|comment)[ \t]*:).*(?:\n[ \t]+:.*)*", re.IGNORECASE | re.MULTILINE
+)
 _UNRESOLVED_HOST = re.compile(r"(Failed to resolve hostname ).+?(: )")
 
 
@@ -31,7 +35,8 @@ def redact_stream_address(text: str, stream_url: str) -> str:
     text reaches every signed-in user through the activity log. The URL, its host and its alias are
     replaced wherever they appear as whole names, whatever their case. Any other URL ffmpeg printed
     loses everything after its scheme, and a host it could not resolve loses its name, so the rest
-    of the diagnosis stays readable. A URL that cannot be parsed still loses those.
+    of the diagnosis stays readable. A URL that cannot be parsed still loses those. The stream's
+    title and comment go too: the console wrote them, and they can name it.
     """
     redacted = text.replace(stream_url, "<stream-url>")
     try:
@@ -43,6 +48,7 @@ def redact_stream_address(text: str, stream_url: str) -> str:
         if secret:
             whole_name = rf"(?<![\w.-]){re.escape(secret)}(?![\w-]|\.\w)"
             redacted = re.sub(whole_name, "<redacted>", redacted, flags=re.IGNORECASE)
+    redacted = _STREAM_WORDS.sub(r"\1 <redacted>", redacted)
     redacted = _URL_IN_TEXT.sub(r"\1://<redacted>", redacted)
     return _UNRESOLVED_HOST.sub(r"\1<redacted>\2", redacted)
 

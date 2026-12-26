@@ -12,13 +12,14 @@ from types import TracebackType
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.services.core.historical_fetch_core_service as fetch_mod
 import app.services.core.job_core_service as job_mod
-from app.clients.protect_client import ProtectRequestError
+from app.clients.protect_client import ProtectAuthError, ProtectRequestError
 from app.core import config
 from app.crud import job_crud, scheduler_settings_crud
 from app.models.camera_model import Camera
@@ -204,3 +205,47 @@ async def test_every_frame_is_in_the_folder_of_the_day_its_row_says(
     ).all()
     assert {day for day, _ in rows} == {PLAIN}
     assert {"/".join(Path(path).parts[-4:-1]) for _, path in rows} == {"2026/03/01"}
+
+
+HOST = "nvr-console.invalid"
+
+
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [
+        (httpx.ConnectError(f"certificate is not valid for '{HOST}'"), "ConnectError"),
+        (httpx.ReadTimeout(f"{HOST} timed out"), "did not answer in time"),
+        (httpx.InvalidURL(f"bad {HOST}"), "InvalidURL"),
+        (OSError(28, "No space left on device", f"/mnt/{HOST}/a.jpg"), "No space left"),
+        (ProtectAuthError("login failed: HTTP 429", 429), "HTTP 429"),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else "",
+)
+async def test_a_failed_fetch_says_why_without_naming_the_console(
+    db: AsyncSession,
+    stack: None,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    kept: str,
+) -> None:
+    """Every signed-in user reads the stored reason on the Cameras page."""
+    answered = _Protect.historical_snapshot
+
+    async def snapshot(self: _Protect, camera_id: str, ts: datetime) -> bytes:
+        if len(_Protect.requested) == 3:
+            _Protect.requested.append(ts)
+            raise error
+        return await answered(self, camera_id, ts)
+
+    monkeypatch.setattr(_Protect, "historical_snapshot", snapshot)
+    job_id = await _job(db, PLAIN, time(1, 30), time(3, 30))
+    await HistoricalFetchCoreService().run_historical_job(job_id, concurrency=1)
+
+    said = [
+        reason
+        for reason in await db.scalars(select(Capture.error_message))
+        if reason and "Recording not found" not in reason
+    ]
+    assert len(said) == 1
+    assert kept in said[0]
+    assert HOST not in said[0]
