@@ -593,6 +593,37 @@ print('Backup complete:', path + '.backup', os.path.getsize(path + '.backup'), '
 "
 ```
 
+### Restoring a Backup
+
+Put the backup's file name in the first line. LuxUPT has to be stopped, and the database it replaces is kept beside it as `timelapse.db.replaced`:
+
+```bash
+BACKUP=output/backups/timelapse_20260601_030000.db
+docker compose stop luxupt
+docker compose run --rm luxupt python3 -c "
+import os, sqlite3, sys
+backup = sys.argv[1]
+path = os.path.join(os.getenv('DATABASE_DIR') or os.getenv('OUTPUT_DIR') or 'output', 'timelapse.db')
+src = sqlite3.connect(f'file:{backup}?mode=ro', uri=True)
+assert src.execute('PRAGMA quick_check').fetchone() == ('ok',), 'The backup is damaged'
+for end in ('', '-wal', '-shm'):
+    if os.path.exists(path + end):
+        os.replace(path + end, path + '.replaced' + end)
+dst = sqlite3.connect(path)
+src.backup(dst)
+dst.close()
+print('Restored', backup, 'to', path)
+" "$BACKUP"
+docker compose run --rm luxupt alembic -c app/alembic.ini upgrade head
+docker compose up -d
+```
+
+Everything the database holds is then as it was when the backup was made:
+
+- Images and videos made since stay on the disk, but LuxUPT does not list them. What was deleted since is listed and does not open.
+- Users, passwords and API keys are the old ones too. A user you deleted or a key you revoked since is back, so remove it again.
+- A sign-in that was ended since then works again until it expires, 7 days after it was made. Changing that user's password ends it.
+
 ### Removing Old History
 
 A large history makes the database bigger and slower to back up. This removes everything from before a date: captures with their image files and thumbnails, and activity log entries. Timelapse videos, clips and jobs stay.
