@@ -379,7 +379,7 @@ UNRENDERED: dict[str, int] = {
     "app/templates/web/partials/system/users_list.html": 3,
     "app/templates/web/partials/timelapses/job_list.html": 2,
     "app/templates/web/partials/timelapses/job_progress.html": 1,
-    "app/templates/web/partials/timelapses/lightbox.html": 3,
+    "app/templates/web/partials/timelapses/lightbox.html": 1,
     "app/templates/web/partials/timelapses/scheduler_panel.html": 2,
 }
 
