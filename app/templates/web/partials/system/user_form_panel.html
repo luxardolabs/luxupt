@@ -19,7 +19,7 @@
               hx-post="{{ user_form_post_url }}"
               hx-target="#user-form-result"
               hx-swap="innerHTML"
-              hx-disabled-elt="#user-panel-action button"
+              hx-disabled-elt="[data-panel-action] button"
               class="space-y-5">
             {% if edit_user %}
             <input type="hidden" name="user_fingerprint" value="{{ edit_user.user_fingerprint }}">
@@ -85,7 +85,7 @@
     <!-- Footer -->
     {% call panel_footer() %}
         {{ ghost('Cancel', hx_attrs={'onclick': 'Panel.close()'}) }}
-        <span id="user-panel-action">
+        <span data-panel-action>
             {{ primary('Save' if edit_user else 'Create User', type='submit', icon_name='check', hx_attrs={'form': 'user-form'}) }}
         </span>
     {% endcall %}

@@ -64,15 +64,13 @@ class UsersViewService:
         success: bool,
         message: str | None = None,
         errors: list[str] | None = None,
-        action_label: str = "",
     ) -> dict[str, Any]:
         """What the create/update/delete result partial renders; a success reloads the list and
-        turns off the panel's button, named `action_label`."""
+        turns off the panel's button."""
         return {
             "success": success,
             "message": message,
             "errors": errors,
-            "action_label": action_label,
             "users_list_url": str(self.path("system.users_list_partial")),
         }
 

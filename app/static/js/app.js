@@ -33,6 +33,7 @@ class App {
 	 */
 	static INIT_ACTIONS = {
 		'panel-result-close': el => PanelResult.closeAfterDelay(Number(el.dataset.initDelay) || undefined),
+		'panel-action-off': el => PanelResult.actionOff(el),
 	};
 
 	/**
@@ -711,6 +712,15 @@ class PanelResult {
 	 */
 	static closeAfterDelay(delay = 1500) {
 		setTimeout(() => Panel.close(), delay);
+	}
+
+	/**
+	 * Switch off the action button of the panel that holds this result.
+	 */
+	static actionOff(result) {
+		result.closest('#panel-container')?.querySelectorAll('[data-panel-action] button').forEach(button => {
+			button.disabled = true;
+		});
 	}
 }
 

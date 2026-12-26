@@ -194,13 +194,12 @@ async def test_a_second_click_cannot_put_an_error_over_a_change_that_was_made(
     data["user_fingerprint"] = await _opened_form(auth_client, carol_id)
     saved = await auth_client.post(f"/system/users/{carol_id}", data=data)
 
-    assert 'hx-disabled-elt="#user-panel-action button"' in form.text
+    assert 'hx-disabled-elt="[data-panel-action] button"' in form.text
     assert 'hx-disabled-elt="this"' in panel.text
     for page in (form, panel):
-        assert page.text.count('<span id="user-panel-action">') == 1
-    done = saved.text.split('<span id="user-panel-action" hx-swap-oob="true">')[1]
-    assert re.search(r"<button[^>]*\sdisabled\s[^>]*>.*?Save\s*</button>", done, re.S)
-    assert "hx-swap-oob" not in refused.text
+        assert page.text.count("<span data-panel-action>") == 1
+    assert 'data-init="panel-action-off"' in saved.text
+    assert "panel-action-off" not in refused.text
 
 
 async def test_an_open_form_and_panel_act_on_their_user(

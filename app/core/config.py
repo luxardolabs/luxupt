@@ -178,7 +178,9 @@ host_settings = (
 # names above is another site. The browser vouches for the site's own forms, so a port missing here
 # stops only a browser too old to say where a request came from.
 PUBLIC_PORTS = [
-    int(port) for port in (os.getenv("PUBLIC_PORTS") or f"443,{WEB_PORT}").split(",")
+    int(port)
+    for port in (os.getenv("PUBLIC_PORTS") or f"443,{WEB_PORT}").split(",")
+    if port.strip()
 ]
 
 WEB_DEV_RELOAD = os.getenv("WEB_DEV_RELOAD", "False").lower() in ["true", "1", "yes"]

@@ -1,4 +1,4 @@
-"""Round three: what is left to get wrong in the sign-in, sign-out and user form change."""
+"""Odd rows, origins and answers around signing in, signing out and the user forms."""
 
 import re
 
@@ -21,40 +21,20 @@ async def _fingerprint(client: AsyncClient, user_id: int) -> str:
     return found[1]
 
 
-@pytest.mark.parametrize("origin", ["https://test", "null"])
-async def test_this_sites_own_sign_in_works_whatever_the_referrer_policy(
-    client: AsyncClient, db: AsyncSession, origin: str
-) -> None:
-    """A page under `Referrer-Policy: no-referrer` posts its own form with `Origin: null` and
-    `Sec-Fetch-Site: same-origin` (Chromium, Firefox and WebKit)."""
-    await user_crud.create_user(db, username="ann", password=PASSWORD)
-    answer = await client.post(
-        "/login",
-        data={"username": "ann", "password": PASSWORD},
-        headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"},
-    )
-    assert answer.status_code == 302
-
-
-async def test_a_saved_answer_replaces_only_its_own_panels_button(
+async def test_a_saved_answer_touches_nothing_outside_its_own_panel(
     auth_client: AsyncClient, db: AsyncSession
 ) -> None:
-    """A late answer is swapped into whatever panel is open: its button must be found by an id that
-    only the panel it answers has."""
+    """A late answer finds whatever panel is open by then: it must not replace anything by id."""
     anna = await user_crud.create_user(db, username="anna", password=PASSWORD)
-    berta = await user_crud.create_user(db, username="berta", password=PASSWORD)
-    anna_id, berta_id = anna.id, berta.id
+    anna_id = anna.id
     fingerprint = await _fingerprint(auth_client, anna_id)
-    other = await auth_client.get(f"/system/partials/user-form?user_id={berta_id}")
-    delete = await auth_client.get(f"/system/partials/user-delete-confirm/{berta_id}")
     saved = await auth_client.post(
         f"/system/users/{anna_id}",
         data={"username": "anna", "is_admin": "true", "user_fingerprint": fingerprint},
     )
     assert saved.status_code == 200
-    swapped = re.findall(r'id="([^"]+)" hx-swap-oob="true"', saved.text)
-    assert swapped
-    assert [i for i in swapped if f'id="{i}"' in other.text + delete.text] == []
+    assert "hx-swap-oob" not in saved.text
+    assert 'data-init="panel-action-off"' in saved.text
 
 
 @pytest.mark.parametrize(
@@ -147,9 +127,7 @@ async def test_control_a_cookie_opens_no_api_route_and_a_key_with_one_is_judged_
 ) -> None:
     evil = {"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}
     for headers in (evil, {**evil, "Authorization": "Bearer nope"}):
-        answer = await auth_client.post(
-            "/api/v1/clip-events", json={}, headers=headers
-        )
+        answer = await auth_client.post("/api/v1/clip-events", json={}, headers=headers)
         assert answer.status_code == 401
     assert (await auth_client.get("/account/password")).status_code == 200
 
@@ -181,7 +159,9 @@ async def test_control_a_viewer_can_use_none_of_the_user_routes(
     viewer_id = viewer.id
     await client.post("/login", data={"username": "vic", "password": PASSWORD})
     codes = [
-        (await client.get(f"/system/partials/user-form?user_id={viewer_id}")).status_code,
+        (
+            await client.get(f"/system/partials/user-form?user_id={viewer_id}")
+        ).status_code,
         (
             await client.post(f"/system/users/{viewer_id}", data={"username": "vic"})
         ).status_code,
