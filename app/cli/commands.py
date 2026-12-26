@@ -3,6 +3,7 @@
 """CLI commands for the application."""
 
 import asyncio
+import getpass
 import logging
 import sys
 import tempfile
@@ -303,6 +304,16 @@ def _parse_kv_args(argv: list[str]) -> dict[str, str]:
     return out
 
 
+def _read_password() -> str:
+    """The Protect password, typed unseen, or the first line of what is piped in.
+
+    An argument would stay in the shell's history and show in the machine's process list.
+    """
+    if sys.stdin.isatty():
+        return getpass.getpass("Protect password: ")
+    return sys.stdin.readline().rstrip("\r\n")
+
+
 def show_help() -> None:
     """Show CLI help message."""
     logger.info(
@@ -316,7 +327,7 @@ def show_help() -> None:
                 "fetch": "Run only the image fetch service",
                 "timelapse": "Run only the time-lapse creation service",
                 "web": "Run only the web interface (dev)",
-                "set-protect-creds": "Store Protect username/password (--username X --password Y)",
+                "set-protect-creds": "Store the Protect login (--username X). It asks for the password, or reads it from a pipe",
                 "prune": "Remove old captures and activity log entries (--before YYYY-MM-DD [--only captures|activities] [--apply yes])",
                 "help": "Show this help message",
             },
@@ -328,8 +339,8 @@ async def handle_cli_command(command: str) -> bool:
     """
     Handle CLI command.
 
-    Returns True if a command was handled, False if no command matched: main then exits 2,
-    so a script that runs a mistyped mode sees it fail.
+    Returns True if a command was handled, False if no command matched or its arguments were not
+    usable: main then exits 2, so a script that runs a mistyped mode sees it fail.
     """
     if command == "test":
         print_banner()
@@ -372,17 +383,19 @@ async def handle_cli_command(command: str) -> bool:
             logger.exception(
                 "Argument parse error", extra={"error_type": type(e).__name__}
             )
-            return True
+            return False
         username = kv.get("username")
         password = kv.get("password")
+        if username and not password:
+            password = await asyncio.to_thread(_read_password)
         if not username or not password:
             logger.error(
-                "set-protect-creds requires --username and --password",
+                "set-protect-creds needs --username and a password",
                 extra={
-                    "example": "python main.py set-protect-creds --username admin --password 'secret'"
+                    "example": "python -m app.main set-protect-creds --username admin"
                 },
             )
-            return True
+            return False
         await set_protect_creds(username, password)
         return True
 
