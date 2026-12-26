@@ -5,6 +5,7 @@ import logging
 import os
 import signal
 import subprocess
+from collections.abc import Collection
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -263,9 +264,7 @@ class JobCoreService:
                     )
 
         # Now mark all stale jobs as failed and clear PIDs
-        return await job_crud.mark_stale_failed(
-            self.db, error="Marked as stale by user"
-        )
+        return len(await end_stale_jobs(self.db, "Marked as stale by user"))
 
     async def get_summary(self) -> dict[str, Any]:
         """Get job summary statistics."""
@@ -296,6 +295,22 @@ async def record_failures() -> None:
     for job_id, error in list(_unrecorded_failures.items()):
         await _fail(job_id, error)
         del _unrecorded_failures[job_id]
+
+
+async def end_stale_jobs(
+    db: AsyncSession, error: str, *, but_not: Collection[str] = ()
+) -> list[Job]:
+    """End every live job, `but_not` these, as failed, in the activity log too. Returns them."""
+    jobs = await job_crud.mark_stale_failed(db, error, but_not=but_not)
+    for job in jobs:
+        await activity_crud.log_timelapse_failed(
+            db,
+            camera_safe_name=job.camera_safe_name,
+            target_date=JobRead.model_validate(job).days,
+            interval=job.interval,
+            error=error,
+        )
+    return jobs
 
 
 async def _fail(
@@ -722,11 +737,17 @@ class JobProcessor:
                 )
                 return False
 
-            output_path = timelapse_service.name_if_short(output_path, frame_count)
+            output_path = timelapse_service.name_once_counted(output_path, frame_count)
             await timelapse_service.make_thumbnail(
                 output_path, duration_seconds, probe_timeout
             )
 
+        else:
+            await timelapse_service.discard()
+            await _fail(job_id, "The video's file is empty or gone")
+            return False
+
+        await timelapse_service.secure()
         missing_images = timelapse_service.note_missing_images(
             frame_count, expected=(job.total_frames or 0) if job else 0
         )

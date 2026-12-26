@@ -9,6 +9,8 @@ import signal
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
+from functools import partial
+from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -22,10 +24,17 @@ from sqlalchemy.exc import OperationalError
 from app.clients.camera_manager import Camera as ProtectCamera
 from app.clients.camera_manager import CameraManager, CameraManagerSettings
 from app.core import config
-from app.crud import activity_crud, camera_crud, capture_crud, job_crud
+from app.crud import (
+    activity_crud,
+    camera_crud,
+    capture_crud,
+    job_crud,
+    timelapse_crud,
+)
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.scheduler_settings_crud import scheduler_settings_crud
 from app.db.database import DATABASE_DIR, get_db_context
+from app.db.post_commit import after_commit
 from app.models.enum_model import (
     ActivityType,
     HistoricalFailure,
@@ -33,13 +42,16 @@ from app.models.enum_model import (
     ScheduleSource,
 )
 from app.services.core.job_core_service import (
+    end_stale_jobs,
     get_job_processor,
     jobs_here,
     record_failures,
 )
 from app.utils import ffmpeg
+from app.utils.async_fs import remove_file
 from app.utils.nightly_schedule import day_made_by, due_runs
 from app.utils.timezones import display_zone, to_display
+from app.workers.timelapse_service import files_of_a_stopped_job
 
 logger = logging.getLogger(__name__)
 
@@ -216,14 +228,33 @@ class NightlyTimelapseService:
                     )
 
         # Mark all stale jobs as failed and clear PIDs
-        count = await job_crud.mark_stale_failed(
-            db, error="Killed on restart", but_not=jobs_here
-        )
-
-        if count > 0:
-            logger.info(
-                "Cleaned up stale jobs from previous run", extra={"count": count}
+        stale = await end_stale_jobs(db, "Killed on restart", but_not=jobs_here)
+        if not stale:
+            return
+        leftovers = [
+            path
+            for job in stale
+            if job.started_at
+            for path in await asyncio.to_thread(
+                files_of_a_stopped_job,
+                job,
+                {
+                    video.file_name or Path(video.file_path or "").name
+                    for video in await timelapse_crud.get_day_videos(
+                        db,
+                        camera_safe_name=job.camera_safe_name,
+                        day=job.target_date,
+                        interval=job.interval,
+                    )
+                },
             )
+        ]
+        for path in leftovers:
+            after_commit(db, partial(remove_file, path))
+        logger.info(
+            "Cleaned up stale jobs from previous run",
+            extra={"count": len(stale), "files": len(leftovers)},
+        )
 
     async def _run_creation_loop(self) -> None:
         """Make the nights while it is this process's turn to."""

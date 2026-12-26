@@ -1,5 +1,6 @@
 """Timelapse SQLAlchemy model."""
 
+import time
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
@@ -24,12 +25,19 @@ if TYPE_CHECKING:
     from app.models.camera_model import Camera
 
 
+def _new_id() -> int:
+    """Microseconds since 1970: larger than any id before it, and exact in JavaScript."""
+    return time.time_ns() // 1000
+
+
 class Timelapse(Base, TimestampMixin):
     """Represents a generated timelapse video."""
 
     __tablename__ = "timelapses"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # The time it is made: SQLite's own numbering gives a deleted row's number to the next one, and
+    # a page left open would then delete another video
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=_new_id)
 
     # Camera reference
     camera_db_id: Mapped[int | None] = mapped_column(

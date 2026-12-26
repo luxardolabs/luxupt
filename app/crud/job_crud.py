@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import config
 from app.crud.base_crud import CRUDBase
-from app.db.dml import execute_rowcount
 from app.models.enum_model import COMBINED_JOB_TYPES, JobStatus, JobType
 from app.models.job_model import Job
 from app.schemas.job_schema import JobCreate, JobUpdate
@@ -74,17 +73,23 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
 
     async def mark_stale_failed(
         self, db: AsyncSession, error: str, *, but_not: Collection[str] = ()
-    ) -> int:
-        """Mark all running/pending jobs, `but_not` these, as failed and clear PIDs. Returns count."""
-        return await execute_rowcount(
-            db,
+    ) -> list[Job]:
+        """Mark all running/pending jobs, `but_not` these, as failed and clear PIDs. Returns them."""
+        result = await db.execute(
             update(Job)
             .where(
                 Job.status.in_([JobStatus.RUNNING, JobStatus.PENDING]),
                 Job.job_id.not_in(but_not),
             )
-            .values(status=JobStatus.FAILED, error=error, pid=None),
+            .values(
+                status=JobStatus.FAILED,
+                error=error,
+                pid=None,
+                completed_at=datetime.now(UTC),
+            )
+            .returning(Job)
         )
+        return list(result.scalars())
 
     async def get_completed(
         self,

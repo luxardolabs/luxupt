@@ -154,6 +154,17 @@ def _frame_path(safe_name: str, interval: int, ts: datetime) -> Path:
     )
 
 
+def _write_whole(path: Path, image: bytes) -> None:
+    """Write an image in one step, so that one there already is lost only to a whole new one."""
+    unfinished = path.with_name(f"{path.name}.part")
+    try:
+        unfinished.write_bytes(image)
+        unfinished.replace(path)
+    except OSError:
+        unfinished.unlink(missing_ok=True)
+        raise
+
+
 async def _resolve_protect_creds() -> tuple[str, str, str, bool]:
     """(base_url, username, password, verify_ssl) with env-var precedence over DB."""
     async with get_db_context(read_only=True) as session:
@@ -290,7 +301,7 @@ class HistoricalFetchCoreService:
                     file_size: int | None = None
                     try:
                         jpg = await pc.historical_snapshot(camera.camera_id, ts)
-                        await asyncio.to_thread(path.write_bytes, jpg)
+                        await asyncio.to_thread(_write_whole, path, jpg)
                         file_size = len(jpg)
                     except ProtectRequestError as e:
                         status = CaptureStatus.FAILED

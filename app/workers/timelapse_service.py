@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 if TYPE_CHECKING:
+    from app.models.job_model import Job
     from app.models.scheduler_settings_model import SchedulerSettings
     from app.models.timelapse_model import Timelapse
 
@@ -36,6 +37,9 @@ logger = logging.getLogger(__name__)
 SETTLING_SECONDS = 120
 # How a JPG and a PNG begin.
 _STARTS = (b"\xff\xd8\xff", b"\x89PN")
+# How they end, with room for the padding some cameras add.
+_ENDS = (b"\xff\xd9", b"IEND")
+_END_BYTES = 4096
 # The images a finished video no longer needs go this many at a time, each lot in a transaction of
 # its own, and the write lock is free for this long between two.
 DELETE_BATCH = 500
@@ -175,25 +179,59 @@ class ProgressTracker:
             return f"{hours}h {minutes}m"
 
 
-def _written_at(path: Path) -> int | None:
-    """When an image was last written; None for a file that is gone or does not begin as one."""
+def _look_at(path: Path) -> tuple[int, bool] | None:
+    """When an image was last written, and whether it goes on to its end.
+
+    None for a file that is gone or does not begin as an image. One cut short still decodes, as a
+    picture that is grey below.
+    """
     try:
         with path.open("rb") as f:
-            return (
-                os.fstat(f.fileno()).st_mtime_ns if f.read(8)[:3] in _STARTS else None
-            )
+            if f.read(8)[:3] not in _STARTS:
+                return None
+            stat = os.fstat(f.fileno())
+            f.seek(max(0, stat.st_size - _END_BYTES))
+            tail = f.read()
     # swallowed-exceptions: deleted since it was listed, so there is no image to use
     except FileNotFoundError:
         return None
+    return stat.st_mtime_ns, any(end in tail for end in _ENDS)
 
 
-def _is_there(path: Path) -> bool:
-    """Whether a file exists. A disk that cannot say raises: an answer of no loses a video."""
+def _is_there(path: Path, *, empty: bool = True) -> bool:
+    """Whether a file exists, an empty one only if `empty`. A disk that cannot say raises: an
+    answer of no loses a video."""
     try:
-        path.stat()
+        size = path.stat().st_size
     except FileNotFoundError, NotADirectoryError:
         return False
-    return True
+    return empty or size > 0
+
+
+def files_of_a_stopped_job(job: Job, recorded: set[str]) -> list[Path]:
+    """What a job left in the video folder when its process was stopped.
+
+    Its unfinished files, and the day's video it had just named when no record tells of it: the
+    record and the job's end are one transaction, so this one's images are all still there.
+    """
+    folder = _video_folder(job.camera_safe_name, job.target_date, job.interval)
+    day_video = _day_video_name(job.camera_safe_name, job.target_date, job.interval)
+    stem = Path(day_video).stem
+    own = f"_{job.job_id[:8]}"
+    if not folder.is_dir() or job.started_at is None:
+        return []
+    left: list[Path] = []
+    for path in folder.iterdir():
+        name, _, rest = path.name.partition(".")
+        name = name.removesuffix("_thumb")
+        if name != stem and not name.endswith(own):
+            continue
+        if rest.startswith(("partial.", "concat")) or (
+            f"{name}.mp4" not in recorded
+            and path.stat().st_mtime > job.started_at.timestamp()
+        ):
+            left.append(path)
+    return left
 
 
 def _made_from_some_of(record: Timelapse, images: set[int]) -> bool:
@@ -253,6 +291,7 @@ class TimelapseService:
 
         # When each listed image was last written: one written again since is not in the video
         self._written: dict[Path, int] = {}
+        self._whole: set[Path] = set()
 
         # Those images' timestamps, packed for the video's record
         self.image_timestamps: bytes | None = None
@@ -260,7 +299,8 @@ class TimelapseService:
         # The video's final name, and the records it takes the place of
         self.output_path: Path | None = None
         self.replaced_records: list[int] = []
-        self._replaced_frames = 0
+        self._found_videos: dict[Path, list[Timelapse]] = {}
+        self._first_name = Path()
 
         # The encoded video and the name it gets once it is checked
         self._unpublished: tuple[Path, Path] | None = None
@@ -299,10 +339,12 @@ class TimelapseService:
                 if timestamp > settled
             }
             for path in files:
-                written = None if str(path) in recent else _written_at(path)
-                if written is not None:
+                seen = None if str(path) in recent else _look_at(path)
+                if seen:
                     usable.append(path)
-                    self._written[path] = written
+                    self._written[path], whole = seen
+                    if whole:
+                        self._whole.add(path)
         self._left_out += listed - len(usable)
         return usable
 
@@ -421,8 +463,7 @@ class TimelapseService:
             self._unpublished = (partial_path, output_path)
             self._encoded_images = len(image_files)
             self.image_timestamps = pack_timestamps(
-                timestamp
-                for timestamp, _ in self._encoded_frames(image_files, camera_safe_name)
+                self._whole_images(image_files, camera_safe_name)
             )
 
         if success and not keep_images:
@@ -449,7 +490,7 @@ class TimelapseService:
         """A day's videos in the video folder, and those that are not there, by where they belong.
 
         Each comes with its records: none for a file from before the records. A record is looked
-        for in today's video folder, which may have been moved since, as the pages do.
+        for in today's video folder, which may have been moved since. An empty file is no video.
         """
         async with get_db_context(read_only=True) as db:
             records = await timelapse_crud.get_day_videos(
@@ -466,7 +507,7 @@ class TimelapseService:
         found: dict[Path, list[Timelapse]] = {}
         away: dict[Path, list[Timelapse]] = {}
         for path, its_records in by_path.items():
-            there = await asyncio.to_thread(_is_there, path)
+            there = await asyncio.to_thread(_is_there, path, empty=False)
             (found if there else away)[path] = its_records
         return found, away
 
@@ -486,20 +527,18 @@ class TimelapseService:
         deleted some of them since, it may be their only copy, and so may one whose images are not
         known. A name whose file is still in an earlier video folder is taken too.
         """
-        images = {
-            timestamp
-            for timestamp, _ in self._encoded_frames(image_files, camera_safe_name)
-        }
+        images = self._whole_images(image_files, camera_safe_name)
         found, away = await self._day_videos(camera_safe_name, day, interval)
+        folder = _video_folder(camera_safe_name, day, interval)
+        self._found_videos = found
+        self._first_name = folder / _day_video_name(camera_safe_name, day, interval)
         for path, records in found.items():
             if records and all(
                 _made_from_some_of(record, images) for record in records
             ):
                 self.replaced_records = [record.id for record in records]
-                self._replaced_frames = max(record.frame_count for record in records)
                 return path
-        folder = _video_folder(camera_safe_name, day, interval)
-        path = folder / _day_video_name(camera_safe_name, day, interval)
+        path = self._first_name
         taken = path in found
         for record in away.get(path, []):
             stored = record.file_path
@@ -511,19 +550,43 @@ class TimelapseService:
         self.replaced_records = [record.id for record in away[path]]
         return path
 
+    def _whole_images(self, image_files: list[Path], camera_safe_name: str) -> set[int]:
+        """The timestamps of the images that go on to their end.
+
+        All of them when none seems to: the camera then ends its files another way.
+        """
+        whole = [path for path in image_files if path in self._whole] or image_files
+        return {
+            timestamp for timestamp, _ in self._encoded_frames(whole, camera_safe_name)
+        }
+
     def _own_name(self, path: Path) -> Path:
         """A day video's name with the job's id in it, which no other video has."""
         made_by = (self._current_job_id or uuid4().hex)[:8]
         return path.with_name(f"{path.stem}_{made_by}{path.suffix}")
 
-    def name_if_short(self, output_path: Path, frame_count: int) -> Path:
-        """The video's name once its frames are counted: its own, not that of the one it was to
-        replace, when it has fewer: some of the images were damaged since."""
-        if self._unpublished and frame_count < self._replaced_frames:
-            output_path = self._own_name(output_path)
-            self._unpublished = (self._unpublished[0], output_path)
-            self.output_path = output_path
-            self.replaced_records = []
+    def name_once_counted(self, output_path: Path, frame_count: int) -> Path:
+        """The video's name once its frames are counted.
+
+        One that lacks images takes the place of no other, since which it lacks is not known, but
+        for an earlier one of the very same images that lacked as many.
+        """
+        if not self._unpublished or frame_count >= self._encoded_images:
+            return output_path
+        if not self._found_videos:
+            return output_path
+        self.replaced_records = []
+        output_path = self._own_name(self._first_name)
+        for path, records in self._found_videos.items():
+            if records and all(
+                record.image_timestamps == self.image_timestamps
+                and record.frame_count == frame_count
+                for record in records
+            ):
+                output_path = path
+                self.replaced_records = [record.id for record in records]
+        self._unpublished = (self._unpublished[0], output_path)
+        self.output_path = output_path
         return output_path
 
     def note_missing_images(self, frame_count: int, *, expected: int = 0) -> str | None:
@@ -655,14 +718,25 @@ class TimelapseService:
         ):
             self._unpublished_thumbnail = (partial_path, thumb_path)
 
+    async def secure(self) -> None:
+        """Have the new video's contents on the disk, before anything waits for the database."""
+        if self._unpublished:
+            await async_fs.write_through(self._unpublished[0])
+
     async def publish(self) -> str | None:
         """Give the checked video and its thumbnail their final names, over the ones they replace.
 
-        Returns the thumbnail's path. A video is published without one that cannot be.
+        Returns the thumbnail's path. A video is published without one that cannot be. The video's
+        name is on the disk when this returns, and `secure` put its contents there: its images are
+        deleted next, and a power cut must not leave neither.
         """
         if self._unpublished:
             await async_fs.path_replace(*self._unpublished)
+            folder = self._unpublished[1].parent
             self._unpublished = None
+            for path in (folder, *folder.parents):
+                if path.is_relative_to(config.VIDEO_OUTPUT_PATH):
+                    await async_fs.write_through(path)
         if not self._unpublished_thumbnail:
             return None
         partial_path, thumb_path = self._unpublished_thumbnail
