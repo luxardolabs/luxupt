@@ -349,9 +349,14 @@ def _read_password() -> str:
 
     An argument would stay in the shell's history and show in the machine's process list.
     """
+    if sys.stdin is None:
+        return ""
     if sys.stdin.isatty():
         with _ctrl_c_ends_it("Nothing was stored"):
-            return getpass.getpass("Protect password: ")
+            try:
+                return getpass.getpass("Protect password: ")
+            except EOFError:
+                return ""
     sys.stderr.write("Reading the Protect password from standard input\n")
     return sys.stdin.readline().rstrip("\r\n")
 

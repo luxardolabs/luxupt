@@ -56,6 +56,24 @@ async def test_a_terminal_is_asked_unseen(
     assert stored == [("admin", "typed")]
 
 
+@pytest.mark.parametrize("closed", [False, True], ids=["ctrl-d", "no-stdin"])
+async def test_no_answer_at_the_prompt_exits_2(
+    monkeypatch: pytest.MonkeyPatch, stored: list[tuple[str, str]], closed: bool
+) -> None:
+    _run_with(monkeypatch, _Terminal(), "--username", "admin")
+    if closed:
+        monkeypatch.setattr(cli.sys, "stdin", None)
+
+    def ended(_prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("getpass.getpass", ended)
+    with pytest.raises(SystemExit) as exited:
+        await cli_main.main()
+    assert exited.value.code == 2
+    assert stored == []
+
+
 async def test_the_argument_still_works(
     monkeypatch: pytest.MonkeyPatch, stored: list[tuple[str, str]]
 ) -> None:
