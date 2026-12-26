@@ -71,10 +71,10 @@ A collapsible section showing the most recent capture failures. Helps diagnose p
 
 - "Connection timeout" — Camera or network is slow
 - "Camera disconnected" — Camera went offline
-- "Rate limited" — Too many requests, increase offset settings
+- "Rate limited" — Too many requests, increase Min Offset
 - "Bad request" — Camera doesn't support requested quality
 
-*Example: If you see repeated "rate limited" errors for the same camera, go to Capture Settings → Camera Distribution and increase Min Offset and Max Offset to spread captures further apart.*
+*Example: If you see repeated "rate limited" errors for the same camera, go to Capture Settings → Camera Distribution and increase Min Offset to spread captures further apart.*
 
 ### Camera Grid
 
@@ -143,7 +143,6 @@ Camera distribution staggers captures across time so each camera fires at its ow
 | Setting        | Description                                                                                                                                                 | Default |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | **Min Offset** | Seconds between each camera's capture start time. Each camera is assigned a consecutive slot (Camera 1 at offset 2s, Camera 2 at 4s, Camera 3 at 6s, etc.). | 2s      |
-| **Max Offset** | Maximum offset value. Min Offset cannot be larger than this.                                                                                                | 15s     |
 
 Distribution is always active when you have more than one camera. Each capture cycle fires as a background task, so the interval loop always runs on time even if individual cameras take longer than expected.
 

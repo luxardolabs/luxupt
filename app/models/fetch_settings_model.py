@@ -103,11 +103,8 @@ class FetchSettings(Base, TimestampMixin):
     # Camera Distribution Settings
     # ===========================================
 
-    # Minimum offset between camera captures in seconds
+    # Seconds between one camera's capture and the next
     min_offset_seconds: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
-
-    # Maximum offset between camera captures in seconds
-    max_offset_seconds: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
 
     # ===========================================
     # Camera Refresh Settings

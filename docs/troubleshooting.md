@@ -134,7 +134,7 @@ ______________________________________________________________________
 1. **Increase camera distribution offset**
 
    - Capture Settings → Camera Distribution
-   - Increase Min Offset and Max Offset
+   - Increase Min Offset
    - This staggers captures across time
 
 1. **Reduce capture frequency**

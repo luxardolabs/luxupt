@@ -60,7 +60,6 @@ _SETTINGS = CameraManagerSettings(
     rate_limit=10,
     rate_limit_buffer=0.8,
     min_offset_seconds=0,
-    max_offset_seconds=0,
     camera_refresh_interval=300,
 )
 

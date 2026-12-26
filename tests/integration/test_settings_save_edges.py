@@ -1,4 +1,4 @@
-"""What the settings saves do at their edges: crossed offsets, a missing row, backups."""
+"""What the settings saves do at their edges: the offset, a missing row, backups."""
 
 import asyncio
 import re
@@ -31,11 +31,8 @@ Maker = async_sessionmaker[AsyncSession]
 FORM = {"rtsp_output_format": "png"}
 
 
-async def test_the_smallest_offset_alone_spaces_the_cameras(db: AsyncSession) -> None:
-    """With 60 above a largest of 10, the cameras would be 60 seconds apart."""
-    await fetch_settings_crud.update_settings(
-        db, obj_in={"min_offset_seconds": 60, "max_offset_seconds": 10}
-    )
+async def test_min_offset_spaces_the_cameras(db: AsyncSession) -> None:
+    await fetch_settings_crud.update_settings(db, obj_in={"min_offset_seconds": 60})
     manager = CameraManager(await FetchService()._load_camera_manager_settings())
     cameras = [
         Camera(
@@ -58,55 +55,29 @@ async def test_the_smallest_offset_alone_spaces_the_cameras(db: AsyncSession) ->
     }
 
 
-async def _offsets(db: AsyncSession) -> tuple[int, int]:
-    row = (await db.execute(select(FetchSettings))).scalar_one()
-    await db.refresh(row)
-    return row.min_offset_seconds, row.max_offset_seconds
-
-
-@pytest.mark.parametrize(
-    ("form", "stored"),
-    [
-        ({"min_offset_seconds": "60", "max_offset_seconds": "10"}, None),
-        ({"min_offset_seconds": "16", "max_offset_seconds": ""}, None),
-        ({"min_offset_seconds": "", "max_offset_seconds": "1"}, None),
-        ({"min_offset_seconds": "10", "max_offset_seconds": "10"}, (10, 10)),
-        ({"min_offset_seconds": "15"}, (15, 15)),
-    ],
-)
-async def test_a_smallest_offset_above_the_largest_is_refused(
-    auth_client: AsyncClient,
-    db: AsyncSession,
-    form: dict[str, str],
-    stored: tuple[int, int] | None,
+@pytest.mark.parametrize("from_an_open_page", [{}, {"max_offset_seconds": "10"}])
+async def test_any_min_offset_in_its_range_is_saved(
+    auth_client: AsyncClient, db: AsyncSession, from_an_open_page: dict[str, str]
 ) -> None:
-    """The stored offsets are 2 and 15, and an empty field keeps its own."""
-    saved = await auth_client.post(FETCH_URL, data={**FORM, **form})
+    """A page opened before an upgrade still sends Max Offset, which is ignored."""
+    form = {**FORM, "min_offset_seconds": "60", **from_an_open_page}
 
-    assert ("larger than Max Offset" in saved.text) is (stored is None)
-    assert ("Settings not saved" in saved.text) is (stored is None)
-    assert await _offsets(db) == (stored or (2, 15))
-
-
-async def test_a_save_without_offsets_is_not_held_up_by_crossed_stored_ones(
-    auth_client: AsyncClient, db: AsyncSession
-) -> None:
-    await fetch_settings_crud.update_settings(
-        db, obj_in={"min_offset_seconds": 60, "max_offset_seconds": 10}
-    )
-
-    saved = await auth_client.post(FETCH_URL, data={**FORM, "max_retries": "4"})
+    saved = await auth_client.post(FETCH_URL, data=form)
 
     assert "Settings saved" in saved.text
+    row = (await db.execute(select(FetchSettings))).scalar_one()
+    await db.refresh(row)
+    assert row.min_offset_seconds == 60
 
 
-async def test_the_panel_checks_the_two_offsets_as_they_are_typed(
-    auth_client: AsyncClient,
-) -> None:
+async def test_the_pages_show_the_one_offset_there_is(auth_client: AsyncClient) -> None:
     panel = await auth_client.get(FETCH_URL)
+    about = await auth_client.get("/system/about")
 
-    assert "$el.min = $el.form.min_offset_seconds.value || 1" in panel.text
-    assert "this.form.max_offset_seconds.min = this.value || 1" in panel.text
+    assert 'name="min_offset_seconds"' in panel.text
+    assert "max_offset" not in panel.text
+    assert "Max Offset" not in panel.text
+    assert re.search(r"Capture Offset\s*<.*?>\s*2s\s*<", about.text, re.S)
 
 
 @pytest.mark.parametrize("missing", [FetchSettings, SchedulerSettings, BackupSettings])
@@ -387,7 +358,6 @@ async def test_a_new_folder_saved_during_a_backup_does_not_thin_the_old_one(
             {
                 "rtsp_output_format": "png",
                 "min_offset_seconds": "3",
-                "max_offset_seconds": "9",
             },
         ),
         (
@@ -450,7 +420,7 @@ async def test_only_an_admin_reaches_the_changed_routes(
 @pytest.mark.parametrize(
     ("url", "form"),
     [
-        (FETCH_URL, {**FORM, "min_offset_seconds": "60", "max_offset_seconds": "10"}),
+        (FETCH_URL, {**FORM, "min_offset_seconds": "61"}),
         (FETCH_URL, {**FORM, "max_retries": "99"}),
         ("/cameras/nowhere/settings", {}),
         ("/timelapses/scheduler", {"days_ago": "99"}),

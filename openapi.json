@@ -255,17 +255,6 @@
             ],
             "title": "Longitude"
           },
-          "max_offset_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Offset Seconds"
-          },
           "max_retries": {
             "anyOf": [
               {

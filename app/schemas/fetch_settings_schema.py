@@ -36,7 +36,6 @@ class FetchSettingsBase(BaseModel):
 
     # Camera distribution
     min_offset_seconds: int = 2
-    max_offset_seconds: int = 15
 
     # Camera refresh
     camera_refresh_interval: int = 300
@@ -78,7 +77,6 @@ class FetchSettingsUpdate(BaseModel):
 
     # Camera distribution
     min_offset_seconds: int | None = None
-    max_offset_seconds: int | None = None
 
     # Camera refresh
     camera_refresh_interval: int | None = None

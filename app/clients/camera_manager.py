@@ -231,7 +231,6 @@ class CameraManagerSettings:
 
     # Camera distribution
     min_offset_seconds: int
-    max_offset_seconds: int
 
     # Camera refresh
     camera_refresh_interval: int

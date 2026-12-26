@@ -139,7 +139,6 @@ async def save_fetch_settings(
     rate_limit_buffer: Annotated[float | None, Form()] = None,
     # Camera distribution
     min_offset_seconds: Annotated[int | None, Form()] = None,
-    max_offset_seconds: Annotated[int | None, Form()] = None,
     # Other settings
     camera_refresh_interval: Annotated[int | None, Form()] = None,
     high_quality_snapshots: Annotated[str | None, Form()] = None,
@@ -179,7 +178,6 @@ async def save_fetch_settings(
         rate_limit=rate_limit,
         rate_limit_buffer=rate_limit_buffer,
         min_offset_seconds=min_offset_seconds,
-        max_offset_seconds=max_offset_seconds,
         camera_refresh_interval=camera_refresh_interval,
         high_quality_snapshots=high_quality_snapshots,
         rtsp_output_format=rtsp_output_format,

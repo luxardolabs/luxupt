@@ -517,7 +517,6 @@ def test_a_pasted_key_loses_its_space(key: str) -> None:
         rate_limit=1,
         rate_limit_buffer=1,
         min_offset_seconds=0,
-        max_offset_seconds=0,
         camera_refresh_interval=60,
     )
 

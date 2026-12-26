@@ -136,7 +136,6 @@ class NightlyTimelapseService:
                 rate_limit=fetch_settings.rate_limit,
                 rate_limit_buffer=fetch_settings.rate_limit_buffer,
                 min_offset_seconds=fetch_settings.min_offset_seconds,
-                max_offset_seconds=fetch_settings.max_offset_seconds,
                 camera_refresh_interval=fetch_settings.camera_refresh_interval,
             )
 

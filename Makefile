@@ -2709,12 +2709,27 @@ onboard-check: ## Prove the repo is onboarded: all three guards ON + HONEST, NOT
 VERIFY_DB_DIR      ?= $(CURDIR)/.cache/luxupt-verify-db
 VERIFY_DATABASE_URL ?= sqlite+aiosqlite:///$(VERIFY_DB_DIR)/timelapse.db
 
+# The contract rows (`[[migrations.contract]]` in .luxarch.toml: what an expand release leaves in the
+# database for the next release to drop, `luxarch --playbook alembic`) go to the check as the file itself,
+# LUXARCH_KEY, with the day they are judged on, LUXARCH_KEY_DAY: HEAD's commit day, or today when the
+# file is not committed as it is. As in the fleet's db-verify block, which runs on PostgreSQL only.
+override define dbv_key
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR; LUXARCH_KEY=; LUXARCH_KEY_DAY=; \
+	dbv_root=$$(git rev-parse --show-toplevel 2>/dev/null) || dbv_root=.; \
+	if [ -f "$$dbv_root/.luxarch.toml" ]; then \
+	  LUXARCH_KEY=$$(cat "$$dbv_root/.luxarch.toml"); \
+	  LUXARCH_KEY_DAY=$$(git -C "$$dbv_root" ls-files --error-unmatch .luxarch.toml >/dev/null 2>&1 && git -C "$$dbv_root" diff --quiet HEAD -- .luxarch.toml 2>/dev/null && git -C "$$dbv_root" log -1 --format=%cs HEAD || date +%Y-%m-%d); \
+	fi; export LUXARCH_KEY LUXARCH_KEY_DAY
+endef
+override dbv_key_env = -e LUXARCH_KEY -e LUXARCH_KEY_DAY
+unexport dbv_key dbv_key_env
+
 .PHONY: db-verify
 db-verify: ## FRESH EMPTY DB -> alembic upgrade head -> diff vs models (fails on ANY structural diff)
 	@rm -rf $(VERIFY_DB_DIR); mkdir -p $(VERIFY_DB_DIR)
-	@set -e; \
+	@set -e; $(dbv_key); \
 	docker build -q -f Dockerfile.test -t $(TEST_DEPS_IMAGE) . >/dev/null; \
-	docker run --rm -v "$(CURDIR)":/w -w /w -v $(VERIFY_DB_DIR):$(VERIFY_DB_DIR) \
+	docker run --rm $(dbv_key_env) -v "$(CURDIR)":/w -w /w -v $(VERIFY_DB_DIR):$(VERIFY_DB_DIR) \
 	  --env DATABASE_DIR=$(VERIFY_DB_DIR) --env VERIFY_DATABASE_URL=$(VERIFY_DATABASE_URL) \
 	  --env ALLOWED_HOSTS=db-verify.invalid \
 	  $(TEST_DEPS_IMAGE) sh -c 'cd /w/app && PYTHONPATH=/w alembic upgrade head && cd /w && PYTHONPATH=/w python scripts/verify_migration_chain.py'; \

@@ -346,7 +346,6 @@ async def test_control_a_stream_url_that_cannot_be_run_is_not_logged(
             rate_limit=10,
             rate_limit_buffer=0.8,
             min_offset_seconds=1,
-            max_offset_seconds=30,
             camera_refresh_interval=300,
         )
     )

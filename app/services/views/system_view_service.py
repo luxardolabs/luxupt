@@ -287,7 +287,6 @@ class SystemViewService:
             # (fw.jinja_strict_undefined).
             "concurrent_limit": scheduler_settings.concurrent_jobs,
             "min_offset_seconds": fetch_settings.min_offset_seconds,
-            "max_offset_seconds": fetch_settings.max_offset_seconds,
             "timelapse_frame_rate": scheduler_settings.frame_rate,
             "timelapse_crf": scheduler_settings.crf,
             "timelapse_preset": scheduler_settings.preset,

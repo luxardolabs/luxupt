@@ -55,7 +55,6 @@ def camera_manager_settings(s: FetchSettings) -> CameraManagerSettings:
         rate_limit=s.rate_limit,
         rate_limit_buffer=s.rate_limit_buffer,
         min_offset_seconds=s.min_offset_seconds,
-        max_offset_seconds=s.max_offset_seconds,
         camera_refresh_interval=s.camera_refresh_interval,
     )
 

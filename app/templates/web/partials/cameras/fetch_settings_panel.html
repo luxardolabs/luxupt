@@ -199,9 +199,7 @@
                 {% call section_card('Camera Distribution', 'Stagger camera captures to reduce API load') %}
                 <div class="grid grid-cols-2 gap-4">
                     <!-- Min Offset -->
-                    {{ text_input("min_offset_seconds", label="Min Offset", type="number", value=settings.min_offset_seconds, suffix="seconds", help="Minimum time between camera captures", extra_attrs='min="1" max="60" oninput="this.form.max_offset_seconds.min = this.value || 1"') }}
-                    <!-- Max Offset -->
-                    {{ text_input("max_offset_seconds", label="Max Offset", type="number", value=settings.max_offset_seconds, suffix="seconds", help="Maximum time between camera captures", extra_attrs='min="1" max="300" x-data x-init="$el.min = $el.form.min_offset_seconds.value || 1"') }}
+                    {{ text_input("min_offset_seconds", label="Min Offset", type="number", value=settings.min_offset_seconds, suffix="seconds", help="Time between one camera's capture and the next", extra_attrs='min="1" max="60"') }}
                 </div>
                 {% endcall %}
 

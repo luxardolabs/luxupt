@@ -98,7 +98,6 @@ class FetchSettingsForm(_SettingsForm):
     rate_limit: int | None = Field(default=None, ge=1, le=100)
     rate_limit_buffer: float | None = Field(default=None, ge=0.1, le=1.0)
     min_offset_seconds: int | None = Field(default=None, ge=1, le=60)
-    max_offset_seconds: int | None = Field(default=None, ge=1, le=300)
     camera_refresh_interval: int | None = Field(default=None, ge=60, le=3600)
 
     # The site's location: both or neither, and emptied fields clear it.
@@ -127,7 +126,6 @@ class FetchSettingsForm(_SettingsForm):
         "rate_limit",
         "rate_limit_buffer",
         "min_offset_seconds",
-        "max_offset_seconds",
         "camera_refresh_interval",
         "latitude",
         "longitude",
