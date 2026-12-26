@@ -20,7 +20,7 @@ import app.services.core.historical_fetch_core_service as fetch_mod
 import app.services.core.job_core_service as job_mod
 from app.clients.protect_client import ProtectRequestError
 from app.core import config
-from app.crud import scheduler_settings_crud
+from app.crud import job_crud, scheduler_settings_crud
 from app.models.camera_model import Camera
 from app.models.capture_model import Capture
 from app.models.enum_model import CaptureMethod
@@ -181,3 +181,26 @@ async def test_the_spring_forward_fetch_stays_inside_its_window(
         later - earlier == INTERVAL
         for earlier, later in zip(instants, instants[1:], strict=False)
     )
+
+
+async def test_every_frame_is_in_the_folder_of_the_day_its_row_says(
+    db: AsyncSession, stack: None
+) -> None:
+    """The first day's fetch begins at 20:00 local, which is the next day in UTC."""
+    job_id = await _job(db, PLAIN, time(20, 0), time(23, 0))
+    job = await job_crud.get_by_job_id(db, job_id)
+    assert job is not None
+    job.daily_window_start = job.daily_window_end = None
+    await db.commit()
+
+    await HistoricalFetchCoreService().run_historical_job(job_id, concurrency=1)
+
+    rows = (
+        await db.execute(
+            select(Capture.capture_date, Capture.file_path).where(
+                Capture.file_path.is_not(None)
+            )
+        )
+    ).all()
+    assert {day for day, _ in rows} == {PLAIN}
+    assert {"/".join(Path(path).parts[-4:-1]) for _, path in rows} == {"2026/03/01"}

@@ -55,9 +55,8 @@ def _expand_timestamps(
 ) -> list[datetime]:
     """Expand a range + optional daily window into the list of timestamps to fetch.
 
-    Steps are taken and compared in real time (UTC), each value kept in its window's zone so
-    it is foldered by the local day: wall-clock arithmetic on an aware datetime would step
-    into a daylight-saving gap and past the window's end.
+    Steps are taken and compared in real time (UTC): wall-clock arithmetic on an aware datetime
+    would step into a daylight-saving gap and past the window's end.
     """
     timestamps: list[datetime] = []
     step = timedelta(seconds=interval_seconds)
@@ -112,13 +111,15 @@ def fetch_windows(
 
 
 def _frame_path(safe_name: str, interval: int, ts: datetime) -> Path:
+    """Where a frame is written: in the folder of its local day, whatever zone `ts` is in."""
+    day = business_day(ts)
     return (
         config.IMAGE_OUTPUT_PATH
         / safe_name
         / f"{interval}s"
-        / f"{ts.year:04d}"
-        / f"{ts.month:02d}"
-        / f"{ts.day:02d}"
+        / f"{day.year:04d}"
+        / f"{day.month:02d}"
+        / f"{day.day:02d}"
         / f"{safe_name}_{int(ts.timestamp())}.jpg"
     )
 
