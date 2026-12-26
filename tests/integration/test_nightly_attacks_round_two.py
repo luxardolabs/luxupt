@@ -502,6 +502,32 @@ async def test_protect_going_away_halfway_does_not_settle_the_night(
     assert video.read_text() == "24 frames"
 
 
+@pytest.mark.parametrize("outage", [False, True], ids=["control", "outage"])
+async def test_an_outage_after_one_camera_is_made_does_not_cost_the_other_its_night(
+    durable_db: Maker, protect: _Protect, encoder: _Encoder, outage: bool
+) -> None:
+    """Two nights wait. The first camera's video is made, and then Protect gives nothing."""
+    protect.names = ["cam_a", "cam_b"]
+    await _setup(
+        durable_db,
+        nights_behind=2,
+        cameras=("cam_a", "cam_b"),
+        interval=3600,
+        enabled_intervals=[3600],
+        source=ScheduleSource.HISTORICAL,
+        concurrent_jobs=1,
+    )
+    protect.goes_away_after = 24 if outage else None
+    service = NightlyTimelapseService()
+    await _ticks(service, 5)
+    protect.goes_away_after = None
+    await _ticks(service, 2)
+    first = f"{_day(2):%Y%m%d}"
+    made = sorted(p.name for p in config.VIDEO_OUTPUT_PATH.rglob(f"*{first}*.mp4"))
+    assert made == [f"cam_{n}_{first}_3600s.mp4" for n in "ab"]
+    assert not [text for text in await _errors(durable_db) if "given up" in text]
+
+
 # --- 3. the operator edits the schedule while a night waits ---------------------------------
 
 

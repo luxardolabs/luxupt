@@ -2,13 +2,14 @@
 
 import asyncio
 import contextlib
+import fcntl
 import logging
 import os
 import signal
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +25,7 @@ from app.core import config
 from app.crud import activity_crud, camera_crud, capture_crud, job_crud
 from app.crud.fetch_settings_crud import fetch_settings_crud
 from app.crud.scheduler_settings_crud import scheduler_settings_crud
-from app.db.database import get_db_context
+from app.db.database import DATABASE_DIR, get_db_context
 from app.models.enum_model import (
     ActivityType,
     HistoricalFailure,
@@ -46,6 +47,12 @@ RETRY_AFTER = timedelta(minutes=15)
 LONGEST_RETRY = timedelta(hours=4)
 # How often one camera's video of a night is tried before it is given up.
 MAX_TRIES = 4
+# The same while Protect does not give the recordings: over 15 hours, with the waits above.
+MAX_PROTECT_TRIES = 8
+# One process at a time makes the nights, the one that holds a lock on this file, which its end
+# releases. Another looks for its turn this often.
+LOCK_FILE = "nightly.lock"
+TURN_SECONDS = 60
 
 # What one job makes: (camera_id, camera_safe_name, interval)
 type Target = tuple[str, str, int]
@@ -95,6 +102,8 @@ class NightlyTimelapseService:
         # Whether a video of the run is made, and whether another run waits behind it
         self._made_some = False
         self._run_behind = False
+        # Held open while this process is the one that makes the nights
+        self._turn: IO[str] | None = None
 
     async def _load_camera_manager_settings(self) -> CameraManagerSettings:
         """Load settings for CameraManager from database."""
@@ -132,6 +141,9 @@ class NightlyTimelapseService:
 
         finally:
             await self.stop()
+            if self._turn:
+                self._turn.close()
+                self._turn = None
 
     async def stop(self) -> None:
         """Stop the time-lapse service."""
@@ -147,6 +159,33 @@ class NightlyTimelapseService:
                 await self.creation_task
 
         logger.info("Timelapse service stopped")
+
+    def _take_turn(self) -> bool:
+        """Lock the file that names the process making the nights. False while another has it."""
+        lock = (DATABASE_DIR / LOCK_FILE).open("a", encoding="utf-8")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return False
+        except OSError as e:
+            logger.warning(
+                "This disk has no file locks; run the nightly timelapses in one process only",
+                extra={"error_type": type(e).__name__},
+            )
+        self._turn = lock
+        return True
+
+    async def _wait_for_turn(self) -> None:
+        """Wait while another process makes the nights: its jobs are not left over from a restart."""
+        said = False
+        while self.running and not await asyncio.to_thread(self._take_turn):
+            if not said:
+                logger.warning(
+                    "Another LuxUPT process makes the nightly timelapses; waiting for it to end"
+                )
+                said = True
+            await asyncio.sleep(TURN_SECONDS)
 
     async def _cleanup_stale_jobs(self, db: AsyncSession) -> None:
         """Mark any running/pending jobs as failed on startup and kill orphaned FFmpeg processes.
@@ -189,6 +228,7 @@ class NightlyTimelapseService:
         takes effect quickly.
         """
         db_ready = False
+        await self._wait_for_turn()
 
         while self.running:
             ran = False
@@ -575,7 +615,12 @@ class NightlyTimelapseService:
                     self._made_some and self._run_behind
                 ):
                     self._failures[key] += 1
-                if self._failures[key] < MAX_TRIES:
+                tries = (
+                    MAX_PROTECT_TRIES
+                    if reason == HistoricalFailure.PROTECT_FAILED
+                    else MAX_TRIES
+                )
+                if self._failures[key] < tries:
                     failed.append(name)
                 else:
                     self._done_with.add(key)
@@ -614,7 +659,7 @@ class NightlyTimelapseService:
                 db,
                 activity_type=ActivityType.ERROR,
                 message=f"The nightly timelapse for {day} was given up for {cameras} "
-                f"after {MAX_TRIES} tries. The Jobs tab has the reason.",
+                f"after several tries. The Jobs tab has the reason.",
                 details={"date": str(day), "cameras": sorted(set(names))},
             )
 
