@@ -26,6 +26,7 @@ from app.api.v1.routers.clip_events_router import router as clip_events_router
 from app.clients.camera_manager import Camera, CameraManager, CameraManagerSettings
 from app.core import config
 from app.core.logging_config import configure_logging
+from app.core.same_origin import SameOriginMiddleware
 from app.core.trusted_host import AllowedHostsMiddleware
 from app.crud import activity_crud, camera_crud
 from app.crud.fetch_settings_crud import fetch_settings_crud
@@ -481,6 +482,14 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
     )
     app.add_middleware(AuthRedirectMiddleware)
+    # Refuse a POST or DELETE another site's page sends, before the session is read. The JSON API is
+    # let through: it reads a key, never the cookie, so another site has nothing of the visitor's to
+    # send it, and WEB_CORS_ORIGINS may name pages that call it.
+    app.add_middleware(
+        SameOriginMiddleware,
+        allowed_hosts=config.host_settings.ALLOWED_HOSTS,
+        cross_site_paths=("/api/v1/",),
+    )
     # Refuse a forged Host before any app middleware or route sees the request (make smoke probes
     # it). Request logging wraps it, so a refusal is logged like every other 4xx. The container's own
     # HEALTHCHECK (loopback peer, Host 127.0.0.1) is let through on its probe's paths only: the
@@ -493,7 +502,7 @@ def create_app() -> FastAPI:
             app.url_path_for("health.liveness_check"),
         ),
     )
-    # Around the two above, so a redirect to sign in and a refused Host carry the headers too.
+    # Around the three above, so a redirect to sign in and a refusal carry the headers too.
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestLoggingMiddleware)
 

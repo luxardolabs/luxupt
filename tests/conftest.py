@@ -340,7 +340,6 @@ EXPECT_3XX: frozenset[str] = frozenset(
     {
         "/",  # a bare RedirectResponse to /cameras -- the handler IS the redirect
         "/dashboard",  # the retired dashboard URL, kept as a redirect to /cameras for old links
-        "/logout",  # clears the session and redirects to /login; nothing renders by design
     }
 )
 

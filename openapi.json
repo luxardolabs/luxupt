@@ -482,6 +482,22 @@
         "title": "Body_clips_save_clip_settings_clips_settings_post",
         "type": "object"
       },
+      "Body_pages_login_submit_login_post": {
+        "properties": {
+          "password": {
+            "default": "",
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "default": "",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "title": "Body_pages_login_submit_login_post",
+        "type": "object"
+      },
       "Body_system_create_user_system_users_post": {
         "properties": {
           "confirm_password": {
@@ -579,6 +595,11 @@
           "password": {
             "default": "",
             "title": "Password",
+            "type": "string"
+          },
+          "user_fingerprint": {
+            "default": "",
+            "title": "User Fingerprint",
             "type": "string"
           },
           "username": {
@@ -4183,8 +4204,17 @@
         ]
       },
       "post": {
-        "description": "Process login.",
+        "description": "Process login. A field that is not text (a file part) is a 422.",
         "operationId": "pages_login_submit_login_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_pages_login_submit_login_post"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -4223,9 +4253,9 @@
       }
     },
     "/logout": {
-      "get": {
-        "description": "Logout.",
-        "operationId": "pages_logout_page_logout_get",
+      "post": {
+        "description": "Sign out. A POST: it ends sessions, which following a link must not do.",
+        "operationId": "pages_logout_page_logout_post",
         "responses": {
           "200": {
             "content": {
@@ -5345,7 +5375,7 @@
     },
     "/system/users/{user_id}": {
       "delete": {
-        "description": "Delete a user.",
+        "description": "Delete the user the panel was opened on.",
         "operationId": "system_delete_user_system_users__user_id__delete",
         "parameters": [
           {
@@ -5357,6 +5387,16 @@
               "minimum": -9223372036854775808,
               "title": "User Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_fingerprint",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "User Fingerprint",
+              "type": "string"
             }
           }
         ],
@@ -5399,7 +5439,7 @@
         ]
       },
       "post": {
-        "description": "Update an existing user. Setting a password or granting administrator asks for the acting\nadministrator's own password.",
+        "description": "Update the user the form was opened on. Setting a password or granting administrator asks\nfor the acting administrator's own password.",
         "operationId": "system_update_user_system_users__user_id__post",
         "parameters": [
           {

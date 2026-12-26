@@ -778,6 +778,7 @@ Click the edit icon next to any user to modify:
 - Make someone an administrator, or stop them being one
 - Setting a password or making someone an administrator asks for your own password, so a borrowed or copied session can't give itself an account without it. A browser that has your password saved may fill it in, so lock a computer you share. Five wrong tries lock it for up to 15 minutes. See [Locked Out of the Password Change Page](troubleshooting.md#locked-out-of-the-password-change-page)
 - Changes take effect immediately
+- A form left open does not save over someone else's change: if the user was renamed or deleted after you opened it, LuxUPT asks you to open it again
 
 #### Delete User
 
@@ -790,7 +791,7 @@ Click the delete icon to remove a user:
 **Notes:**
 
 - Multiple users can be logged in simultaneously
-- Each user session is independent
+- Signing out on one device signs that user out on all of them. Other users stay signed in
 
 *Example: To give a colleague access to view timelapses, create a user account for them. They can log in from their own device and browse videos without affecting your session.*
 
@@ -810,7 +811,7 @@ Standard authentication page with:
 - Login is rate-limited to prevent brute force attacks (5 attempts per minute by default)
 - After successful login, you're redirected to the Cameras page
 
-**Logout:** Click your username in the top navigation bar and select "Logout" to end your session.
+**Logout:** Click **Logout** in the top navigation bar. On a phone, it is in the menu. It signs you out on every device and browser you are signed in on, so a copied session stops working too.
 
 ______________________________________________________________________
 

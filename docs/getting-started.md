@@ -71,7 +71,7 @@ The app never migrates its database itself: run the `alembic` line above before 
 
 ### About `ALLOWED_HOSTS`
 
-LuxUPT only answers requests addressed to a name you list, so nobody can point another name at it. List every way you reach it, without ports: a hostname, the machine's IP address, or both. It is required: without it LuxUPT refuses to start, and the container log says why. If the browser shows **"Invalid host header"**, the name you typed is not on the list.
+LuxUPT only answers requests addressed to a name you list, so nobody can point another name at it. List every way you reach it, without ports: a hostname, the machine's IP address, or both. It is required: without it LuxUPT refuses to start, and the container log says why. If the browser shows **"Invalid host header"**, the name you typed is not on the list. If signing in or saving a form shows **"Cross-site request refused"**, your proxy passes LuxUPT a different name from the one in your browser: add the browser's name to the list.
 
 ### About `TZ`
 

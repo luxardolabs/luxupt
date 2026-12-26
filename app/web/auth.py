@@ -10,7 +10,8 @@ Security features:
 - Secure cookies: a browser keeps the session over HTTPS only
 - Rate limiting on login attempts to prevent brute force
 - HTTPOnly cookies to prevent XSS token theft
-- SameSite=Lax cookies for CSRF protection
+- SameSite=Lax cookies, and a refusal of any change another site's page sends (SameOriginMiddleware)
+- Signing out ends every session of the user on the server, not only this browser's cookie
 """
 
 import logging
@@ -338,10 +339,17 @@ async def login(
     return response
 
 
-async def logout(request: Request) -> Response:
-    """Logout user."""
+async def logout(request: Request, db: AsyncSession) -> Response:
+    """Sign the user out everywhere, so a cookie copied before this opens nothing after it
+    (FLEET-AUTH-SESSION-STANDARD section 2.1). get_db() owns the commit."""
+    claims = AuthService.decode_session(request.cookies.get(COOKIE_NAME, ""))
+    if claims is not None:
+        username, version = claims
+        await user_crud.end_sessions(db, username, session_version=version)
+    # 303: the browser follows a form's POST with a GET.
     response = RedirectResponse(
-        url=request.app.url_path_for("pages.login_page"), status_code=302
+        url=request.app.url_path_for("pages.login_page"),
+        status_code=status.HTTP_303_SEE_OTHER,
     )
     response.delete_cookie(COOKIE_NAME)
     return response

@@ -20,9 +20,10 @@ from app.models.timelapse_model import Timelapse
 from app.web.main import app
 
 PASSWORD = "a-long-enough-password"
-# Signing in, first-run setup and a user's own password are not admin actions.
+# Signing in and out, first-run setup and a user's own password are not admin actions.
 OPEN_TO_ANY_USER = {
     "pages.login_submit",
+    "pages.logout_page",
     "admin.setup",
     "account.change_password_submit",
 }

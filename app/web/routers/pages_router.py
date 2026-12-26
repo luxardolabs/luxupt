@@ -1,8 +1,8 @@
 """Main pages router for full page renders."""
 
-from typing import cast
+from typing import Annotated
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.web.auth import login, login_form, logout
@@ -38,15 +38,17 @@ async def login_page(request: Request) -> Response:
 
 @router.post("/login", name="pages.login_submit")
 @limiter.limit(LOGIN_RATE)
-async def login_submit(request: Request, db: DbSession) -> Response:
-    """Process login."""
-    form = await request.form()
-    username = cast(str, form.get("username", ""))
-    password = cast(str, form.get("password", ""))
+async def login_submit(
+    request: Request,
+    db: DbSession,
+    username: Annotated[str, Form()] = "",
+    password: Annotated[str, Form()] = "",
+) -> Response:
+    """Process login. A field that is not text (a file part) is a 422."""
     return await login(request, db, username, password)
 
 
-@router.get("/logout", name="pages.logout_page")
-async def logout_page(request: Request) -> Response:
-    """Logout."""
-    return await logout(request)
+@router.post("/logout", name="pages.logout_page")
+async def logout_page(request: Request, db: DbSession) -> Response:
+    """Sign out. A POST: it ends sessions, which following a link must not do."""
+    return await logout(request, db)

@@ -146,6 +146,16 @@ class CRUDUser(CRUDBase[User, UserCreate, UserCreate]):
         statement = select(User).where(login_matches(login))
         return (await db.scalars(statement)).first()
 
+    async def end_sessions(
+        self, db: AsyncSession, username: str, *, session_version: int
+    ) -> None:
+        """End every session of the user who signs in as `username`, when `session_version` is
+        still theirs: a token of an ended session ends nothing."""
+        user = await self.get_by_username_for_update(db, username)
+        if user is not None and user.session_version == session_version:
+            user.session_version = new_session_version()
+            await db.flush()
+
     async def get_retired_env_logins(self, db: AsyncSession) -> list[str]:
         """Usernames still on the retired WEB_PASSWORD login's placeholder hash, which verifies
         against nothing: they sign in again only after reset-password."""

@@ -53,6 +53,17 @@
 </div>
 {% endmacro %}
 
+{% macro nav_post_action(action, label, icon_name=none, in_menu=false) %}
+{# nav_action for something a link must not do (Logout): a form that posts. in_menu: a full-width row of the phone menu #}
+<form method="post" action="{{ action }}"{% if not in_menu %} class="hidden sm:flex items-center"{% endif %}>
+    <button type="submit"
+            class="{% if in_menu %}flex w-full items-center gap-3 px-3 py-2 rounded-lg text-base font-medium text-surface-200 hover:text-white hover:bg-surface-700 transition-colors{% else %}flex items-center gap-2 text-sm text-surface-200 transition-colors hover:text-primary-400{% endif %}">
+        {% if icon_name %}{{ icon(icon_name, 'w-5 h-5' if in_menu else 'w-4 h-4') }}{% endif %}
+        {{ label }}
+    </button>
+</form>
+{% endmacro %}
+
 {% macro nav_user(username) %}
 {# Current user display - matches nav_status structure exactly #}
 <div class="hidden sm:flex items-center gap-2 text-sm text-surface-200">
