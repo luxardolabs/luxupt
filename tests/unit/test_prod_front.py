@@ -88,13 +88,19 @@ def test_each_name_reaches_its_own_app() -> None:
 
 def test_production_publishes_no_port_on_its_host() -> None:
     """The edge on prod-edge is the only way in: every request to a site comes by its name."""
-    for name in ("luxupt", "nginx"):
-        service = _service(name)
-        assert "ports:" not in service
-        assert "network_mode:" not in service
-    assert [port for key in _servers() for port in re.findall(r"\d+", key[0])] == [
-        "443"
-    ] * (len(ROUTES) + 1)
+    compose = re.sub(r"(^|\s)#.*", "", (REPO / "compose.yml").read_text())
+
+    # any service, any spelling, and nothing brought in from another service or file
+    assert re.findall(r"\b(?:ports|network_mode|extends|include)\b", compose) == []
+
+
+def test_the_front_listens_on_443_alone() -> None:
+    assert sorted(_values("listen", _conf())) == [
+        "443 ssl",
+        "443 ssl",
+        "443 ssl default_server",
+    ]
+    assert _values("include", _conf()) == ["/etc/nginx/mime.types"]
 
 
 def test_only_the_edge_names_the_client() -> None:
