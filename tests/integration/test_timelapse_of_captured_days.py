@@ -17,9 +17,6 @@ from app.db.database import engine
 from app.models import Camera, Capture, Job, Timelapse
 from app.models.enum_model import CaptureStatus, JobStatus, JobType
 from app.services.core import job_core_service
-from app.services.views._camera_options import job_thumbnail_url
-from app.utils.route_paths import route_paths
-from app.web.main import app
 from tests.integration.test_images_the_video_lacks import (
     DAY,
     FRAMES,
@@ -281,15 +278,24 @@ async def test_the_jobs_tab_shows_a_ranges_last_day_and_missing_images(
     assert "The video has 15 of 16 images." in page
 
 
-async def test_a_later_days_frame_is_shown_from_its_own_folder() -> None:
+async def test_a_later_days_frame_is_shown_from_its_own_folder(panel: Panel) -> None:
     at = datetime(2026, 10, 3, 18, tzinfo=UTC)
-    url = job_thumbnail_url(
-        route_paths(app),
-        camera_safe_name="cam_a",
-        interval=60,
-        current_image=str(int(at.timestamp())),
-    )
-    assert "/2026-10-03/" in url
+    async with panel.archive.maker() as db:
+        job = await job_crud.create_job(
+            db,
+            title="t",
+            camera_safe_name="cam_a",
+            target_date=DAY,
+            interval=60,
+            job_type=JobType.COMBINED_EXISTING,
+        )
+        await job_crud.start_job(db, job.job_id)
+        await job_crud.update_progress(
+            db, job.job_id, progress=50, current_image=str(int(at.timestamp()))
+        )
+        await db.commit()
+    card = await panel.client.get(f"/timelapses/partials/job/{job.job_id}")
+    assert "/cam_a/60/2026-10-03/" in card.text
 
 
 async def test_a_running_range_does_not_hold_up_its_first_days_job(

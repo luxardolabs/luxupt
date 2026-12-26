@@ -91,16 +91,12 @@ class CaptureCoreService:
         *,
         camera: str | None = None,
         capture_date: date | None = None,
-        start_date: date | None = None,
-        end_date: date | None = None,
     ) -> list[int]:
-        """Get list of intervals used. Both range ends are inclusive."""
+        """Get list of intervals used."""
         return await capture_crud.get_available_intervals(
             self.db,
             camera=camera,
             capture_date=capture_date,
-            start_date=start_date,
-            end_date=end_date,
         )
 
     async def get_available_dates(
@@ -118,18 +114,14 @@ class CaptureCoreService:
         capture_date: date | None = None,
         interval: int | None = None,
         status: str | None = None,
-        start_date: date | None = None,
-        end_date: date | None = None,
     ) -> int:
-        """Count captures matching filters. Both range ends are inclusive."""
+        """Count captures matching filters."""
         return await capture_crud.count_by_filters(
             self.db,
             camera=camera,
             capture_date=capture_date,
             interval=interval,
             status=status,
-            start_date=start_date,
-            end_date=end_date,
         )
 
     async def get_by_filters(
@@ -197,6 +189,34 @@ class CaptureCoreService:
             self.db,
             camera=camera,
             capture_date=capture_date,
+            interval=interval,
+        )
+
+    async def get_image_days(self, *, camera_id: str | None) -> list[date]:
+        """The days a camera (None: any) has images of, newest first."""
+        return await capture_crud.get_image_days(self.db, camera_id=camera_id)
+
+    async def get_image_intervals(
+        self,
+        *,
+        camera_id: str | None,
+        start_date: date | None,
+        end_date: date | None,
+    ) -> list[int]:
+        """The intervals a camera (None: any) has images at in a range of days, both included."""
+        return await capture_crud.get_image_intervals(
+            self.db, camera_id=camera_id, start_date=start_date, end_date=end_date
+        )
+
+    async def count_images(
+        self, *, camera_id: str, start_date: date, end_date: date, interval: int
+    ) -> int:
+        """How many images a camera has for a range of days, both included."""
+        return await capture_crud.count_images(
+            self.db,
+            camera_id=camera_id,
+            start_date=start_date,
+            end_date=end_date,
             interval=interval,
         )
 

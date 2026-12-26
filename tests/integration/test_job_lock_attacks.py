@@ -248,7 +248,7 @@ async def test_a_video_that_lost_images_during_its_encode_deletes_none(
     async def lose_one(self: TimelapseService, *a: Any, **k: Any) -> bool:
         made = await create(self, *a, **k)
         if lost:
-            next(iter(images.rglob("*.jpg"))).unlink()
+            next(iter((images / f"cam_a/60s/{DAY:%Y/%m/%d}").iterdir())).unlink()
         return made
 
     monkeypatch.setattr(TimelapseService, "_create_video", lose_one)

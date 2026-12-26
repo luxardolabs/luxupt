@@ -308,7 +308,7 @@ async def _fail(
                 camera_safe_name=job.camera_safe_name,
                 target_date=JobRead.model_validate(job).days,
                 interval=job.interval,
-                error_message=error,
+                error=error,
             )
 
 

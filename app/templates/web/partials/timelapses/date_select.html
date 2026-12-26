@@ -8,8 +8,8 @@
      hx-swap="innerHTML"
      hx-trigger="change"
      hx-include="closest form">
-    {{ text_input("start_date", label="First day", type="date", value=first_day or "", required=true, extra_attrs='min="' ~ (first_day or "") ~ '" max="' ~ (last_day or "") ~ '"') }}
-    {{ text_input("end_date", label="Last day", type="date", value=last_day or "", required=true, extra_attrs='min="' ~ (first_day or "") ~ '" max="' ~ (last_day or "") ~ '"') }}
+    {{ text_input("start_date", label="First day", type="date", value=first_day or "", required=true, min=first_day, max=last_day) }}
+    {{ text_input("end_date", label="Last day", type="date", value=last_day or "", required=true, min=first_day, max=last_day) }}
 </div>
 {% else %}
 {{ select("date", available_date_options, id="create-date", label="Date", placeholder="Select a date...", required=true, hx_attrs={"hx-get": page_urls.intervals, "hx-target": "#interval-field", "hx-swap": "innerHTML", "hx-trigger": "change", "hx-include": "closest form"}) }}

@@ -62,20 +62,14 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         capture_date: date | None = None,
         interval: int | None = None,
         status: str | None = None,
-        start_date: date | None = None,
-        end_date: date | None = None,
     ) -> int:
-        """Count captures matching filters, from the totals. Both range ends are inclusive."""
+        """Count captures matching filters, from the totals."""
         query = select(func.sum(CaptureTotal.captures))
 
         if camera:
             query = query.where(CaptureTotal.camera_id == camera)
         if capture_date:
             query = query.where(CaptureTotal.capture_date == capture_date)
-        if start_date:
-            query = query.where(CaptureTotal.capture_date >= start_date)
-        if end_date:
-            query = query.where(CaptureTotal.capture_date <= end_date)
         if interval:
             query = query.where(CaptureTotal.interval == interval)
         if status:
@@ -187,6 +181,55 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         )
         return [(row.camera_id, row.camera_safe_name, row.interval) for row in result]
 
+    async def get_image_days(
+        self, db: AsyncSession, *, camera_id: str | None
+    ) -> list[date]:
+        """The days a camera (None: any) has images of, newest first, from the totals."""
+        query = (
+            select(CaptureTotal.capture_date)
+            .distinct()
+            .where(*_has_images(camera_id))
+            .order_by(CaptureTotal.capture_date.desc())
+        )
+        # unbounded-reads: one row per day there are captures of (added 2026-12-26)
+        return list((await db.execute(query)).scalars())
+
+    async def get_image_intervals(
+        self,
+        db: AsyncSession,
+        *,
+        camera_id: str | None,
+        start_date: date | None,
+        end_date: date | None,
+    ) -> list[int]:
+        """The intervals a camera (None: any) has images at in a range of days, both included."""
+        query = (
+            select(CaptureTotal.interval)
+            .distinct()
+            .where(*_has_images(camera_id, start_date, end_date))
+            .order_by(CaptureTotal.interval)
+        )
+        # unbounded-reads: one row per interval the site captures at (added 2026-12-26)
+        return list((await db.execute(query)).scalars())
+
+    async def count_images(
+        self,
+        db: AsyncSession,
+        *,
+        camera_id: str,
+        start_date: date,
+        end_date: date,
+        interval: int,
+    ) -> int:
+        """How many images a camera has for a range of days, both included, from the totals."""
+        result = await db.execute(
+            select(func.sum(CaptureTotal.captures)).where(
+                *_has_images(camera_id, start_date, end_date),
+                CaptureTotal.interval == interval,
+            )
+        )
+        return result.scalar() or 0
+
     async def get_available_cameras(self, db: AsyncSession) -> list[str]:
         """Get list of camera_ids with captures."""
         # DISTINCT camera_id is one row per camera (8 on the larger site).
@@ -203,20 +246,14 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         *,
         camera: str | None = None,
         capture_date: date | None = None,
-        start_date: date | None = None,
-        end_date: date | None = None,
     ) -> list[int]:
-        """Get list of intervals used. Both range ends are inclusive."""
+        """Get list of intervals used."""
         query = select(CaptureTotal.interval).distinct()
 
         if camera:
             query = query.where(CaptureTotal.camera_id == camera)
         if capture_date:
             query = query.where(CaptureTotal.capture_date == capture_date)
-        if start_date:
-            query = query.where(CaptureTotal.capture_date >= start_date)
-        if end_date:
-            query = query.where(CaptureTotal.capture_date <= end_date)
 
         query = query.order_by(CaptureTotal.interval)
         result = await db.execute(query)
@@ -924,6 +961,23 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
                 <= func.datetime(literal(created_until, UtcDateTime())),
             ),
         )
+
+
+def _has_images(
+    camera_id: str | None, start_date: date | None = None, end_date: date | None = None
+) -> list[ColumnElement[bool]]:
+    """Match the totals of images, narrowed to what is given."""
+    matches: list[ColumnElement[bool]] = [
+        CaptureTotal.status == CaptureStatus.SUCCESS,
+        CaptureTotal.captures > 0,
+    ]
+    if camera_id:
+        matches.append(CaptureTotal.camera_id == camera_id)
+    if start_date:
+        matches.append(CaptureTotal.capture_date >= start_date)
+    if end_date:
+        matches.append(CaptureTotal.capture_date <= end_date)
+    return matches
 
 
 # Frames per statement: three bound values each stays far below SQLite's variable limit.

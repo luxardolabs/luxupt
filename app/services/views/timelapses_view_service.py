@@ -14,7 +14,6 @@ from app.clients.protect_client import ProtectClient
 from app.db.post_commit import after_commit
 from app.models.enum_model import (
     LIVE_JOB_STATUSES,
-    CaptureStatus,
     JobType,
     ScheduleSource,
 )
@@ -180,9 +179,7 @@ class TimelapsesViewService:
 
         A range starts out as all of the camera's days.
         """
-        available_dates = await self.capture_service.get_available_dates(
-            camera=camera_id
-        )
+        available_dates = await self.capture_service.get_image_days(camera_id=camera_id)
         first_day, last_day = (
             (str(available_dates[-1]), str(available_dates[0]))
             if by_range and available_dates
@@ -209,8 +206,8 @@ class TimelapsesViewService:
     ) -> dict[str, Any]:
         """The intervals the chosen days have, with the one chosen before kept, and the preview."""
         days = _chosen_days(date_str, start_date, end_date)
-        available_intervals = await self.capture_service.get_available_intervals(
-            camera=camera_id,
+        available_intervals = await self.capture_service.get_image_intervals(
+            camera_id=camera_id,
             start_date=days[0] if days else None,
             end_date=days[1] if days else None,
         )
@@ -264,12 +261,11 @@ class TimelapsesViewService:
         self, camera_id: str, days: tuple[date, date], interval: int
     ) -> int:
         """How many images a camera has for these days, both included."""
-        return await self.capture_service.count_by_filters(
-            camera=camera_id,
+        return await self.capture_service.count_images(
+            camera_id=camera_id,
             start_date=days[0],
             end_date=days[1],
             interval=interval,
-            status=CaptureStatus.SUCCESS,
         )
 
     async def get_job_context(self, job_id: str) -> dict[str, Any]:

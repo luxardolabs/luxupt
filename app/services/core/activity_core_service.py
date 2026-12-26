@@ -113,7 +113,7 @@ class ActivityCoreService:
         camera_safe_name: str,
         target_date: str,
         interval: int,
-        error_message: str,
+        error: str,
     ) -> Activity:
         """Log a failed timelapse creation."""
         return await activity_crud.log_timelapse_failed(
@@ -121,7 +121,7 @@ class ActivityCoreService:
             camera_safe_name=camera_safe_name,
             target_date=target_date,
             interval=interval,
-            error_message=error_message,
+            error=error,
         )
 
 

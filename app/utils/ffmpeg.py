@@ -104,21 +104,23 @@ async def concat_input_args(
                     escaped = path.replace("'", "'\\''")
                     f.write(f"file '{escaped}'\n")
 
-    await asyncio.to_thread(_write)
     several = len(lists) > 1
+    size = None
+    if several:
+        first = lists[0][1][0]
+        _, size, _ = await probe_video_metadata(first, frame_rate, PROBE_IMAGE_SECONDS)
+        if size is None:
+            raise ValueError(f"The image {first.name} could not be read")
+    await asyncio.to_thread(_write)
     args: list[str] = []
     for concat_file, _ in lists:
         # A graph rebuilt for an image of another size would start the join again
         args += ["-reinit_filter", "0"] if several else []
         args += ["-r", str(frame_rate), "-f", "concat", "-safe", "0"]
         args += ["-i", str(concat_file)]
-    if not several:
+    if size is None:
         return args
 
-    first = lists[0][1][0]
-    _, size, _ = await probe_video_metadata(first, frame_rate, PROBE_IMAGE_SECONDS)
-    if size is None:
-        raise ValueError(f"The image {first.name} could not be read")
     scaled = "".join(
         f"[{n}:v]scale={size.replace('x', ':')},setsar=1,format={pixel_format}[v{n}];"
         for n in range(len(lists))

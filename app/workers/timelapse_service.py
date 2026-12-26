@@ -169,6 +169,14 @@ class ProgressTracker:
             return f"{hours}h {minutes}m"
 
 
+def _has_content(path: Path) -> bool:
+    """Whether a file has any bytes. One deleted since it was listed has none."""
+    try:
+        return path.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
 def _partial(output_path: Path) -> Path:
     """Where a video or its thumbnail is made before it takes its final name."""
     return output_path.with_name(f"{output_path.stem}.partial{output_path.suffix}")
@@ -242,7 +250,7 @@ class TimelapseService:
             if timestamp > settled
         }
         usable = [
-            path for path in files if str(path) not in recent and path.stat().st_size
+            path for path in files if str(path) not in recent and _has_content(path)
         ]
         return usable, len(files) - len(usable)
 

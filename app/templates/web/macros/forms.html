@@ -5,8 +5,9 @@
 {% set input_base = "block w-full rounded-lg border border-surface-500 bg-surface-700 px-3 py-2 text-base sm:text-sm text-white placeholder-surface-400 transition-colors focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed" %}
 {% set label_base = "block text-sm font-medium text-white mb-1.5" %}
 
-{% macro text_input(name, label=none, value="", type="text", placeholder="", required=false, disabled=false, icon_name=none, autocomplete=none, error=none, help=none, suffix=none, align=none, width=none, extra_attrs="", bare=false) %}
-{# extra_attrs: raw passthrough for anything not a first-class param (autofocus, min/max, …).
+{% macro text_input(name, label=none, value="", type="text", placeholder="", required=false, disabled=false, icon_name=none, autocomplete=none, error=none, help=none, suffix=none, align=none, width=none, extra_attrs="", bare=false, min=none, max=none) %}
+{# min/max: the least and greatest value, e.g. of a date.
+   extra_attrs: raw passthrough for anything not a first-class param (autofocus, …).
    width: a Tailwind width (e.g. "w-20") for a COMPACT field that sits inline in a flex row
    beside other controls — the default block/full-width field would blow that row out.
    bare: the field sits INSIDE other chrome (a pill, a table cell) that already draws the
@@ -31,6 +32,8 @@
                {{ 'required' if required }}
                {{ 'disabled' if disabled }}
                {% if autocomplete %}autocomplete="{{ autocomplete }}"{% endif %}
+               {% if min is not none %}min="{{ min }}"{% endif %}
+               {% if max is not none %}max="{{ max }}"{% endif %}
                {{ extra_attrs|safe }}>
         {% if suffix %}
         {#- a unit label (fps, s, %) sitting inside the field -#}

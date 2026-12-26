@@ -172,16 +172,16 @@ class CRUDActivity(CRUDBase[Activity, ActivityCreate, ActivityUpdate]):
         camera_safe_name: str,
         target_date: str,
         interval: int,
-        error_message: str,
+        error: str,
     ) -> Activity:
         """Log timelapse creation failed."""
         return await self.log(
             db,
             activity_type=ActivityType.TIMELAPSE_FAILED,
-            message=f"Failed timelapse for {camera_safe_name}: {error_message}",
+            message=f"Failed timelapse for {camera_safe_name}: {error}",
             camera_safe_name=camera_safe_name,
             interval=interval,
-            details={"date": target_date, "error": error_message},
+            details={"date": target_date, "error": error},
         )
 
     async def get_summary(
