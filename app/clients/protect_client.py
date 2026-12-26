@@ -50,7 +50,12 @@ class ProtectAuthError(RuntimeError):
 
 
 class ProtectRequestError(RuntimeError):
-    pass
+    """Protect answered, but not with what was asked for. `status` is its answer, where one was the
+    trouble. The text quotes the answer, which can name the console: it is for the log."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -249,7 +254,8 @@ class ProtectClient:
         if resp.status_code >= 400:
             raise ProtectRequestError(
                 f"recording-snapshot failed for {camera_id} at {ts.isoformat()}: "
-                f"HTTP {resp.status_code} - {resp.text[:200]}"
+                f"HTTP {resp.status_code} - {resp.text[:200]}",
+                resp.status_code,
             )
         if not resp.headers.get("content-type", "").startswith("image/"):
             raise ProtectRequestError(

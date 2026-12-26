@@ -218,6 +218,7 @@ HOST = "nvr-console.invalid"
         (httpx.InvalidURL(f"bad {HOST}"), "InvalidURL"),
         (OSError(28, "No space left on device", f"/mnt/{HOST}/a.jpg"), "No space left"),
         (ProtectAuthError("login failed: HTTP 429", 429), "HTTP 429"),
+        (ProtectRequestError(f"HTTP 502 - no route to {HOST}", 502), "HTTP 502"),
     ],
     ids=lambda value: type(value).__name__ if isinstance(value, Exception) else "",
 )

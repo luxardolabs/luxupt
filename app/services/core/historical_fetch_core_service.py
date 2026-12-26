@@ -165,6 +165,9 @@ def _why_no_frame(error: Exception) -> str:
             return "Protect did not answer in time"
         case httpx.HTTPError() | httpx.InvalidURL():
             return f"The connection to Protect failed ({type(error).__name__})"
+        case ProtectRequestError():
+            answer = f" (HTTP {error.status})" if error.status else ""
+            return f"Protect did not give the image{answer}"
         case OSError():
             return f"The image could not be saved: {error.strerror or type(error).__name__}"
         case _:
@@ -322,15 +325,19 @@ class HistoricalFetchCoreService:
                         file_size = len(jpg)
                     except ProtectRequestError as e:
                         status = CaptureStatus.FAILED
-                        err_str = str(e)
                         # Protect returns HTTP 404 "Recording not found" for timestamps that
                         # fall in a gap (camera offline, not recording, etc). That's not an
                         # error per se — track separately so the UI can be honest about it.
-                        if "404" in err_str and "Recording not found" in err_str:
+                        if "404" in str(e) and "Recording not found" in str(e):
                             failure_kind = "no_recording"
+                            error_msg = "Recording not found"
                         else:
                             failure_kind = "error"
-                        error_msg = err_str[:500]
+                            error_msg = _why_no_frame(e)
+                            logger.warning(
+                                "Protect gave no past image",
+                                extra={"camera": camera.name, "answer": str(e)},
+                            )
                     except Exception as e:
                         logger.warning(
                             "Historical snapshot failed; recording a failed capture",
