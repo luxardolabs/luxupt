@@ -61,7 +61,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def get_active(self, db: AsyncSession) -> list[Camera]:
         """Get all active cameras."""
-        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
+        # unbounded-reads: the cameras this install has ever captured: a handful (added 2026-12-26)
         result = await db.execute(
             select(Camera).where(Camera.is_active.is_(True)).order_by(Camera.name)
         )
@@ -82,7 +82,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def get_inactive(self, db: AsyncSession) -> list[Camera]:
         """Get all inactive (disabled) cameras."""
-        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
+        # unbounded-reads: the cameras this install has ever captured: a handful (added 2026-12-26)
         result = await db.execute(
             select(Camera).where(Camera.is_active.is_(False)).order_by(Camera.name)
         )
@@ -90,7 +90,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def get_connected(self, db: AsyncSession) -> list[Camera]:
         """Get all connected cameras."""
-        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
+        # unbounded-reads: the cameras this install has ever captured: a handful (added 2026-12-26)
         result = await db.execute(
             select(Camera)
             .where(Camera.is_active.is_(True), Camera.is_connected == True)  # noqa: E712
@@ -119,14 +119,14 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
 
     async def list_camera_ids(self, db: AsyncSession) -> list[str]:
         """The Protect id of every stored camera."""
-        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
+        # unbounded-reads: the cameras this install has ever captured: a handful (added 2026-12-26)
         return list((await db.scalars(select(Camera.camera_id))).all())
 
     async def list_solar_names(self, db: AsyncSession) -> list[str]:
         """The names of the cameras captured from sunrise to sunset."""
         return list(
             (
-                # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
+                # unbounded-reads: the cameras this install has ever captured: a handful (added 2026-12-26)
                 await db.scalars(
                     select(Camera.name)
                     .where(Camera.capture_times == CaptureTimesKind.SOLAR)
@@ -424,7 +424,7 @@ class CRUDCamera(CRUDBase[Camera, CameraCreate, CameraUpdate]):
         - enabled_intervals is None (use all intervals), OR
         - the interval is in the enabled_intervals list
         """
-        # unbounded-reads: the cameras of one Protect console (added 2026-12-26)
+        # unbounded-reads: the cameras this install has ever captured: a handful (added 2026-12-26)
         result = await db.execute(
             select(Camera).where(Camera.is_active.is_(True)).order_by(Camera.name)
         )

@@ -58,7 +58,7 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
 
     async def get_running(self, db: AsyncSession) -> list[Job]:
         """Get all running jobs."""
-        # unbounded-reads: the jobs being made now, held to the concurrent-jobs setting (added 2026-12-26)
+        # unbounded-reads: the jobs marked running, held to the concurrent-jobs setting (added 2026-12-26)
         result = await db.execute(
             select(Job)
             .where(Job.status == JobStatus.RUNNING)
