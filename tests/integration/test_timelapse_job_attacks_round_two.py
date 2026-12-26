@@ -1,4 +1,4 @@
-"""Round two of the attack on timelapse jobs: ways a video of deleted images can still be lost."""
+"""Ways a video whose images are gone could be lost, and what stops each."""
 
 import asyncio
 import os

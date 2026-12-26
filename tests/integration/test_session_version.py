@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from fastapi import Request
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, update
 from sqlalchemy.exc import OperationalError
@@ -17,12 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.crud.admin_bootstrap_crud import set_password
 from app.crud.user_crud import user_crud
-from app.db.database import engine
+from app.db.database import engine, get_db_context
 from app.models.user_model import User, new_session_version
+from app.services.core.user_core_service import UserCoreService
+from app.services.views.users_view_service import UsersViewService
 from app.utils.password_hash import hash_password, verify_password
 from app.web.auth import COOKIE_NAME
 from app.web.main import app
-from tests.user_form import user_fingerprint
 
 OLD_PASSWORD = "an-old-long-enough-password"
 NEW_PASSWORD = "a-long-enough-new-password"
@@ -133,23 +135,13 @@ async def test_an_admin_set_password_and_its_session_end_are_stored_together(
         )
         await session.commit()
 
-    transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="https://test") as admin:
-        signed_in = await admin.post(
-            "/login", data={"username": "admin", "password": OLD_PASSWORD}
+    version_write_refused()
+    async with get_db_context() as session:  # commits, as the request's own does
+        view = UsersViewService(
+            UserCoreService(session), Request({"type": "http", "app": app})
         )
-        assert signed_in.status_code in (302, 303)
-        version_write_refused()
-        await admin.post(
-            f"/system/users/{target.id}",
-            data={
-                "user_fingerprint": user_fingerprint(target),
-                "username": "target",
-                "password": NEW_PASSWORD,
-                "confirm_password": NEW_PASSWORD,
-                "current_password": OLD_PASSWORD,
-            },
-        )
+        answer, _ = await view.update_user(target.id, "target", NEW_PASSWORD, False)
+    assert answer == 500
 
     async with durable_db() as session:
         stored = await user_crud.get_by_username(session, "target")

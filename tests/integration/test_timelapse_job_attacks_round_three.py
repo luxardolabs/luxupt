@@ -1,4 +1,4 @@
-"""Round three of the attack on timelapse jobs."""
+"""What a timelapse job must survive: full disks, kills, damaged images and late answers."""
 
 import asyncio
 import errno
