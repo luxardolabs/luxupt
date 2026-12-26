@@ -330,6 +330,7 @@ OWN_TRANSACTION = {
     "cameras.save_fetch_settings",
     "cameras.test_protect_connection",
     "cameras.detect_camera_capabilities",
+    "system.start_backup",
 }
 
 
