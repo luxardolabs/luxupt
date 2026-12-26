@@ -51,6 +51,11 @@ slowapi = "^0.1.10"  # the fleet's sanctioned request limiter (FLEET-RATE-LIMIT-
 # rather than relied on through fastapi (DEP003).
 pydantic = "^2.13"
 pydantic-settings = "^2.15"
+# Imported directly by the web layer, so declared rather than relied on through fastapi or slowapi.
+starlette = "^1.3"
+anyio = "^4.14"
+annotated-types = ">=0.8,<1.0"
+limits = "^5.8"
 astral = "^3.2"  # sunrise and sunset (app/utils/capture_times.py)
 
 [tool.poetry.group.dev.dependencies]
@@ -58,6 +63,7 @@ pytest = "^9.0.2"
 pytest-asyncio = "^1.3.0"
 pytest-xdist = "^3.8"
 coverage = "^7.10"
+deptry = "^0.25"  # `make deps`: every import is a declared direct dependency
 # Test tooling only. ruff / mypy / formatting run mount-only from the pinned luxlint image
 # (make lint / make mypy / make format); a repo copy would pin a version the gate never runs
 # (repo.guard_owned_tools_undeclared).
@@ -108,3 +114,60 @@ exclude_lines = [
     "class .*\\bProtocol\\):",
     "@(abc\\.)?abstractmethod",
 ]
+
+# ============================================================================
+# luxaudit — THE canonical fleet dependency-declaration policy. Byte-identical
+# everywhere. Emitted by `luxaudit --emit-config deptry`, and UNLIKE the gitleaks config this block
+# IS committed — into the repo's own pyproject.toml, which is the only place deptry reads it. It
+# carries first-party roots and a list of codes, never a denylist. Re-emit after a pin bump rather
+# than hand-editing, so the policy cannot drift.
+# ============================================================================
+# luxaudit's own scan answers "is anything I depend on vulnerable?". This config
+# answers the three questions beside it, which nothing in the fleet guarded:
+#
+#   DEP001  imported but MISSING from the manifest entirely.
+#   DEP002  DECLARED but never imported — supply surface and audit noise for nothing.
+#   DEP003  imported but only present TRANSITIVELY. The dangerous one: it works until
+#           the provider drops an extra or tightens a pin, and then it is a boot-time
+#           ModuleNotFoundError with nothing in pyproject.toml to explain it.
+#   DEP004  a dev dependency imported by shipping code.
+#
+# WHY THIS RUNS IN THE REPO, NOT IN THE GUARD IMAGE
+# ------------------------------------------------------------------------------
+# Every other luxaudit leg is mount-only. This one cannot be, and the reason is
+# measured rather than assumed: resolving an import to the distribution that
+# provides it needs the repo's INSTALLED metadata, because import name != package
+# name constantly (dotenv->python-dotenv, bs4->beautifulsoup4, jwt->pyjwt,
+# PIL->pillow, square->squareup, dateutil->python-dateutil, argon2->argon2-cffi).
+# A lockfile cannot substitute: it records distribution names and versions, never
+# the top-level modules each one provides.
+#
+# Run mount-only against a real fleet repo, deptry reported SIX findings on a
+# three-dependency synthetic project and every one was wrong, in both directions
+# at once — `dotenv` "imported but missing" AND `python-dotenv` "declared but not
+# used", the same package twice. With the dependencies installed: clean. So this is
+# an IN-REPO TAIL, the same shape and the same reason as luxlint's mypy leg.
+# ============================================================================
+
+# This block goes in the REPO's pyproject.toml — it is the only place deptry reads it (its
+# --config flag points at a pyproject and it takes the dependency spec from the same file, so a
+# side-car config cannot work). Committing it is fine: unlike the gitleaks config it holds no
+# denylist, only your first-party roots and a list of codes. Re-emit after a pin bump rather than
+# hand-editing, so the policy cannot drift.
+[tool.deptry]
+# The repo's own package(s) — emitted from [source].paths. A first-party module must never be
+# resolved against the dependency list.
+known_first_party = ["app", "scripts", "luxarch_test_db"]
+
+# Never scanned: code the fleet's guards emit into every repo. It is not the repo's shipped code, the
+# repo may not edit it, and its emitter keeps it current. Each pattern is anchored at the repo root
+# and matches nothing that merely shares a prefix (deptry matches from the start of the path), so a
+# directory of the same name inside the app is still scanned.
+#   .claude/          the agent harness; its hooks import their sibling helpers (_cmdtext, _ledger, …)
+#   luxarch_test_db/  luxarch's test-db pytest plugin, loaded by the test run (it imports pytest): its
+#                     four emitted files only, and the emitter refuses one without its asset marker
+# There is no per-repo path exclusion: a carve-out is a reasoned .luxaudit.toml [[deptry.ignore]] row.
+extend_exclude = ["^\\.claude(/|$)", "^luxarch_test_db/(__init__|identity|bound)\\.py$", "^luxarch_test_db/children/sitecustomize\\.py$"]
+
+# Extend per repo via .luxaudit.toml [deptry] — not here. This list is fleet-wide.
+ignore = []

@@ -2576,6 +2576,16 @@ LUXAUDIT_IMAGE   ?= $(LUXARCH_REGISTRY)/luxardolabs/luxaudit:$(LUXAUDIT_VERSION)
 audit: ## Scan pinned deps against the live vulnerability feed (luxaudit)
 	$(GUARD_RUN) $(LUXAUDIT_IMAGE)
 
+# Every import is a declared direct dependency, and every declared one is imported (luxaudit --doc
+# DEPENDENCY-DECLARATION). It runs with the lock's packages installed, in the image db-verify also
+# builds: an import's name is matched to its package from what is installed. The policy is the
+# emitted [tool.deptry] block in pyproject.toml, which `make audit` checks.
+.PHONY: deps
+deps: ## Declared dependencies match the imports (deptry, in the lock's own image)
+	@docker build -q -f Dockerfile.test -t $(TEST_DEPS_IMAGE) . >/dev/null
+	@docker run --rm --network none --memory=1g --memory-swap=1g -v "$(CURDIR)":/w:ro -w /w \
+	  --env PYTHONDONTWRITEBYTECODE=1 $(TEST_DEPS_IMAGE) deptry .
+
 # luxarch:guard-version-check asset v2 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-version-check`.
 # FATAL currency check, the first step of `make check`: fails when any guard pin is behind the
 # guard's published latest, so no agent works off a stale guard. `make guard-upgrade` clears it.
