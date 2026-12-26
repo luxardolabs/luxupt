@@ -699,7 +699,7 @@ Configure automatic database backups. Backups use SQLite's native hot-backup API
 
 Backups are stored as `output/backups/timelapse_YYYYMMDD_HHMMSS.db`. Old backups beyond the retention count are automatically pruned. A changed setting counts within a minute. Turning backups off keeps the interval and the directory for the next time.
 
-**Back Up Now**, at the top of the same panel, makes one backup right away, whether or not the schedule is on. The panel shows that it is running, then the file's name and size, or what went wrong. You can close the panel: the backup carries on. Only one backup runs at a time, so pressing the button while one is running, a scheduled one included, shows that one. With the schedule on, a backup made this way counts towards **Retention** like any other. With it off, nothing is pruned.
+**Back Up Now**, at the top of the same panel, makes one backup right away, whether or not the schedule is on. The panel shows that it is running, then the file's name and size, or what went wrong. You can close the panel: the backup carries on. Only one backup runs at a time, so pressing the button while one is running, a scheduled one included, shows that one. With the schedule on, a backup made this way counts towards **Retention** like any other. With it off, nothing is pruned. Pruning only ever deletes files named like a backup, so a copy you renamed stays.
 
 #### Activity Feed
 

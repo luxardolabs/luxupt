@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -14,8 +15,9 @@ from app.schemas.backup_run_schema import BackupRunRead
 
 logger = logging.getLogger(__name__)
 
-# The copy while it is being written. Pruning and restoring look for `timelapse_*.db`.
+# The copy while it is being written, and what it is called once it is complete.
 PARTIAL_NAME = "timelapse.partial"
+_BACKUP_NAME = re.compile(r"timelapse_\d{8}_\d{6}\.db")
 
 _OUTSIDE = (
     "The backup folder is outside the output folder, so nothing was written. "
@@ -123,7 +125,7 @@ class BackupCoreService:
                     "size_mb": round(size / 1024 / 1024, 2),
                 },
             )
-            await self._prune_to_setting(settings.backup_dir)
+            await self._prune_to_setting(backup_file)
         except Exception as e:
             logger.exception(
                 "Database backup failed", extra={"error_type": type(e).__name__}
@@ -169,19 +171,22 @@ class BackupCoreService:
         ):
             source.backup(dest)
 
-    def _prune_backups_sync(self, backup_dir: str, retention: int) -> None:
-        """Synchronous prune logic — runs in thread pool."""
-        backup_path = _inside_output_dir(backup_dir)
-        if backup_path is None or not backup_path.exists():
-            return
+    def _prune_backups_sync(self, made: Path, retention: int) -> None:
+        """Keep `made` and the newest of the others, by the time in their names: `retention` in all.
 
-        backups = sorted(
-            backup_path.glob("timelapse_*.db"),
-            key=lambda p: p.stat().st_mtime,
+        `made` stays whatever the names say: after the clock was set back, older ones look newer.
+        A file with any other name is not a backup of ours, and stays.
+        """
+        others = sorted(
+            (
+                p
+                for p in made.parent.iterdir()
+                if p != made and _BACKUP_NAME.fullmatch(p.name)
+            ),
             reverse=True,
         )
 
-        for backup_file in backups[retention:]:
+        for backup_file in others[max(retention - 1, 0) :]:
             try:
                 backup_file.unlink()
                 logger.info("Deleted old backup", extra={"path": str(backup_file)})
@@ -192,8 +197,8 @@ class BackupCoreService:
                     exc_info=True,
                 )
 
-    async def _prune_to_setting(self, backup_dir: str) -> None:
-        """Delete the backups beyond the number to keep, as it is stored now.
+    async def _prune_to_setting(self, made: Path) -> None:
+        """Delete the backups beside `made` beyond the number to keep, as it is stored now.
 
         A backup takes a while, and a save meanwhile that keeps more must not lose the older ones.
         With the schedule off nothing is deleted. The new backup is good either way, so a failure
@@ -203,15 +208,13 @@ class BackupCoreService:
             async with get_db_context(read_only=True) as session:
                 settings = await backup_settings_crud.get_settings(session)
             if settings.enabled:
-                await self._prune_backups(backup_dir, settings.retention)
+                await asyncio.to_thread(
+                    self._prune_backups_sync, made, settings.retention
+                )
         except Exception as e:
             logger.exception(
                 "Could not delete old backups", extra={"error_type": type(e).__name__}
             )
-
-    async def _prune_backups(self, backup_dir: str, retention: int) -> None:
-        """Delete old backups beyond retention limit."""
-        await asyncio.to_thread(self._prune_backups_sync, backup_dir, retention)
 
     def start_backup(self) -> BackupRunRead:
         """Start a backup, unless one is already running, and return at once."""

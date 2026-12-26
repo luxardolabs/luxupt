@@ -281,3 +281,33 @@ async def test_an_old_result_is_not_shown_when_the_panel_opens(
     assert panel.status_code == 200
     assert "Backup saved" not in panel.text
     assert START in panel.text
+
+
+async def test_the_backup_just_made_stays_after_the_clock_was_set_back(
+    durable_db: async_sessionmaker[AsyncSession], output: Path
+) -> None:
+    await _keep(durable_db, 2)
+    folder = output / "backups"
+    folder.mkdir()
+    for year in (2097, 2098, 2099):
+        (folder / f"timelapse_{year}0101_000000.db").touch()
+
+    made = await BackupCoreService().backup_now()
+
+    assert made is not None
+    assert _names(folder) == [made.name, "timelapse_20990101_000000.db"]
+
+
+async def test_a_copy_with_another_name_is_not_pruned(
+    durable_db: async_sessionmaker[AsyncSession], output: Path
+) -> None:
+    await _keep(durable_db, 1)
+    folder = output / "backups"
+    folder.mkdir()
+    for name in ("timelapse_before_upgrade.db", "timelapse_20200101_000000.db"):
+        (folder / name).touch()
+
+    made = await BackupCoreService().backup_now()
+
+    assert made is not None
+    assert _names(folder) == [made.name, "timelapse_before_upgrade.db"]
