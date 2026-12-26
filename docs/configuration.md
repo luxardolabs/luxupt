@@ -512,7 +512,7 @@ docker exec luxupt python -m app.main create
 # Run image capture only (no scheduler)
 docker exec luxupt python -m app.main fetch
 
-# Run video creation only (no capture)
+# Run video creation only (no capture). It waits while the web app runs, which makes them itself
 docker exec luxupt python -m app.main timelapse
 
 # Remove captures and activity log entries from before a date (see Removing Old History)
