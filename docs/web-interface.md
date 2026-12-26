@@ -514,6 +514,12 @@ Jobs are organized by status:
 - Failed jobs display error message
 - Successful jobs show file size and duration
 
+**Cancelling and removing:**
+
+- The trash button on an active or pending job cancels it. Click once to arm it (it turns red), and again within 3 seconds to confirm.
+- A cancelled job keeps its source images and any video the day already had. Cancelling a job that has just finished changes nothing.
+- On a finished job the same button removes it from the list. Its video stays in the Browser tab.
+
 ### Job States
 
 | State           | Description                                                   |
@@ -528,6 +534,7 @@ Jobs are organized by status:
 - Not enough images (need at least 2 images to create video)
 - Disk full
 - FFmpeg timeout (increase timeout in Scheduler settings)
+- Images were deleted while the video was being made, for example by another job for the same day with **Keep Source Images** off. The images that are left are kept
 - Images corrupted or unreadable
 
 ______________________________________________________________________
