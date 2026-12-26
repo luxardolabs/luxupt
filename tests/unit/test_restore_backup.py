@@ -2,7 +2,9 @@
 
 import fcntl
 import shutil
+import signal
 import sqlite3
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -39,6 +41,14 @@ def _database(path: Path, mark: str, revision: str = HEAD) -> Path:
 def _read(path: Path, sql: str = "SELECT mark FROM marks") -> list[tuple[str, ...]]:
     with closing(sqlite3.connect(path)) as db:
         return db.execute(sql).fetchall()
+
+
+@pytest.fixture(autouse=True)
+def ctrl_c() -> Iterator[None]:
+    """A restore leaves Ctrl-C ignored for its caller to put back."""
+    before = signal.getsignal(signal.SIGINT)
+    yield
+    signal.signal(signal.SIGINT, before)
 
 
 @pytest.fixture
@@ -78,7 +88,8 @@ def test_a_second_restore_keeps_the_first_database_and_either_undoes(
     assert _read(live) == [("live",)]
 
 
-def test_what_a_killed_luxupt_left_in_the_log_is_kept_with_it(live: Path) -> None:
+def _killed(live: Path) -> Path:
+    """The database as a kill leaves it: its last commit is only in the log."""
     writer = sqlite3.connect(live)
     writer.execute("UPDATE marks SET mark = 'only in the log'")
     writer.commit()
@@ -87,13 +98,43 @@ def test_what_a_killed_luxupt_left_in_the_log_is_kept_with_it(live: Path) -> Non
     for name in ("timelapse.db", "timelapse.db-wal"):
         shutil.copy(live.with_name(name), folder / name)
     writer.close()
+    return folder / "timelapse.db"
 
-    killed = folder / "timelapse.db"
+
+def test_what_a_killed_luxupt_left_in_the_log_is_kept_with_it(live: Path) -> None:
+    killed = _killed(live)
     kept = _restore(_database(live.parent / "backups" / "b.db", "backup"), killed)
 
     assert kept
     assert _read(killed) == [("backup",)]
     assert _read(kept) == [("only in the log",)]
+
+
+def test_a_log_whose_database_was_moved_is_not_read_into_the_backup(live: Path) -> None:
+    killed = _killed(live)
+    killed.rename(killed.with_name("timelapse.db.bad"))
+
+    kept = _restore(_database(live.parent / "backups" / "b.db", "backup"), killed)
+
+    assert kept is None
+    assert _read(killed) == [("backup",)]
+
+
+def test_a_last_move_that_fails_puts_the_database_back(
+    live: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    move = Path.rename
+
+    def fail_on_the_copy(path: Path, target: Path) -> Path:
+        if path.name == "timelapse.db.restoring":
+            raise OSError(5, "Input/output error")
+        return move(path, target)
+
+    monkeypatch.setattr(Path, "rename", fail_on_the_copy)
+    with pytest.raises(RestoreRefusedError, match="Input/output error"):
+        _restore(_database(live.parent / "backups" / "b.db", "backup"), live)
+    assert _read(live) == [("live",)]
+    assert _left(live) == {"timelapse.db"}
 
 
 def test_live_jobs_of_the_backup_are_ended(live: Path) -> None:
@@ -205,3 +246,27 @@ async def test_the_command_restores_and_names_the_kept_file(
     await cli_main.main()
     assert "timelapse_replaced_" in capsys.readouterr().out
     assert _read(live) == [("backup",)]
+
+
+async def test_ctrl_c_before_the_files_move_restores_nothing_and_says_so(
+    live: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backup = _database(live.parent / "backups" / "b.db", "backup")
+
+    def pressed(_database: Path, _copy: Path) -> None:
+        signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr(shutil, "copymode", pressed)
+    monkeypatch.setattr(cli, "DATABASE_PATH", live)
+    monkeypatch.setattr(
+        cli.sys, "argv", ["app.main", "restore", "--backup", str(backup)]
+    )
+    monkeypatch.setattr(cli_main, "configure_logging", lambda **_kw: None)
+    before = signal.getsignal(signal.SIGINT)
+    with pytest.raises(SystemExit) as exited:
+        await cli_main.main()
+    assert exited.value.code == 130
+    assert "Nothing was restored" in capsys.readouterr().err
+    assert _read(live) == [("live",)]
+    assert _left(live) == {"timelapse.db"}
+    assert signal.getsignal(signal.SIGINT) is before

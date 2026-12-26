@@ -7,6 +7,7 @@ leaves the database as it was. The database it replaces is kept.
 import fcntl
 import logging
 import shutil
+import signal
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -85,19 +86,22 @@ def _files_of(database: Path) -> list[Path]:
 
 
 def _fold_in_the_log(database: Path) -> None:
-    """Have the whole database in its one file. A damaged one is kept as it is, log and all."""
+    """Have the whole database in its one file. A damaged one is kept with its log."""
     try:
         with closing(sqlite3.connect(database)) as live:
             live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     except sqlite3.DatabaseError as e:
         logger.warning(
-            "The present database is damaged; it is kept as it is",
+            "The present database is damaged; it is kept all the same",
             extra={"error_type": type(e).__name__},
         )
 
 
 def restore_database(backup: Path, database: Path, lock_path: Path) -> Path | None:
-    """Replace `database` with a copy of `backup`. Returns where the replaced one is kept."""
+    """Replace `database` with a copy of `backup`. Returns where the replaced one is kept.
+
+    Ctrl-C is ignored once the files are being moved; the caller puts its own handler back.
+    """
     if not backup.is_file():
         raise RestoreRefusedError(f"There is no file {backup}")
     if database.exists() and backup.samefile(database):
@@ -113,6 +117,29 @@ def restore_database(backup: Path, database: Path, lock_path: Path) -> Path | No
         ) from e
 
 
+def _swap(copy_path: Path, database: Path) -> Path | None:
+    """Move the database and all SQLite keeps beside it away, and the copy into its place.
+
+    A log is moved also when its database is gone: SQLite would read it into the copy. When a
+    move fails, those before it are undone.
+    """
+    kept = database.with_name(
+        f"timelapse_replaced_{datetime.now(UTC):%Y%m%d_%H%M%S_%f}.db"
+    )
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for old, new in zip(_files_of(database), _files_of(kept), strict=True):
+            if old.exists():
+                old.rename(new)
+                moved.append((old, new))
+        copy_path.rename(database)
+    except OSError:
+        for old, new in reversed(moved):
+            new.rename(old)
+        raise
+    return kept if kept.exists() else None
+
+
 def _replace(database: Path, backup: Path) -> Path | None:
     copy_path = database.with_name(COPY_NAME)
     try:
@@ -126,18 +153,13 @@ def _replace(database: Path, backup: Path) -> Path | None:
             source.backup(copy)
             copy.execute("PRAGMA journal_mode = DELETE")
             _end_live_jobs(copy)
-        kept = None
         if database.exists():
             shutil.copymode(database, copy_path)
             _fold_in_the_log(database)
-            kept = database.with_name(
-                f"timelapse_replaced_{datetime.now(UTC):%Y%m%d_%H%M%S_%f}.db"
-            )
-            for old, new in zip(_files_of(database), _files_of(kept), strict=True):
-                if old.exists():
-                    old.rename(new)
-        copy_path.replace(database)
+        # From here the restore is finished, whatever is pressed: stopped halfway, it would leave
+        # no database, and stopped just after, it would be said not to have happened
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        return _swap(copy_path, database)
     finally:
         for path in _files_of(copy_path):
             path.unlink(missing_ok=True)
-    return kept

@@ -8,6 +8,8 @@ import logging
 import signal
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -284,6 +286,23 @@ async def _run_prune(argv: list[str]) -> None:
         sys.exit(1)
 
 
+@contextmanager
+def _ctrl_c_ends_it(outcome: str) -> Iterator[None]:
+    """Have Ctrl-C end the command where it is, say `outcome` and exit 130.
+
+    asyncio's own handler only cancels the task, which code that awaits nothing never sees: it
+    would go on to its end, and the command exit 0.
+    """
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    except KeyboardInterrupt:
+        sys.stderr.write(f"\n{outcome}\n")
+        sys.exit(130)
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
 def _restore(argv: list[str]) -> None:
     """Put a backup in the database's place. A wrong flag exits 2, a refusal 1."""
     flags = argv if len(argv) != 1 else argv[0].split("=", 1)
@@ -291,9 +310,10 @@ def _restore(argv: list[str]) -> None:
         sys.stderr.write("Usage: restore --backup output/backups/timelapse_….db\n")
         sys.exit(2)
     try:
-        kept = restore_database(
-            Path(flags[1]), DATABASE_PATH, DATABASE_PATH.with_name(LOCK_FILE)
-        )
+        with _ctrl_c_ends_it("Nothing was restored"):
+            kept = restore_database(
+                Path(flags[1]), DATABASE_PATH, DATABASE_PATH.with_name(LOCK_FILE)
+            )
     except RestoreRefusedError as e:
         sys.stderr.write(f"Nothing was restored: {e}\n")
         sys.exit(1)
@@ -327,18 +347,11 @@ def _parse_kv_args(argv: list[str]) -> dict[str, str]:
 def _read_password() -> str:
     """The Protect password, typed unseen, or the first line of what is piped in.
 
-    An argument would stay in the shell's history and show in the machine's process list. Ctrl-C
-    ends the command at once: asyncio's own handler would wait for Enter.
+    An argument would stay in the shell's history and show in the machine's process list.
     """
     if sys.stdin.isatty():
-        before = signal.signal(signal.SIGINT, signal.default_int_handler)
-        try:
+        with _ctrl_c_ends_it("Nothing was stored"):
             return getpass.getpass("Protect password: ")
-        except KeyboardInterrupt:
-            sys.stderr.write("\nNothing was stored\n")
-            sys.exit(130)
-        finally:
-            signal.signal(signal.SIGINT, before)
     sys.stderr.write("Reading the Protect password from standard input\n")
     return sys.stdin.readline().rstrip("\r\n")
 

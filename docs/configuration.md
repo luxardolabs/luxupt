@@ -614,6 +614,7 @@ The backup is checked and copied before anything is replaced, so when it is dama
 Everything the database holds is then as it was when the backup was made:
 
 - Images and videos made since stay on the disk, but LuxUPT does not list them. What was deleted since is listed and does not open.
+- The nights since the backup are made again where their images are still there, beside the videos you have. If **Keep Source Images** was off in the backup, those images are then deleted as after any night.
 - A timelapse that was waiting or being made at the time shows as failed.
 - Users, passwords and API keys are the old ones too. A user you deleted or a key you revoked since is back, so remove it again.
 - A sign-in that was ended since then works again until it expires, 7 days after it was made. Changing that user's password ends it.
