@@ -41,7 +41,6 @@ pyjwt = "^2.15.0"  # replaces unmaintained python-jose (dropped cryptography-PKC
 # day the provider drops it (luxaudit --doc DEPENDENCY-DECLARATION, DEP003). passlib is gone:
 # unmaintained since 2020, and its argon2 handler reads an argon2-cffi attribute being removed.
 argon2-cffi = "^25.1.0"
-aiofiles = "^25.1.0"
 pillow = "^13.0.0"
 sqlalchemy = {version = "^2.1", extras = ["asyncio"]}  # fleet floor: --playbook sqlalchemy-2-1
 aiosqlite = "^0.22.1"
@@ -170,4 +169,10 @@ known_first_party = ["app", "scripts", "luxarch_test_db"]
 extend_exclude = ["^\\.claude(/|$)", "^luxarch_test_db/(__init__|identity|bound)\\.py$", "^luxarch_test_db/children/sitecustomize\\.py$"]
 
 # Extend per repo via .luxaudit.toml [deptry] — not here. This list is fleet-wide.
+# Per-repo carve-outs from .luxaudit.toml [deptry].ignore:
+#   DEP002/python-multipart: FastAPI imports it to read every submitted form (fastapi/dependencies/utils.py)
+#   DEP002/aiosqlite: SQLAlchemy loads it from the database address, sqlite+aiosqlite (app/db/database.py)
 ignore = []
+
+[tool.deptry.per_rule_ignores]
+"DEP002" = ["aiosqlite", "python-multipart"]

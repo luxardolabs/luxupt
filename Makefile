@@ -2764,7 +2764,7 @@ status: ## Regenerate committed guard-status files (.lux*-status.json) — commi
 	echo "wrote .lux*-status.json at $$SHA — commit them"
 
 # The legs, in the fleet order this repo had (pin drift and honest run first, as prerequisites).
-CHECK_LEGS := lint mypy test db-verify api-contract arch audit gitleaks
+CHECK_LEGS := lint mypy test db-verify api-contract arch audit deps gitleaks
 
 .PHONY: check
 # luxarch:check-gate asset v16 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.

@@ -5,3 +5,14 @@
 # No deferrals: the ecdsa (LUXUPT-66) and cryptography-PKCS7 (CVE-2026-69247) findings
 # were both transitive via the unmaintained python-jose. Replacing it with PyJWT
 # (HS256 uses stdlib hmac) dropped both dependencies at the root — audit is clean.
+
+# Declared, needed and never imported by the app's own code (`make deps`). Owner ruling 2026-12-26.
+[[deptry.ignore]]
+code = "DEP002"
+package = "python-multipart"
+reason = "FastAPI imports it to read every submitted form (fastapi/dependencies/utils.py)"
+
+[[deptry.ignore]]
+code = "DEP002"
+package = "aiosqlite"
+reason = "SQLAlchemy loads it from the database address, sqlite+aiosqlite (app/db/database.py)"
