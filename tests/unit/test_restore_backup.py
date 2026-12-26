@@ -10,7 +10,6 @@ import pytest
 
 import app.cli.commands as cli
 import app.main as cli_main
-from app.db import restore
 from app.db.restore import RestoreRefusedError, restore_database
 
 # The files here are the test's own, opened as a restore opens them
@@ -150,15 +149,14 @@ def test_an_unusable_backup_changes_nothing(live: Path, make: object) -> None:
     assert _left(live) == {"timelapse.db"}
 
 
-def test_a_full_disk_changes_nothing(
-    live: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def full(_copy: sqlite3.Connection) -> None:
-        raise sqlite3.OperationalError("database or disk is full")
-
-    monkeypatch.setattr(restore, "_end_live_jobs", full)
-    with pytest.raises(RestoreRefusedError, match="disk is full"):
-        _restore(_database(live.parent / "backups" / "b.db", "backup"), live)
+def test_a_copy_that_fails_halfway_changes_nothing(live: Path) -> None:
+    """Any error of SQLite's while the copy is made ready, a full disk's among them."""
+    backup = _database(live.parent / "backups" / "b.db", "backup")
+    with closing(sqlite3.connect(backup)) as db:
+        db.execute("ALTER TABLE jobs DROP COLUMN pid")
+        db.commit()
+    with pytest.raises(RestoreRefusedError, match="could not be copied"):
+        _restore(backup, live)
     assert _read(live) == [("live",)]
     assert _left(live) == {"timelapse.db"}
 
