@@ -7,6 +7,7 @@ files. Runs in a worker thread — never inline on the request path.
 """
 
 import logging
+import math
 import os
 from collections import defaultdict
 from datetime import date
@@ -33,21 +34,38 @@ def delete_capture_files(file_info: list[dict[str, Any]]) -> tuple[int, int]:
     return delete_images(file_info)[0], delete_thumbnails(file_info)
 
 
-def delete_images(file_info: list[dict[str, Any]]) -> tuple[int, set[str]]:
-    """Delete these captures' image files.
+def delete_images(
+    file_info: list[dict[str, Any]], *, written_by: float = math.inf
+) -> tuple[int, set[str], set[str]]:
+    """Delete these captures' image files, none written after `written_by` (epoch seconds).
 
-    Returns how many were deleted, and the stored paths of those that may still be there: any
-    failure but "no such file" is one, a folder that cannot be entered included.
+    Returns how many were deleted, the stored paths of those that may still be there (any failure
+    but "no such file" is one, a folder that cannot be entered included), and those kept because
+    they are newer: another capture's image, written under the same name since.
     """
     deleted = 0
     stuck: set[str] = set()
+    newer: set[str] = set()
     for stored in {item["file_path"] for item in file_info if item["file_path"]}:
-        outcomes = [_unlink(path) for path in image_paths(stored)]
+        paths = image_paths(stored)
+        if any(_written_after(path, written_by) for path in paths):
+            newer.add(stored)
+            continue
+        outcomes = [_unlink(path) for path in paths]
         if None in outcomes:
             stuck.add(stored)
         elif any(outcomes):
             deleted += 1
-    return deleted, stuck
+    return deleted, stuck, newer
+
+
+def _written_after(path: Path, moment: float) -> bool:
+    """Whether a file was written after a moment. One that cannot be looked at was not."""
+    try:
+        return path.stat().st_mtime > moment
+    # swallowed-exceptions: no file there, or no way in, which the delete that follows reports
+    except OSError:
+        return False
 
 
 def image_paths(stored: str) -> list[Path]:

@@ -105,14 +105,18 @@ async def count_older(before: date) -> PruneCounts:
     )
 
 
-def _delete_files(captures: list[dict[str, Any]]) -> tuple[int, set[str]]:
-    """Delete these captures' images and thumbnails.
+def _delete_files(
+    captures: list[dict[str, Any]], read_at: float
+) -> tuple[int, set[str], set[str]]:
+    """Delete the images and thumbnails of these captures, which were read at `read_at`.
 
-    Returns how many images were deleted, and the paths of those that may still be there.
+    Returns how many images were deleted, the paths of those that may still be there, and of those
+    written again since: a recordings job may have started for the same day.
     """
-    deleted, stuck = delete_images(captures)
-    delete_thumbnails([c for c in captures if c["file_path"] not in stuck])
-    return deleted, stuck
+    deleted, stuck, newer = delete_images(captures, written_by=read_at)
+    kept = stuck | newer
+    delete_thumbnails([c for c in captures if c["file_path"] not in kept])
+    return deleted, stuck, newer
 
 
 def _deletion_of(
@@ -140,6 +144,7 @@ async def prune_captures(before: date) -> PruneCounts:
 
     batches = 0
     while True:
+        read_at = time.time()
         files = await _in_transaction(next_batch, removed, read_only=True)
         if not files:
             return removed
@@ -148,9 +153,10 @@ async def prune_captures(before: date) -> PruneCounts:
                 f"the image folder {config.IMAGE_OUTPUT_PATH} is empty: is its disk mounted?",
                 removed,
             )
-        deleted, stuck = await asyncio.to_thread(_delete_files, files)
+        deleted, stuck, newer = await asyncio.to_thread(_delete_files, files, read_at)
         removed.images += deleted
-        gone = [capture for capture in files if capture["file_path"] not in stuck]
+        kept = stuck | newer
+        gone = [capture for capture in files if capture["file_path"] not in kept]
         removed.captures += await _in_transaction(_deletion_of(gone, before), removed)
         await _in_transaction(RetentionCoreService.reclaim_space, removed)
         if stuck:

@@ -484,3 +484,63 @@ async def test_the_real_command_waits_says_so_and_stops_on_ctrl_c(
     assert await _count(durable_db, Capture) == (5 if interrupt else 2)
     if busy_ms == 200:
         assert "The database is in use" in said
+
+
+@pytest.mark.parametrize("fetched", [False, True], ids=["control", "fetched-again"])
+async def test_an_image_fetched_again_before_the_files_go_is_kept(
+    durable_db: Maker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fetched: bool
+) -> None:
+    """A recordings job for an old day starts after the batch is read, and writes its first frame."""
+    (image, other), _ = await _seed(durable_db, tmp_path, 2)
+    real = retention.images_are_away
+
+    async def fetch_again() -> None:
+        async with durable_db() as db:
+            db.add(
+                Job(
+                    title="t",
+                    camera_safe_name="cam",
+                    target_date=OLD,
+                    interval=60,
+                    status=JobStatus.RUNNING,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            row = await db.scalar(
+                select(Capture).where(Capture.file_name == image.name)
+            )
+            assert row is not None
+            await capture_crud.delete_fetched_frame(
+                db,
+                camera_safe_name="cam",
+                interval=60,
+                timestamp=row.timestamp,
+                failed_only=False,
+            )
+            db.add(_row(OLD, 0, image))
+            await db.commit()
+        await asyncio.to_thread(image.write_bytes, b"new")
+
+    loop = asyncio.get_running_loop()
+
+    def away(files: list[dict[str, Any]]) -> bool:
+        if fetched and image.read_bytes() != b"new":
+            time.sleep(0.05)
+            asyncio.run_coroutine_threadsafe(fetch_again(), loop).result(10)
+        return real(files)
+
+    monkeypatch.setattr(retention, "images_are_away", away)
+    if not fetched:
+        await retention.prune_captures(CUT)
+        assert not image.exists()
+        return
+    with pytest.raises(retention.PruneRefusedError, match="waiting or being made"):
+        await retention.prune_captures(CUT)
+    assert (image.exists(), other.exists()) == (True, False)
+    async with durable_db() as db:
+        names = await db.scalars(select(Capture.file_name))
+        assert sorted(name for name in names if name) == [
+            "new0.jpg",
+            "new1.jpg",
+            "old0.jpg",
+        ]
