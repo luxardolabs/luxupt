@@ -2582,9 +2582,10 @@ audit: ## Scan pinned deps against the live vulnerability feed (luxaudit)
 # emitted [tool.deptry] block in pyproject.toml, which `make audit` checks.
 .PHONY: deps
 deps: ## Declared dependencies match the imports (deptry, in the lock's own image)
-	@docker build -q -f Dockerfile.test -t $(TEST_DEPS_IMAGE) . >/dev/null
-	@docker run --rm --network none --memory=1g --memory-swap=1g -v "$(CURDIR)":/w:ro -w /w \
-	  --env PYTHONDONTWRITEBYTECODE=1 $(TEST_DEPS_IMAGE) deptry .
+	@# Run by the id the build prints: another checkout may move the tag in between.
+	@image=$$(docker build -q -f Dockerfile.test -t $(TEST_DEPS_IMAGE) .) && \
+	docker run --rm --network none --memory=1g --memory-swap=1g -v "$(CURDIR)":/w:ro -w /w \
+	  --env PYTHONDONTWRITEBYTECODE=1 "$$image" deptry .
 
 # luxarch:guard-version-check asset v2 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-version-check`.
 # FATAL currency check, the first step of `make check`: fails when any guard pin is behind the
