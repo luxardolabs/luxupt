@@ -15,7 +15,6 @@
               hx-post="{{ save_url }}"
               hx-target="#backup-form-result"
               hx-swap="innerHTML"
-              hx-indicator="#backup-save-btn"
               hx-disabled-elt="#backup-save-btn"
               class="space-y-5"
               x-data="{ enabled: {{ 'true' if backup_settings.enabled else 'false' }} }">
@@ -27,11 +26,11 @@
                               checked=backup_settings.enabled, model="enabled") }}
             </div>
 
-            <!-- Settings (shown when enabled) -->
-            <div x-show="enabled" x-transition class="space-y-5">
+            <!-- Settings: turned off, they are hidden, and neither sent nor checked -->
+            <fieldset x-show="enabled" :disabled="!enabled" x-transition class="space-y-5">
                 <!-- Retention -->
                 <div>
-                    {{ text_input("retention", label="Backups to Keep", type="number", value=backup_settings.retention if backup_settings.retention > 0 else 5, placeholder="5", extra_attrs='min="1" max="100"') }}
+                    {{ text_input("retention", label="Backups to Keep", type="number", value=backup_settings.retention if backup_settings.retention > 0 else 5, placeholder="5", required=true, extra_attrs='min="1" max="100"') }}
                     <p class="mt-1 text-xs text-surface-200">
                         Number of recent backups to retain. Older backups are automatically deleted.
                     </p>
@@ -39,7 +38,7 @@
 
                 <!-- Interval -->
                 <div>
-                    {{ text_input("interval_hours", label="Backup Interval (hours)", type="number", value=interval_hours, placeholder="1", extra_attrs='min="1" max="168"') }}
+                    {{ text_input("interval_hours", label="Backup Interval (hours)", type="number", value=interval_hours, placeholder="1", required=true, extra_attrs='min="1" max="168"') }}
                     <p class="mt-1 text-xs text-surface-200">
                         How often to create a backup (1-168 hours).
                     </p>
@@ -52,10 +51,10 @@
                         Directory name relative to output path.
                     </p>
                 </div>
-            </div>
+            </fieldset>
 
             <!-- Result Area -->
-            <div id="backup-form-result"></div>
+            <div id="backup-form-result" role="status"></div>
 
         </form>
     </div>

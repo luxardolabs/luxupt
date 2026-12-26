@@ -1,6 +1,6 @@
 """SQLAlchemy base classes and mixins."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import MetaData, func
@@ -44,10 +44,18 @@ def with_column_defaults[ModelT: Base](obj: ModelT) -> ModelT:
     SQLAlchemy resolves ``default=`` at INSERT time, so an object built in memory has
     ``None`` in every defaulted column until it is flushed. A read path that must return
     settings WITHOUT writing (fw.state_changing_get -- a GET must not mutate) therefore has
-    to fill them itself, or the caller gets None where it expects a real value.
+    to fill them itself, or the caller gets None where it expects a real value. The timestamps
+    are the database's own defaults, so they get the time now.
     """
+    now = datetime.now(UTC)
     for column in obj.__table__.columns:
-        if getattr(obj, column.name, None) is not None or column.default is None:
+        if getattr(obj, column.name, None) is not None:
+            continue
+        if column.default is None:
+            if column.server_default is not None and isinstance(
+                column.type, UtcDateTime
+            ):
+                setattr(obj, column.name, now)
             continue
         arg = column.default.arg
         setattr(obj, column.name, arg(None) if callable(arg) else arg)

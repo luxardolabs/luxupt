@@ -143,7 +143,7 @@ Camera distribution staggers captures across time so each camera fires at its ow
 | Setting        | Description                                                                                                                                                 | Default |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | **Min Offset** | Seconds between each camera's capture start time. Each camera is assigned a consecutive slot (Camera 1 at offset 2s, Camera 2 at 4s, Camera 3 at 6s, etc.). | 2s      |
-| **Max Offset** | Maximum offset value. Prevents captures from spreading too far apart within an interval.                                                                    | 15s     |
+| **Max Offset** | Maximum offset value. Min Offset cannot be larger than this.                                                                                                | 15s     |
 
 Distribution is always active when you have more than one camera. Each capture cycle fires as a background task, so the interval loop always runs on time even if individual cameras take longer than expected.
 
@@ -610,6 +610,8 @@ Click the button twice to permanently delete. This action:
 
 If the images change after the preview, for example because capture is still running, nothing is deleted and you're asked to check again. To delete images from a date that's still being captured, stop capture first in Capture Settings.
 
+What the last delete did stays on the panel while you choose the next filter. After each delete the filters go back to all, and no delete button is shown until you choose again.
+
 **Common Use Cases:**
 
 - Delete old images to reclaim storage (filter by old dates)
@@ -695,7 +697,7 @@ Configure automatic database backups. Backups use SQLite's native hot-backup API
 | **Interval**         | Seconds between backups                                           | 3600 (1 hour) |
 | **Backup Directory** | Subdirectory within the output volume for backup files            | `backups`     |
 
-Backups are stored as `output/backups/timelapse_YYYYMMDD_HHMMSS.db`. Old backups beyond the retention count are automatically pruned.
+Backups are stored as `output/backups/timelapse_YYYYMMDD_HHMMSS.db`. Old backups beyond the retention count are automatically pruned. A changed setting counts within a minute. Turning backups off keeps the interval and the directory for the next time.
 
 #### Activity Feed
 

@@ -181,8 +181,8 @@ class SystemViewService:
         self,
         *,
         enabled: str | None,
-        retention: int,
-        interval_hours: int,
+        retention: int | None,
+        interval_hours: int | None,
         backup_dir: str,
         updated_by: str,
     ) -> tuple[dict[str, Any], int]:

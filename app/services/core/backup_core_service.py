@@ -12,6 +12,9 @@ from app.utils import async_fs
 
 logger = logging.getLogger(__name__)
 
+# How often the backup settings are looked at.
+CHECK_SECONDS = 60
+
 
 def _inside_output_dir(backup_dir: str) -> Path | None:
     """The backup folder under OUTPUT_DIR, or None when the setting points anywhere else.
@@ -43,26 +46,22 @@ class BackupCoreService:
         self.running = True
         logger.info("BackupCoreService started")
 
+        clock = asyncio.get_running_loop().time
+        last: float | None = None
         while self.running:
             try:
-                # Load settings from database
+                # Read at every check, so a save counts at once and not after the old interval
                 async with get_db_context(read_only=True) as session:
                     settings = await backup_settings_crud.get_settings(session)
 
-                if not settings.enabled:
-                    # Check again in 60 seconds
-                    await asyncio.sleep(60)
-                    continue
+                if settings.enabled and (
+                    last is None or clock() - last >= settings.interval
+                ):
+                    last = clock()
+                    if await self._create_backup(settings.backup_dir):
+                        await self._prune_to_setting(settings.backup_dir)
 
-                # Perform backup
-                backup_path = await self._create_backup(settings.backup_dir)
-
-                if backup_path:
-                    # Prune old backups
-                    await self._prune_backups(settings.backup_dir, settings.retention)
-
-                # Wait for next interval
-                await asyncio.sleep(settings.interval)
+                await asyncio.sleep(CHECK_SECONDS)
 
             except asyncio.CancelledError:
                 logger.info("BackupCoreService cancelled")
@@ -72,7 +71,7 @@ class BackupCoreService:
                     "BackupCoreService error", extra={"error_type": type(e).__name__}
                 )
                 # Wait before retrying on error
-                await asyncio.sleep(60)
+                await asyncio.sleep(CHECK_SECONDS)
 
     async def stop(self) -> None:
         """Stop the backup service."""
@@ -154,6 +153,16 @@ class BackupCoreService:
                     exc_info=True,
                 )
 
+    async def _prune_to_setting(self, backup_dir: str) -> None:
+        """Delete the backups beyond the number to keep, as it is stored now.
+
+        A backup takes a while, and a save meanwhile that keeps more must not lose the older ones.
+        """
+        async with get_db_context(read_only=True) as session:
+            settings = await backup_settings_crud.get_settings(session)
+        if settings.enabled:
+            await self._prune_backups(backup_dir, settings.retention)
+
     async def _prune_backups(self, backup_dir: str, retention: int) -> None:
         """Delete old backups beyond retention limit."""
         await asyncio.to_thread(self._prune_backups_sync, backup_dir, retention)
@@ -168,7 +177,7 @@ class BackupCoreService:
 
         backup_path = await self._create_backup(settings.backup_dir)
 
-        if backup_path and settings.retention > 0:
-            await self._prune_backups(settings.backup_dir, settings.retention)
+        if backup_path:
+            await self._prune_to_setting(settings.backup_dir)
 
         return backup_path

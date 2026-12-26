@@ -497,11 +497,15 @@
     to { opacity: 0; transform: translateX(100%); }
 }
 
-/* A button that shows its own progress (buttons.html, primary_loading): htmx marks it while its
-   request runs. */
-.btn-loading.htmx-request .btn-default {
+/* A button that shows its own progress (buttons.html, primary_loading) while its form's
+   hx-disabled-elt disables it. It is not the form's hx-indicator too: htmx counts both on one
+   element, and would never take the mark off. */
+.btn-loading:disabled .btn-default {
     display: none;
 }
-.btn-loading:not(.htmx-request) .htmx-indicator {
+.btn-loading:disabled .htmx-indicator {
+    opacity: 1;
+}
+.btn-loading:not(:disabled) .htmx-indicator {
     display: none;
 }

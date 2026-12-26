@@ -13,7 +13,6 @@
               hx-post="{{ save_url }}"
               hx-target="#clip-settings-result"
               hx-swap="innerHTML"
-              hx-indicator="#clip-settings-save-btn"
               hx-disabled-elt="#clip-settings-save-btn"
               class="space-y-5">
             <div>
@@ -22,7 +21,7 @@
                     Older clips are deleted with their videos and cannot be brought back. Set 0 to keep every clip until you delete it.
                 </p>
             </div>
-            <div id="clip-settings-result"></div>
+            <div id="clip-settings-result" role="status"></div>
         </form>
     </div>
 

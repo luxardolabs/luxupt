@@ -4,7 +4,7 @@
      class="fixed inset-0 z-50 bg-black/95"
      onclick="if(event.target === this) Lightbox.close()">
     <div class="absolute top-4 right-4 z-10 flex gap-2">
-        {{ icon_button("arrow-path", "Take another", extra_class="[&.htmx-request]:animate-pulse", hx_attrs={"hx-get": preview_url, "hx-target": "#lightbox-container", "hx-swap": "innerHTML", "hx-disabled-elt": "this"}) }}
+        {{ icon_button("arrow-path", "Take another", extra_class="disabled:animate-pulse", hx_attrs={"hx-get": preview_url, "hx-target": "#lightbox-container", "hx-swap": "innerHTML", "hx-disabled-elt": "this"}) }}
         {{ icon_button("x-mark", "Close", hx_attrs={"onclick": "Lightbox.close()"}) }}
     </div>
     <div class="absolute inset-0 flex items-center justify-center p-8 pointer-events-none">

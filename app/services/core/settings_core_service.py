@@ -84,11 +84,30 @@ def _refuse_stored_secrets_on_a_new_host(
         )
 
 
+def _refuse_crossed_offsets(current: FetchSettings, settings: dict[str, Any]) -> None:
+    """Refuse a save that leaves the smallest offset above the largest.
+
+    The cameras are spaced by the smallest, so the largest would not hold. An offset the form left
+    empty keeps what is stored, and is compared too.
+    """
+    if not {"min_offset_seconds", "max_offset_seconds"} & settings.keys():
+        return
+    smallest = settings.get("min_offset_seconds", current.min_offset_seconds)
+    largest = settings.get("max_offset_seconds", current.max_offset_seconds)
+    if smallest > largest:
+        raise SettingsRefusedError(
+            f"Min Offset ({smallest} seconds) is larger than Max Offset ({largest} seconds). "
+            "Raise Max Offset or lower Min Offset."
+        )
+
+
 def _refuse_an_unsafe_save(
     current: FetchSettings, settings: dict[str, Any], solar_cameras: list[str]
 ) -> None:
-    """Refuse a save that would leak a stored secret, or leave a camera without its sunrise."""
+    """Refuse a save that would leak a stored secret, leave a camera without its sunrise, or cross
+    the two offsets."""
     _refuse_stored_secrets_on_a_new_host(current, settings)
+    _refuse_crossed_offsets(current, settings)
     if solar_cameras and settings.get("latitude", current.latitude) is None:
         raise SettingsRefusedError(
             f"The location is needed for the sunrise and sunset of {', '.join(solar_cameras)}. "

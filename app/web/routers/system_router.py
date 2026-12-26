@@ -428,8 +428,8 @@ async def update_backup_settings(
     templates: TemplatesDep,
     view_service: SystemViewDep,
     enabled: Annotated[str | None, Form()] = None,
-    retention: Annotated[int, Form()] = 5,
-    interval_hours: Annotated[int, Form()] = 1,
+    retention: Annotated[int | None, Form()] = None,
+    interval_hours: Annotated[int | None, Form()] = None,
     backup_dir: Annotated[str, Form()] = "backups",
     user: str = Depends(require_admin_locked),
 ) -> Response:

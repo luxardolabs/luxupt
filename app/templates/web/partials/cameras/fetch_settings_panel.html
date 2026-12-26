@@ -16,7 +16,6 @@
                   hx-post="{{ save_url }}"
                   hx-target="#fetch-settings-result"
                   hx-swap="innerHTML"
-                  hx-indicator="#save-btn"
                   hx-disabled-elt="#save-btn"
                   class="space-y-6">
 
@@ -200,9 +199,9 @@
                 {% call section_card('Camera Distribution', 'Stagger camera captures to reduce API load') %}
                 <div class="grid grid-cols-2 gap-4">
                     <!-- Min Offset -->
-                    {{ text_input("min_offset_seconds", label="Min Offset", type="number", value=settings.min_offset_seconds, suffix="seconds", help="Minimum time between camera captures", extra_attrs='min="1" max="60"') }}
+                    {{ text_input("min_offset_seconds", label="Min Offset", type="number", value=settings.min_offset_seconds, suffix="seconds", help="Minimum time between camera captures", extra_attrs='min="1" max="60" oninput="this.form.max_offset_seconds.min = this.value || 1"') }}
                     <!-- Max Offset -->
-                    {{ text_input("max_offset_seconds", label="Max Offset", type="number", value=settings.max_offset_seconds, suffix="seconds", help="Maximum time between camera captures", extra_attrs='min="1" max="300"') }}
+                    {{ text_input("max_offset_seconds", label="Max Offset", type="number", value=settings.max_offset_seconds, suffix="seconds", help="Maximum time between camera captures", extra_attrs='min="1" max="300" x-data x-init="$el.min = $el.form.min_offset_seconds.value || 1"') }}
                 </div>
                 {% endcall %}
 
@@ -259,7 +258,7 @@
                 {% endif %}
 
                 <!-- Result Area -->
-                <div id="fetch-settings-result"></div>
+                <div id="fetch-settings-result" role="status"></div>
 
             </form>
         </div>

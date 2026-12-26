@@ -202,7 +202,7 @@
             <!-- Quick action buttons -->
             <div class="flex items-center gap-2 shrink-0" onclick="event.stopPropagation();">
                 {% if session_is_admin %}
-                {{ icon_button('eye', 'Preview (saves nothing)', size='sm', variant='primary', extra_class='[&.htmx-request]:animate-pulse', hx_attrs={"hx-get": urls.preview, "hx-target": "#lightbox-container", "hx-swap": "innerHTML", "hx-disabled-elt": "this"}) }}
+                {{ icon_button('eye', 'Preview (saves nothing)', size='sm', variant='primary', extra_class='disabled:animate-pulse', hx_attrs={"hx-get": urls.preview, "hx-target": "#lightbox-container", "hx-swap": "innerHTML", "hx-disabled-elt": "this"}) }}
                 {% endif %}
                 {{ icon_button('photo', 'View Images', href=urls.images, size='sm', variant='primary') }}
                 {{ icon_button('film', 'View Timelapses', href=urls.timelapses, size='sm', variant='primary') }}

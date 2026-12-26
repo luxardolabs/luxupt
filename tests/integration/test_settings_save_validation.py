@@ -37,7 +37,7 @@ FETCH_FORM = {
     "rate_limit": "10",
     "rate_limit_buffer": "0.8",
     "min_offset_seconds": "2",
-    "max_offset_seconds": "15",
+    "max_offset_seconds": "60",
     "camera_refresh_interval": "300",
     "high_quality_snapshots": "true",
     "rtsp_output_format": "png",
@@ -508,4 +508,4 @@ async def test_a_refused_fetch_save_names_the_field(
         data={**FETCH_FORM, "png_compression_level": "12"},
     )
     assert "Settings saved" not in resp.text
-    assert "png_compression_level" in resp.text
+    assert "png compression level" in resp.text

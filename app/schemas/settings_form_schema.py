@@ -279,8 +279,9 @@ class BackupSettingsForm(_SettingsForm):
     """The backup panel (partials/system/backup_settings_panel.html)."""
 
     enabled: bool = False
-    retention: int = Field(ge=1, le=100)
-    interval_hours: int = Field(ge=1, le=168)
+    # Turned off, the panel sends none of these.
+    retention: int | None = Field(default=None, ge=1, le=100)
+    interval_hours: int | None = Field(default=None, ge=1, le=168)
     backup_dir: str = Field(default="backups", max_length=256)
 
     _checkbox_enabled = field_validator("enabled", mode="before")(_checkbox)
@@ -297,10 +298,19 @@ class BackupSettingsForm(_SettingsForm):
             raise ValueError("must be a folder name inside the output directory")
         return value
 
+    @model_validator(mode="after")
+    def _whole_schedule(self) -> Self:
+        if self.enabled and (self.retention is None or self.interval_hours is None):
+            raise ValueError("enter how many backups to keep and how often to make one")
+        return self
+
     def to_update(self) -> dict[str, Any]:
-        """The backup_settings columns: retention 0 means backups are off."""
+        """The backup_settings columns. Retention 0 means backups are off: where and how often
+        they were made stays stored for when they are turned on again."""
+        if not self.enabled or self.interval_hours is None:
+            return {"retention": 0}
         return {
-            "retention": self.retention if self.enabled else 0,
+            "retention": self.retention,
             "interval": self.interval_hours * 3600,
             "backup_dir": self.backup_dir,
         }

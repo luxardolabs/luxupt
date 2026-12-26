@@ -534,14 +534,26 @@
             "title": "Enabled"
           },
           "interval_hours": {
-            "default": 1,
-            "title": "Interval Hours",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Hours"
           },
           "retention": {
-            "default": 5,
-            "title": "Retention",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention"
           }
         },
         "title": "Body_system_update_backup_settings_system_backup_settings_post",
