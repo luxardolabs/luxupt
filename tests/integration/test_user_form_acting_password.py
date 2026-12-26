@@ -15,6 +15,7 @@ from app.db.database import get_db_context
 from app.models.user_model import User
 from app.utils.password_hash import verify_password
 from app.web.rate_limit import limiter
+from tests.user_form import user_fingerprint
 
 PASSWORD = "a-long-enough-password"
 NEW_PASSWORD = "another-long-password-2"
@@ -100,7 +101,12 @@ async def test_giving_a_user_access_asks_for_your_own_password(
 ) -> None:
     resp = await client.post(
         f"/system/users/{viewer.id}",
-        data={"username": "viewer", **change, "current_password": current_password},
+        data={
+            "username": "viewer",
+            **change,
+            "current_password": current_password,
+            "user_fingerprint": user_fingerprint(viewer),
+        },
     )
 
     assert resp.status_code == status
@@ -117,10 +123,17 @@ async def test_an_edit_that_gives_no_access_asks_nothing(
     )
 
     renamed = await client.post(
-        f"/system/users/{other.id}", data={"username": "renamed", "is_admin": "true"}
+        f"/system/users/{other.id}",
+        data={
+            "username": "renamed",
+            "is_admin": "true",
+            "user_fingerprint": user_fingerprint(other),
+        },
     )
+    await db.refresh(other)
     demoted = await client.post(
-        f"/system/users/{other.id}", data={"username": "renamed"}
+        f"/system/users/{other.id}",
+        data={"username": "renamed", "user_fingerprint": user_fingerprint(other)},
     )
 
     assert (renamed.status_code, demoted.status_code) == (200, 200)
@@ -169,7 +182,12 @@ async def test_wrong_tries_on_the_password_page_lock_the_edit_form(
 
     locked = await client.post(
         f"/system/users/{viewer.id}",
-        data={"username": "viewer", "is_admin": "true", "current_password": PASSWORD},
+        data={
+            "username": "viewer",
+            "is_admin": "true",
+            "current_password": PASSWORD,
+            "user_fingerprint": user_fingerprint(viewer),
+        },
     )
 
     assert locked.status_code == 429
@@ -230,6 +248,7 @@ async def test_text_utf8_cannot_hold_is_refused(
 ) -> None:
     fields = {
         "username": b"viewer" if edit else b"extra",
+        "user_fingerprint": user_fingerprint(viewer).encode(),
         "password": NEW_PASSWORD.encode(),
         "confirm_password": NEW_PASSWORD.encode(),
         "current_password": PASSWORD.encode(),

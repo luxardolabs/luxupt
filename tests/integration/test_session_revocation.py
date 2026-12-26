@@ -18,6 +18,7 @@ from app.crud.user_crud import user_crud
 from app.services.core.admin_bootstrap_core_service import AdminBootstrapCoreService
 from app.web.auth import COOKIE_NAME
 from app.web.main import app
+from tests.user_form import user_fingerprint
 
 PASSWORD = "a-long-enough-password"
 NEW_PASSWORD = "another-long-password-2"
@@ -205,10 +206,13 @@ async def test_the_last_admin_cannot_be_demoted_or_deleted(
     assert me is not None
 
     demote = await auth_client.post(
-        f"/system/users/{me.id}", data={"username": "testadmin"}
+        f"/system/users/{me.id}",
+        data={"username": "testadmin", "user_fingerprint": user_fingerprint(me)},
     )
     assert "last administrator" in demote.text
-    delete = await auth_client.delete(f"/system/users/{me.id}")
+    delete = await auth_client.delete(
+        f"/system/users/{me.id}", params={"user_fingerprint": user_fingerprint(me)}
+    )
     assert "last administrator" in delete.text
     await db.refresh(me)
     assert me.is_admin
@@ -221,7 +225,12 @@ async def test_a_renamed_user_signs_in_again(
     me = await user_crud.get_by_username(db, "testadmin")
     assert me is not None
     await auth_client.post(
-        f"/system/users/{me.id}", data={"username": "renamed", "is_admin": "true"}
+        f"/system/users/{me.id}",
+        data={
+            "username": "renamed",
+            "is_admin": "true",
+            "user_fingerprint": user_fingerprint(me),
+        },
     )
 
     # The cookie named the old username: it ends, rather than reaching pages as nobody.

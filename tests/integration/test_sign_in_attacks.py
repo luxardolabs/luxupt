@@ -30,6 +30,7 @@ from app.services.core.admin_bootstrap_core_service import (
 )
 from app.web.main import app
 from app.web.rate_limit import limiter
+from tests.user_form import user_fingerprint
 
 REPO = Path(__file__).resolve().parents[2]
 PASSWORD = "the-owners-long-password"
@@ -151,6 +152,7 @@ async def test_an_admins_password_reset_revokes_the_users_device_cookies(
         str(app.url_path_for("system.update_user", user_id=user.id)),
         data={
             "username": "adv-reset",
+            "user_fingerprint": user_fingerprint(user),
             "password": TEMPORARY,
             "confirm_password": TEMPORARY,
             "current_password": "test-password-123",

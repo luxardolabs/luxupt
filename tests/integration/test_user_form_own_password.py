@@ -13,6 +13,7 @@ from app.models.user_model import User
 from app.services.core.user_core_service import UserCoreService
 from app.services.views.users_view_service import UsersViewService
 from app.web.main import app
+from tests.user_form import user_fingerprint
 
 PASSWORD = "a-long-enough-password"
 NEW_PASSWORD = "another-long-password-2"
@@ -43,6 +44,7 @@ async def test_an_admin_cannot_set_their_own_password_on_the_user_form(
     resp = await client.post(
         f"/system/users/{admin.id}",
         data={
+            "user_fingerprint": user_fingerprint(admin),
             "username": "owner",
             "password": NEW_PASSWORD,
             "confirm_password": NEW_PASSWORD,
@@ -107,7 +109,11 @@ async def test_a_blank_password_with_a_confirmation_does_not_report_success(
 
     resp = await client.post(
         f"/system/users/{other.id}",
-        data={"username": "second", "confirm_password": NEW_PASSWORD},
+        data={
+            "user_fingerprint": user_fingerprint(other),
+            "username": "second",
+            "confirm_password": NEW_PASSWORD,
+        },
     )
 
     assert resp.status_code == 400
@@ -145,7 +151,11 @@ async def test_an_admin_can_still_edit_their_own_account_without_a_password(
 
     resp = await client.post(
         f"/system/users/{admin.id}",
-        data={"username": "owner-renamed", "is_admin": "true"},
+        data={
+            "user_fingerprint": user_fingerprint(admin),
+            "username": "owner-renamed",
+            "is_admin": "true",
+        },
     )
 
     assert resp.status_code < 400
@@ -161,6 +171,7 @@ async def test_an_admin_can_still_set_another_users_password(
     resp = await client.post(
         f"/system/users/{other.id}",
         data={
+            "user_fingerprint": user_fingerprint(other),
             "username": "second",
             "password": NEW_PASSWORD,
             "confirm_password": NEW_PASSWORD,

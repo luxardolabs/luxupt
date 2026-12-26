@@ -20,6 +20,9 @@
               hx-target="#user-form-result"
               hx-swap="innerHTML"
               class="space-y-5">
+            {% if edit_user %}
+            <input type="hidden" name="user_fingerprint" value="{{ edit_user.user_fingerprint }}">
+            {% endif %}
 
             <!-- Username -->
             <div>

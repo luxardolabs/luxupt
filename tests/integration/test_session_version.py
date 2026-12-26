@@ -4,6 +4,7 @@ A token is `{sub: username, sv: session_version}`. Each session_version is rando
 or name replaces it, so a sequence of edits cannot line a row up with an old token.
 """
 
+import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +22,7 @@ from app.models.user_model import User, new_session_version
 from app.utils.password_hash import hash_password, verify_password
 from app.web.auth import COOKIE_NAME
 from app.web.main import app
+from tests.user_form import user_fingerprint
 
 OLD_PASSWORD = "an-old-long-enough-password"
 NEW_PASSWORD = "a-long-enough-new-password"
@@ -141,6 +143,7 @@ async def test_an_admin_set_password_and_its_session_end_are_stored_together(
         await admin.post(
             f"/system/users/{target.id}",
             data={
+                "user_fingerprint": user_fingerprint(target),
                 "username": "target",
                 "password": NEW_PASSWORD,
                 "confirm_password": NEW_PASSWORD,
@@ -182,7 +185,12 @@ async def _status(cookie: str, path: str) -> tuple[int, str]:
 
 async def _edit(admin_cookie: str, user_id: int, **form: str) -> None:
     async with _browser(admin_cookie) as browser:
-        response = await browser.post(f"/system/users/{user_id}", data=form)
+        panel = await browser.get(f"/system/partials/user-form?user_id={user_id}")
+        opened = re.search(r'name="user_fingerprint" value="([^"]+)"', panel.text)
+        assert opened
+        response = await browser.post(
+            f"/system/users/{user_id}", data={**form, "user_fingerprint": opened[1]}
+        )
     assert response.status_code == 200
 
 

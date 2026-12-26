@@ -263,6 +263,7 @@ async def create_user(
     success, message, new_username = await view_service.create_user(
         username, password, is_admin
     )
+    status_code = 200 if success else 500
 
     if success and new_username:
         logger.info(
@@ -277,7 +278,8 @@ async def create_user(
             message=message if success else None,
             errors=[message] if not success else None,
         ),
-        status_code=200 if success else 500,
+        status_code=status_code,
+        headers=view_service.form_result_headers(status_code),
     )
 
 
@@ -292,16 +294,19 @@ async def update_user(
     confirm_password: Annotated[str, Form()] = "",
     is_admin: Annotated[bool, Form()] = False,  # an unticked box is omitted
     current_password: Annotated[str, Form()] = "",
+    user_fingerprint: Annotated[str, Form()] = "",
     user: str = Depends(require_admin_locked),
 ) -> Response:
-    """Update an existing user. Setting a password or granting administrator asks for the acting
-    administrator's own password."""
-    # Validate via view service
-    errors = await view_service.validate_user_update(
-        user_id, username, password, confirm_password
+    """Update the user the form was opened on. Setting a password or granting administrator asks
+    for the acting administrator's own password."""
+    errors, status_code = await view_service.refuse_stale_user(
+        user_id, user_fingerprint
     )
-
-    status_code = 400
+    if not errors:
+        errors = await view_service.validate_user_update(
+            user_id, username, password, confirm_password
+        )
+        status_code = 400
     if not errors:
         errors, status_code = await view_service.confirm_user_edit(
             user_id,
@@ -319,9 +324,10 @@ async def update_user(
         )
 
     # Update via view service
-    success, message = await view_service.update_user(
+    status_code, message = await view_service.update_user(
         user_id, username, password if password else None, is_admin
     )
+    success = status_code == 200
 
     if success:
         logger.info(
@@ -337,7 +343,8 @@ async def update_user(
             message=message if success else None,
             errors=[message] if not success else None,
         ),
-        status_code=200 if success else 400,
+        status_code=status_code,
+        headers=view_service.form_result_headers(status_code),
     )
 
 
@@ -371,11 +378,19 @@ async def delete_user(
     request: Request,
     templates: TemplatesDep,
     view_service: UsersViewDep,
+    user_fingerprint: str = "",
     user: str = Depends(require_admin_locked),
 ) -> Response:
-    """Delete a user."""
-    # Delete via view service (handles last-user check)
-    success, message = await view_service.delete_user(user_id)
+    """Delete the user the panel was opened on."""
+    errors, status_code = await view_service.refuse_stale_user(
+        user_id, user_fingerprint
+    )
+    if errors:
+        message = errors[0]
+    else:
+        # Delete via view service (handles last-user check)
+        status_code, message = await view_service.delete_user(user_id)
+    success = status_code == 200
 
     if success:
         logger.info("User deleted", extra={"user_id": user_id, "deleted_by": user})
@@ -388,7 +403,8 @@ async def delete_user(
             message=message if success else None,
             errors=[message] if not success else None,
         ),
-        status_code=200 if success else 400,
+        status_code=status_code,
+        headers=view_service.form_result_headers(status_code),
     )
 
 

@@ -19,6 +19,7 @@ from app.core.logging_config import JsonFormatter
 from app.crud.user_crud import user_crud
 from app.services.views.timelapses_view_service import TimelapsesViewService
 from app.web.main import app
+from tests.user_form import user_fingerprint
 
 SENT = "hunter2-the-value-the-client-sent"
 PASSWORD = "a-long-enough-password"
@@ -193,6 +194,7 @@ async def test_a_stored_login_resubmitted_unchanged_stays_editable(
         f"/system/users/{other.id}",
         data={
             "username": submitted,
+            "user_fingerprint": user_fingerprint(other),
             "is_admin": "true",
             "current_password": PASSWORD,
         },
@@ -213,7 +215,8 @@ async def test_renaming_to_another_users_login_is_refused(
     carol = await user_crud.create_user(db, username="carol", password=PASSWORD)
 
     resp = await admin_client.post(
-        f"/system/users/{carol.id}", data={"username": " bob "}
+        f"/system/users/{carol.id}",
+        data={"username": " bob ", "user_fingerprint": user_fingerprint(carol)},
     )
 
     await db.refresh(carol)

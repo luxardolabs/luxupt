@@ -1,5 +1,6 @@
 """Pydantic schemas for User operations."""
 
+import hashlib
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,3 +25,12 @@ class UserRead(BaseModel):
     last_login_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @property
+    def user_fingerprint(self) -> str:
+        """Which user a form was opened on: this account, under this name.
+
+        The id alone does not say, because SQLite gives a deleted user's id to the next one. A
+        sign-in or a new password leaves it as it was."""
+        named = f"{self.created_at.isoformat()} {self.username}"
+        return hashlib.sha256(named.encode()).hexdigest()

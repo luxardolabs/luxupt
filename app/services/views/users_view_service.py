@@ -14,10 +14,16 @@ from app.services.core.admin_bootstrap_core_service import (
 )
 from app.services.core.user_core_service import UserCoreService
 from app.services.views._system_tabs import system_tabs
+from app.utils.error_text import shown_error
 from app.utils.password_hash import can_hash
 from app.utils.route_paths import route_paths
 
 logger = logging.getLogger(__name__)
+
+STALE_USER = (
+    "This user changed or was removed after you opened this. Close it, reload the list and "
+    "try again."
+)
 
 
 class UsersViewService:
@@ -67,6 +73,10 @@ class UsersViewService:
             "users_list_url": str(self.path("system.users_list_partial")),
         }
 
+    def form_result_headers(self, status_code: int) -> dict[str, str] | None:
+        """The marker the page needs to show a 5xx answer (app/static/js/htmx-error-swap.js)."""
+        return {"HX-Error-Swap": "true"} if status_code >= 500 else None
+
     async def get_user_form_context(self, user_id: int | None = None) -> dict[str, Any]:
         """Get context for user create/edit form."""
         edit_user = None
@@ -99,9 +109,23 @@ class UsersViewService:
             "user_delete_url": str(
                 self.path("system.delete_user", user_id=delete_user.id)
             )
+            + "?"
+            + urlencode({"user_fingerprint": delete_user.user_fingerprint})
             if delete_user
             else None,
         }
+
+    async def refuse_stale_user(
+        self, user_id: int, user_fingerprint: str
+    ) -> tuple[list[str], int]:
+        """Refuse a form or panel opened on a user who is gone (their id perhaps given to another)
+        or renamed since. Returns (error messages, HTTP status), as `confirm_new_user` does.
+
+        Read in the transaction that then writes, so nothing changes in between."""
+        user = await self.user_service.get_by_id(user_id)
+        if user is None or user.user_fingerprint != user_fingerprint:
+            return [STALE_USER], 409
+        return [], 200
 
     async def validate_user_create(
         self,
@@ -239,7 +263,7 @@ class UsersViewService:
             return True, f"User '{username}' created successfully", user.username
         except Exception as e:
             logger.exception("Failed to create user", extra={"username": username})
-            return False, f"Failed to create user: {e}", None
+            return False, f"User not created. {shown_error(e)}", None
 
     async def update_user(
         self,
@@ -247,14 +271,14 @@ class UsersViewService:
         username: str,
         password: str | None,
         is_admin: bool,
-    ) -> tuple[bool, str]:
-        """Update an existing user. Returns (success, message).
+    ) -> tuple[int, str]:
+        """Update an existing user. Returns (HTTP status, message); 200 is a save.
 
         The login is stored stripped, its identity: a stored login with surrounding spaces is
         normalised by its next save."""
         username = username.strip()
         if not is_admin and await self.user_service.is_last_admin(user_id):
-            return False, "Cannot remove the last administrator"
+            return 400, "Cannot remove the last administrator"
         try:
             user = await self.user_service.update(
                 user_id,
@@ -263,20 +287,20 @@ class UsersViewService:
                 is_admin=is_admin,
             )
             if not user:
-                return False, "User not found"
-            return True, f"User '{username}' updated successfully"
+                return 400, "User not found"
+            return 200, f"User '{username}' updated successfully"
         except Exception as e:
             logger.exception("Failed to update user", extra={"user_id": user_id})
-            return False, f"Failed to update user: {e}"
+            return 500, f"User not saved. {shown_error(e)}"
 
-    async def delete_user(self, user_id: int) -> tuple[bool, str]:
-        """Delete a user. Returns (success, message)."""
+    async def delete_user(self, user_id: int) -> tuple[int, str]:
+        """Delete a user. Returns (HTTP status, message); 200 is a delete."""
         # Prevent deleting the last user
         user_count = await self.user_service.count()
         if user_count <= 1:
-            return False, "Cannot delete the last user"
+            return 400, "Cannot delete the last user"
         if await self.user_service.is_last_admin(user_id):
-            return False, "Cannot delete the last administrator"
+            return 400, "Cannot delete the last administrator"
 
         # Get user info before deletion for message
         user = await self.user_service.get_by_id(user_id)
@@ -285,8 +309,8 @@ class UsersViewService:
         try:
             deleted = await self.user_service.delete(user_id)
             if not deleted:
-                return False, "User not found"
-            return True, f"User '{username}' deleted successfully"
+                return 400, "User not found"
+            return 200, f"User '{username}' deleted successfully"
         except Exception as e:
             logger.exception("Failed to delete user", extra={"user_id": user_id})
-            return False, f"Failed to delete user: {e}"
+            return 500, f"User not deleted. {shown_error(e)}"

@@ -5,6 +5,7 @@ import asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.user_crud import user_crud
+from app.db.post_commit import after_commit
 from app.schemas.user_schema import UserRead
 from app.services.core.admin_bootstrap_core_service import (
     CurrentPasswordError,
@@ -35,16 +36,21 @@ class UserCoreService:
     async def create(
         self, username: str, password: str, is_admin: bool = True
     ) -> UserRead:
-        """Create a user on an admin-assigned password, which they must change at first sign-in."""
-        user = await user_crud.create_user(
-            self.db,
-            username=username,
-            password=password,
-            is_admin=is_admin,
-            must_change_password=True,
-        )
-        sign_in_count_forgotten(user.id)
-        return UserRead.model_validate(user)
+        """Create a user on an admin-assigned password, which they must change at first sign-in.
+
+        Like `update` and `delete`, it writes inside a savepoint: when it raises, nothing it did is
+        left for the caller's transaction to commit."""
+        async with self.db.begin_nested():
+            user = await user_crud.create_user(
+                self.db,
+                username=username,
+                password=password,
+                is_admin=is_admin,
+                must_change_password=True,
+            )
+            created = UserRead.model_validate(user)
+        after_commit(self.db, lambda: sign_in_count_forgotten(created.id))
+        return created
 
     async def update(
         self,
@@ -63,18 +69,20 @@ class UserCoreService:
         if not user:
             return None
 
-        updated = await user_crud.update_user(
-            self.db,
-            user,
-            username=username,
-            password=password,
-            is_admin=is_admin,
-            must_change_password=True if password is not None else None,
-        )
+        async with self.db.begin_nested():
+            user = await user_crud.update_user(
+                self.db,
+                user,
+                username=username,
+                password=password,
+                is_admin=is_admin,
+                must_change_password=True if password is not None else None,
+            )
+            updated = UserRead.model_validate(user)
         if password is not None:
             # The new password must work now, whatever a stranger's guesses locked before it.
-            sign_in_count_forgotten(user_id)
-        return UserRead.model_validate(updated)
+            after_commit(self.db, lambda: sign_in_count_forgotten(user_id))
+        return updated
 
     async def gives_access(
         self, user_id: int, *, password: str | None, is_admin: bool
@@ -106,7 +114,8 @@ class UserCoreService:
 
     async def delete(self, user_id: int) -> bool:
         """Delete a user by ID. Returns True if deleted, False if not found."""
-        user = await user_crud.delete(self.db, id=user_id)
+        async with self.db.begin_nested():
+            user = await user_crud.delete(self.db, id=user_id)
         return user is not None
 
     async def count(self) -> int:

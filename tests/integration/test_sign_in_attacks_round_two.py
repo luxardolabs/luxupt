@@ -28,6 +28,7 @@ from app.utils.password_hash import hash_password
 from app.web import auth
 from app.web.main import app
 from app.web.rate_limit import limiter
+from tests.user_form import user_fingerprint
 
 PASSWORD = "the-owners-long-password"
 TEMPORARY = "an-admin-chosen-password"
@@ -190,6 +191,7 @@ async def test_an_admins_reset_lets_the_user_in_during_a_strangers_lockout(
             str(app.url_path_for("system.update_user", user_id=user.id)),
             data={
                 "username": "b2-reset",
+                "user_fingerprint": user_fingerprint(user),
                 "password": TEMPORARY,
                 "confirm_password": TEMPORARY,
                 "current_password": "test-password-123",

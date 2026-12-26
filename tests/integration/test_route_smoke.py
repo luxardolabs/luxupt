@@ -35,6 +35,7 @@ from app.models.job_model import Job
 from app.models.timelapse_model import Timelapse
 from app.models.user_model import User
 from app.utils.timezones import business_day
+from tests.user_form import user_fingerprint
 
 CAMERA_ID = "route-smoke-camera-uuid"
 CAMERA_SAFE_NAME = "Route_Smoke_Cam"
@@ -172,7 +173,7 @@ class TestPublicGets:
     async def test_logout(self, auth_client: AsyncClient) -> None:
         # Uses its own authed client: logout clears the session cookie, and the fixture is
         # function-scoped, so it cannot leak into another test.
-        _ran(await auth_client.get("/logout"), "GET /logout")
+        _ran(await auth_client.post("/logout"), "POST /logout")
 
 
 # ── GET: path parameters, against seeded rows ──────────────────────────────────────────
@@ -383,12 +384,19 @@ class TestUserPosts:
             _ran(
                 await auth_client.post(
                     f"/system/users/{row.id}",
-                    data={"username": "smoke-created-user", "is_admin": "false"},
+                    data={
+                        "username": "smoke-created-user",
+                        "is_admin": "false",
+                        "user_fingerprint": user_fingerprint(row),
+                    },
                 ),
                 "POST /system/users/{user_id}",
             )
             _ran(
-                await auth_client.delete(f"/system/users/{row.id}"),
+                await auth_client.delete(
+                    f"/system/users/{row.id}",
+                    params={"user_fingerprint": user_fingerprint(row)},
+                ),
                 "DELETE /system/users/{user_id}",
             )
         else:
