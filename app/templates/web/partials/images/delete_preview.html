@@ -1,10 +1,5 @@
-{# Preview of images to be deleted #}
-{% from "macros/icons.html" import icon %}
-{% from "macros/badges.html" import file_size %}
-{% from "macros/alerts.html" import alert_block %}
-{% from "macros/buttons.html" import danger_confirm %}
+{# The answer to a filter change: the rows, and the three selects they are for #}
 {% from "macros/forms.html" import select %}
-{% from "macros/tables.html" import data_table %}
 
 {# OOB: The camera shown always names what the rows below are for #}
 <div id="camera-field" hx-swap-oob="innerHTML:#camera-field">
@@ -21,54 +16,4 @@
     {{ select("interval", available_intervals, label="Interval", placeholder="All Intervals", id="delete-interval", selected=filters.interval|string if filters.interval else none) }}
 </div>
 
-{% if preview %}
-<div class="space-y-4">
-    <!-- Summary -->
-    {% if delete_url %}
-    {% call alert_block("warning", title=total_count ~ " images (" ~ file_size(total_size) ~ ") will be deleted") %}
-    This will remove image files, thumbnails, and database records.
-    {% endcall %}
-    {% else %}
-    {% call alert_block("info", title=total_count ~ " images (" ~ file_size(total_size) ~ ") stored") %}
-    Choose a camera, date or interval to delete some of them.
-    {% endcall %}
-    {% endif %}
-
-    <!-- Breakdown Table -->
-    <div class="rounded-lg border border-surface-400/30 overflow-hidden">
-        {% call data_table([
-            {"label": "Camera"}, {"label": "Date"}, {"label": "Interval"},
-            {"label": "Count", "align": "right"}, {"label": "Size", "align": "right"}
-        ], tbody_class='divide-y divide-surface-600/50') %}
-                {% for item in preview %}
-                <tr class="hover:bg-surface-700/30">
-                    <td class="px-4 py-2 text-surface-100">{{ item.camera | replace('_', ' ') }}</td>
-                    <td class="px-4 py-2 text-surface-200">{{ item.date }}</td>
-                    <td class="px-4 py-2 text-surface-200">{{ item.interval }}s</td>
-                    <td class="px-4 py-2 text-right text-surface-100">{{ item.count }}</td>
-                    <td class="px-4 py-2 text-right text-surface-200">{{ file_size(item.total_size) }}</td>
-                </tr>
-                {% endfor %}
-        {% endcall %}
-    </div>
-
-    {% if delete_url %}
-    <!-- Delete Button (double-tap to confirm) -->
-    <div id="delete-action" class="flex justify-end pt-2">
-        {{ danger_confirm(
-            "Delete " ~ total_count ~ " Images",
-            icon_name="trash",
-            hx_delete=delete_url,
-            hx_target="#delete-preview"
-        ) }}
-    </div>
-    {% endif %}
-</div>
-{% else %}
-<div class="rounded-lg border border-surface-400/30 bg-surface-700/30 p-6 text-center">
-    <div class="text-surface-200">
-        {{ icon('check-circle', 'w-12 h-12 mx-auto mb-3 text-success-400') }}
-        <p>No images match the selected filters</p>
-    </div>
-</div>
-{% endif %}
+{% include "partials/images/delete_rows.html" %}

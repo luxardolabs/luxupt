@@ -358,4 +358,6 @@ async def delete_images(
         "partials/images/delete_result.html",
         {"result": result, **context},
         status_code=400 if result["refused"] else 200,
+        # The page swaps each part by its id. The request's own swap is for an error card.
+        headers={"HX-Reswap": "none"},
     )

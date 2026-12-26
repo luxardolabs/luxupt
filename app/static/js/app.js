@@ -124,6 +124,9 @@ class App {
 				if (firstInput && firstInput.offsetParent !== null) {
 					firstInput.focus();
 				}
+			} else {
+				// What a save or a delete did, or why it was refused, can be below the fold
+				event.target.closest('[role="status"]')?.scrollIntoView({ block: 'nearest' });
 			}
 
 			// Process any data-init elements in the swapped content
@@ -511,11 +514,13 @@ class Lightbox {
  */
 class Panel {
 	/**
-	 * Close the panel
+	 * Close the panel, and drop the answers still on their way to it: each hx-sync request of a
+	 * panel is held on the container.
 	 */
 	static close() {
 		const container = document.getElementById('panel-container');
 		if (container) {
+			htmx.trigger(container, 'htmx:abort');
 			container.innerHTML = '';
 		}
 	}

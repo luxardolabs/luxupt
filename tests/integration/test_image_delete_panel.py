@@ -252,7 +252,7 @@ async def test_changing_a_filter_disarms_the_delete_button(
         "getElementById('delete-action')" in panel.text
     )
     assert 'id="delete-action"' in preview.text
-    assert 'hx-sync="this:replace"' in panel.text
+    assert 'hx-sync="#panel-container:replace"' in panel.text
     assert 'id="camera-field"' in panel.text
 
 
@@ -272,3 +272,52 @@ async def test_the_core_service_refuses_an_unfiltered_delete(
         await CaptureCleanupCoreService(db).delete_by_filters(**params)
 
     assert await _left(db) == 3
+
+
+SWAPPED = re.compile(r'hx-swap-oob="[a-zA-Z]+:(#[a-z-]+)"')
+
+
+async def test_a_delete_answer_swaps_every_part_of_the_panel_by_its_id(
+    auth_client: AsyncClient, captures: None
+) -> None:
+    """The panel may have been closed and opened again since: the selects, the rows and the button
+    are replaced together, so no button is left for a filter that is no longer shown."""
+    panel = await auth_client.get("/images/delete")
+    url = await _delete_url(auth_client, date=DAY_ONE.isoformat())
+
+    answers = [await auth_client.delete(url), await auth_client.delete(url)]
+
+    assert [answer.status_code for answer in answers] == [200, 400]
+    for answer in answers:
+        assert answer.headers["HX-Reswap"] == "none"
+        assert SWAPPED.findall(answer.text) == [
+            "#delete-outcome",
+            "#delete-preview",
+            "#delete-filters-form",
+        ]
+        assert "data-confirm-text" not in answer.text
+        for target in ("delete-outcome", "delete-preview", "delete-filters-form"):
+            assert panel.text.count(f'id="{target}"') == 1
+
+
+async def test_a_preview_leaves_the_outcome_of_the_last_delete(
+    auth_client: AsyncClient, captures: None
+) -> None:
+    preview = await auth_client.get(
+        "/images/delete/preview", params={"date": DAY_ONE.isoformat()}
+    )
+
+    assert SWAPPED.findall(preview.text) == [
+        "#camera-field",
+        "#date-field",
+        "#interval-field",
+    ]
+    assert 'data-target="#delete-outcome"' in preview.text
+
+
+async def test_opening_the_panel_replaces_a_request_still_on_its_way_to_it(
+    auth_client: AsyncClient, captures: None
+) -> None:
+    page = await auth_client.get("/images")
+
+    assert 'hx-sync="#panel-container:replace"' in page.text

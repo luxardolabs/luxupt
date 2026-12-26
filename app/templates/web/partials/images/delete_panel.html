@@ -1,8 +1,6 @@
 {# Image deletion panel #}
 {% from "macros/panels.html" import panel_backdrop, panel_header, panel_drawer %}
 {% from "macros/cards.html" import section_card %}
-{% from "macros/forms.html" import select %}
-{% from "macros/icons.html" import icon %}
 
 {{ panel_backdrop() }}
 
@@ -14,29 +12,17 @@
 
         <!-- Filter Form -->
         {% call section_card('Select Images to Delete') %}
-        <form id="delete-filters-form"
-              hx-get="{{ page_urls.delete_preview }}"
-              hx-target="#delete-preview"
-              hx-trigger="change"
-              hx-sync="this:replace"
-              hx-on::before-request="document.getElementById('delete-action')?.remove()">
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div id="camera-field">
-                    {{ select("camera", cameras, label="Camera", placeholder="All Cameras", id="delete-camera") }}
-                </div>
-                <div id="date-field">
-                    {{ select("date", available_date_options, label="Date", placeholder="All Dates", id="delete-date") }}
-                </div>
-                <div id="interval-field">
-                    {{ select("interval", available_intervals, label="Interval", placeholder="All Intervals", id="delete-interval") }}
-                </div>
-            </div>
-        </form>
+        {% with oob = false %}{% include "partials/images/delete_filters.html" %}{% endwith %}
         {% endcall %}
+
+        <!-- What the last delete did. A preview leaves it alone, and an answer to a delete drops the
+             preview still on its way: it counted images that may be gone now. -->
+        <div id="delete-outcome" role="status" class="empty:hidden"
+             hx-on::oob-before-swap="htmx.trigger('#panel-container', 'htmx:abort')"></div>
 
         <!-- Preview Area -->
         <div id="delete-preview">
-            {% include "partials/images/delete_preview.html" %}
+            {% include "partials/images/delete_rows.html" %}
         </div>
 
     </div>

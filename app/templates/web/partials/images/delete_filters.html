@@ -1,0 +1,24 @@
+{# The filter form of the image delete panel. `oob` swaps it over the one on the page.
+
+   Its requests are synced on the panel's container, which outlives the form and the panel: the
+   newest choice wins, and closing or reopening the panel drops an answer still on its way. #}
+{% from "macros/forms.html" import select %}
+<form id="delete-filters-form"
+      {% if oob %}hx-swap-oob="outerHTML:#delete-filters-form"{% endif %}
+      hx-get="{{ page_urls.delete_preview }}"
+      hx-target="#delete-preview"
+      hx-trigger="change"
+      hx-sync="#panel-container:replace"
+      hx-on::before-request="document.getElementById('delete-action')?.remove()">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div id="camera-field">
+            {{ select("camera", cameras, label="Camera", placeholder="All Cameras", id="delete-camera") }}
+        </div>
+        <div id="date-field">
+            {{ select("date", available_date_options, label="Date", placeholder="All Dates", id="delete-date") }}
+        </div>
+        <div id="interval-field">
+            {{ select("interval", available_intervals, label="Interval", placeholder="All Intervals", id="delete-interval") }}
+        </div>
+    </div>
+</form>
