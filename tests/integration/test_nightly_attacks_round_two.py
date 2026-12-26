@@ -93,7 +93,7 @@ class _Protect:
                     raise ProtectRequestError(
                         "recording-snapshot failed: HTTP 404 - Recording not found"
                     )
-                return b"x"
+                return b"\xff\xd8\xff"
 
         return _Client()
 
@@ -184,7 +184,7 @@ async def _setup(
     captured: tuple[int, ...] = (),
     cameras: tuple[str, ...] = ("cam_a",),
     interval: int = 60,
-    frame: bytes = b"x",
+    frame: bytes = b"\xff\xd8\xff",
     frames: int = FRAMES,
     **scheduler: object,
 ) -> datetime:

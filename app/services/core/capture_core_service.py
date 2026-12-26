@@ -192,29 +192,34 @@ class CaptureCoreService:
             interval=interval,
         )
 
-    async def get_image_days(self, *, camera_id: str | None) -> list[date]:
+    async def get_image_days(self, *, camera_safe_name: str | None) -> list[date]:
         """The days a camera (None: any) has images of, newest first."""
-        return await capture_crud.get_image_days(self.db, camera_id=camera_id)
+        return await capture_crud.get_image_days(
+            self.db, camera_safe_name=camera_safe_name
+        )
 
     async def get_image_intervals(
         self,
         *,
-        camera_id: str | None,
+        camera_safe_name: str | None,
         start_date: date | None,
         end_date: date | None,
     ) -> list[int]:
         """The intervals a camera (None: any) has images at in a range of days, both included."""
         return await capture_crud.get_image_intervals(
-            self.db, camera_id=camera_id, start_date=start_date, end_date=end_date
+            self.db,
+            camera_safe_name=camera_safe_name,
+            start_date=start_date,
+            end_date=end_date,
         )
 
     async def count_images(
-        self, *, camera_id: str, start_date: date, end_date: date, interval: int
+        self, *, camera_safe_name: str, start_date: date, end_date: date, interval: int
     ) -> int:
         """How many images a camera has for a range of days, both included."""
         return await capture_crud.count_images(
             self.db,
-            camera_id=camera_id,
+            camera_safe_name=camera_safe_name,
             start_date=start_date,
             end_date=end_date,
             interval=interval,

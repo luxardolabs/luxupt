@@ -179,7 +179,9 @@ class TimelapsesViewService:
 
         A range starts out as all of the camera's days.
         """
-        available_dates = await self.capture_service.get_image_days(camera_id=camera_id)
+        available_dates = await self.capture_service.get_image_days(
+            camera_safe_name=await self._safe_name(camera_id)
+        )
         first_day, last_day = (
             (str(available_dates[-1]), str(available_dates[0]))
             if by_range and available_dates
@@ -207,7 +209,7 @@ class TimelapsesViewService:
         """The intervals the chosen days have, with the one chosen before kept, and the preview."""
         days = _chosen_days(date_str, start_date, end_date)
         available_intervals = await self.capture_service.get_image_intervals(
-            camera_id=camera_id,
+            camera_safe_name=await self._safe_name(camera_id),
             start_date=days[0] if days else None,
             end_date=days[1] if days else None,
         )
@@ -244,7 +246,7 @@ class TimelapsesViewService:
             hint = LAST_DAY_FIRST
         elif camera and days and interval:
             hint = "No images found for this selection"
-            image_count = await self._count_images(camera["camera_id"], days, interval)
+            image_count = await self._count_images(camera["safe_name"], days, interval)
         return {
             "interval": interval,
             "image_count": image_count,
@@ -257,12 +259,17 @@ class TimelapsesViewService:
             "keep_images": settings.keep_images,
         }
 
+    async def _safe_name(self, camera_id: str | None) -> str | None:
+        """The name a camera's images are kept under; None for no camera, or no such camera."""
+        camera = await self.get_camera_info(camera_id) if camera_id else None
+        return camera["safe_name"] if camera else None
+
     async def _count_images(
-        self, camera_id: str, days: tuple[date, date], interval: int
+        self, camera_safe_name: str, days: tuple[date, date], interval: int
     ) -> int:
         """How many images a camera has for these days, both included."""
         return await self.capture_service.count_images(
-            camera_id=camera_id,
+            camera_safe_name=camera_safe_name,
             start_date=days[0],
             end_date=days[1],
             interval=interval,
@@ -526,25 +533,41 @@ class TimelapsesViewService:
             raise HTTPException(
                 status_code=422, detail="Choose a day, or a first and a last day"
             )
+        if start_date:
+            if days[1] < days[0]:
+                return {"success": False, "error": LAST_DAY_FIRST}
+            days = await self._days_with_images(camera_id, days)
         if days[0] == days[1]:
             return await self.create_and_start_job(
                 camera_id=camera_id, date_str=str(days[0]), interval=interval
             )
         return await self._create_range_job(camera_id, days, interval)
 
+    async def _days_with_images(
+        self, camera_id: str, days: tuple[date, date]
+    ) -> tuple[date, date]:
+        """The range without the days before the camera's first image in it and after its last."""
+        inside = [
+            day
+            for day in await self.capture_service.get_image_days(
+                camera_safe_name=await self._safe_name(camera_id)
+            )
+            if days[0] <= day <= days[1]
+        ]
+        return (inside[-1], inside[0]) if inside else days
+
     async def _create_range_job(
         self, camera_id: str, days: tuple[date, date], interval: int
     ) -> dict[str, Any]:
         """Create one job for one video of several days, from the images already captured."""
         first, last = days
-        if last < first:
-            return {"success": False, "error": LAST_DAY_FIRST}
         camera_info = await self.get_camera_info(camera_id)
         if not camera_info:
             return {"success": False, "error": "Camera not found"}
         camera_safe_name = camera_info["safe_name"]
         label = _days_label(first, last)
-        if not await self._count_images(camera_id, days, interval):
+        image_count = await self._count_images(camera_safe_name, days, interval)
+        if not image_count:
             return {
                 "success": False,
                 "error": f"There are no images of {camera_info['name']} "
@@ -573,6 +596,7 @@ class TimelapsesViewService:
             job_type=JobType.COMBINED_EXISTING,
             start_at=start_at,
             end_at=end_at,
+            total_frames=image_count,
         )
         self._schedule_kickoff(job.job_id, str(first), camera_safe_name, interval)
         return {

@@ -76,7 +76,9 @@ async def _frame(
     _add_capture(db, camera_id, safe_name, ts, ext, stored_root)
     folder = _day_dir(safe_name)
     await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
-    await asyncio.to_thread((folder / f"{safe_name}_{ts}.{ext}").write_bytes, b"img")
+    await asyncio.to_thread(
+        (folder / f"{safe_name}_{ts}.{ext}").write_bytes, b"\xff\xd8\xff"
+    )
 
 
 async def _left(db: AsyncSession, camera_id: str) -> list[tuple[str, int]]:
@@ -299,7 +301,7 @@ async def test_a_stray_file_name_does_not_fail_a_built_video(
     await _frame(db, "cam-a", "cam_a", 100)
     await db.flush()
     stray = _day_dir("cam_a") / "cam_a_².jpg"
-    await asyncio.to_thread(stray.write_bytes, b"img")
+    await asyncio.to_thread(stray.write_bytes, b"\xff\xd8\xff")
 
     assert await _build(worker, "cam_a") is True
 

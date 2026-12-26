@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import math
+import os
 import time
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -10,9 +11,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from app.models.scheduler_settings_model import SchedulerSettings
+    from app.models.timelapse_model import Timelapse
 
 
 from app.core import config
@@ -30,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 # A capture this recent may still be being written to its file.
 SETTLING_SECONDS = 120
+# How a JPG and a PNG begin.
+_STARTS = (b"\xff\xd8\xff", b"\x89PN")
 # The images a finished video no longer needs go this many at a time, each lot in a transaction of
 # its own, and the write lock is free for this long between two.
 DELETE_BATCH = 500
@@ -169,12 +174,20 @@ class ProgressTracker:
             return f"{hours}h {minutes}m"
 
 
-def _has_content(path: Path) -> bool:
-    """Whether a file has any bytes. One deleted since it was listed has none."""
+def _written_at(path: Path) -> int | None:
+    """When an image was last written; None for a file that is gone or does not begin as one."""
     try:
-        return path.stat().st_size > 0
+        with path.open("rb") as f:
+            return (
+                os.fstat(f.fileno()).st_mtime_ns if f.read(8)[:3] in _STARTS else None
+            )
+    # swallowed-exceptions: deleted since it was listed, so there is no image to use
     except FileNotFoundError:
-        return False
+        return None
+
+
+def _day_video_name(camera_safe_name: str, day: date, interval: int) -> str:
+    return f"{camera_safe_name}_{day:%Y%m%d}_{interval}s.mp4"
 
 
 def _partial(output_path: Path) -> Path:
@@ -213,8 +226,16 @@ class TimelapseService:
         # (camera, interval, day, files, first timestamp, last timestamp)
         self._spent_images: list[tuple[str, int, date, list[Path], int, int]] = []
 
-        # How many images the video was made from
+        # How many images the video was made from, and how many of its days it leaves out
         self._encoded_images = 0
+        self._left_out = 0
+
+        # When each listed image was last written: one written again since is not in the video
+        self._written: dict[Path, int] = {}
+
+        # The video's final name, and the records it takes the place of
+        self.output_path: Path | None = None
+        self.replaced_records: list[int] = []
 
         # The encoded video and the name it gets once it is checked
         self._unpublished: tuple[Path, Path] | None = None
@@ -232,27 +253,31 @@ class TimelapseService:
         self._progress_callback = callback
         self._current_job_id = job_id
 
-    def _find_image_files(
-        self, images_path: Path, camera_safe_name: str
-    ) -> tuple[list[Path], int]:
-        """A camera's images in a day folder, PNG before JPG, and how many were left out.
+    def _find_image_files(self, images_path: Path, camera_safe_name: str) -> list[Path]:
+        """A camera's images in a day folder: its PNGs, or its JPGs when it has none.
 
-        An empty file is left out: ffmpeg ends its input there and reports success. So is a capture
-        too recent to be sure it is written. Neither is in the video, so neither is deleted.
+        A file that is no image is left out: ffmpeg can end its input there and report success. So
+        is a capture too recent to be sure it is written. What is left out is counted, is not in
+        the video, and so is not deleted.
         """
         files = list(images_path.glob(f"{camera_safe_name}_*.png"))
-        if not files:
-            files = list(images_path.glob(f"{camera_safe_name}_*.jpg"))
+        jpgs = list(images_path.glob(f"{camera_safe_name}_*.jpg"))
+        other_format = len(jpgs) if files else 0
+        files = files or jpgs
         settled = time.time() - SETTLING_SECONDS
         recent = {
             path
             for timestamp, path in self._encoded_frames(files, camera_safe_name)
             if timestamp > settled
         }
-        usable = [
-            path for path in files if str(path) not in recent and _has_content(path)
-        ]
-        return usable, len(files) - len(usable)
+        usable: list[Path] = []
+        for path in files:
+            written = None if str(path) in recent else _written_at(path)
+            if written is not None:
+                usable.append(path)
+                self._written[path] = written
+        self._left_out += other_format + len(files) - len(usable)
+        return usable
 
     async def _create_timelapse_for_camera_interval(
         self,
@@ -264,15 +289,14 @@ class TimelapseService:
         job_id: str | None = None,
         recreate_existing: bool = False,
         delete_windows: list[tuple[datetime, datetime]] | None = None,
-        keep_longer_video: bool = False,
     ) -> bool | str | None:
         """Create a time-lapse video for a specific camera and interval.
 
         Concurrency is controlled by JobProcessor._semaphore — callers must
         acquire that semaphore before invoking this method. With keep_images off, the
         frames it encoded, only those inside `delete_windows` when given (a historical
-        job's own fetch windows), are deleted by `delete_spent_images`. With keep_longer_video
-        on, a day's video made from more images than there are now is not replaced.
+        job's own fetch windows), are deleted by `delete_spent_images`. A video that may be the
+        only copy of its images is never replaced: this one is then made beside it.
         """
         year = target_date.strftime("%Y")
         month = target_date.strftime("%m")
@@ -291,18 +315,16 @@ class TimelapseService:
             config.VIDEO_OUTPUT_PATH / year / month / camera_safe_name / f"{interval}s"
         )
 
-        # Define output file
-        output_filename = f"{camera_safe_name}_{year}{month}{day}_{interval}s.mp4"
-        output_path = videos_path / output_filename
-
-        if not recreate_existing and await self.has_day_video(
-            camera_safe_name, target_date.date(), interval
-        ):
-            logger.debug(
-                "Timelapse already exists, skipping",
-                extra={"camera": camera_safe_name, "interval": interval},
+        if not recreate_existing:
+            self.output_path = await self.find_day_video(
+                camera_safe_name, target_date.date(), interval
             )
-            return "exists"  # Distinct from None (no images) and True (created)
+            if self.output_path:
+                logger.debug(
+                    "Timelapse already exists, skipping",
+                    extra={"camera": camera_safe_name, "interval": interval},
+                )
+                return "exists"  # Distinct from None (no images) and True (created)
 
         # Check if images directory exists and has images
         if not await async_fs.path_exists(images_path):
@@ -317,7 +339,7 @@ class TimelapseService:
             return None
 
         # Find image files - check both png (RTSP) and jpg (API) formats in one thread dispatch
-        image_files, left_out = await asyncio.to_thread(
+        image_files = await asyncio.to_thread(
             self._find_image_files, images_path, camera_safe_name
         )
         listed_at = int(time.time())
@@ -338,17 +360,21 @@ class TimelapseService:
                 "camera": camera_safe_name,
                 "interval": interval,
                 "image_count": len(image_files),
-                "left_out": left_out,
+                "left_out": self._left_out,
             },
         )
 
         # Create output directory
         await async_fs.path_mkdir(videos_path, parents=True, exist_ok=True)
 
-        if keep_longer_video:
-            await self._refuse_a_shorter_video(
-                camera_safe_name, target_date.date(), interval, len(image_files)
-            )
+        output_path = await self._choose_day_video(
+            camera_safe_name,
+            target_date.date(),
+            interval,
+            images=len(image_files),
+            keep_images=keep_images,
+        )
+        self.output_path = output_path
 
         # Encoded beside the final name: an encode that is cut off, fails or turns out corrupt
         # leaves neither a bad video under it nor a finished one deleted
@@ -364,7 +390,7 @@ class TimelapseService:
             # A folder still being added to is read by name, or the video could have more images
             # than were listed and hide that one of those is missing from it
             frame_files=sorted(image_files)
-            if left_out or target_date.date() >= business_day()
+            if self._left_out or target_date.date() >= business_day()
             else None,
         )
         if success:
@@ -390,52 +416,134 @@ class TimelapseService:
 
         return success
 
-    async def has_day_video(
+    async def _day_videos(
         self, camera_safe_name: str, day: date, interval: int
-    ) -> bool:
-        """Whether a day has a video already: a recorded one, or a file from before the records."""
+    ) -> tuple[dict[Path, Timelapse | None], list[int]]:
+        """A day's videos on disk with their records, and the records whose file is gone.
+
+        A file can have no record: one from before the records.
+        """
         async with get_db_context(read_only=True) as db:
-            if await timelapse_crud.has_day_video(
+            records = await timelapse_crud.get_day_videos(
                 db, camera_safe_name=camera_safe_name, day=day, interval=interval
-            ):
-                return True
-        return await async_fs.path_exists(
+            )
+        first = (
             config.VIDEO_OUTPUT_PATH
             / f"{day:%Y/%m}"
             / camera_safe_name
             / f"{interval}s"
-            / f"{camera_safe_name}_{day:%Y%m%d}_{interval}s.mp4"
+            / _day_video_name(camera_safe_name, day, interval)
         )
+        found: dict[Path, Timelapse | None] = {}
+        gone: list[int] = []
+        for record in records:
+            path = Path(record.file_path) if record.file_path else None
+            if path and await async_fs.path_exists(path):
+                found[path] = record
+            else:
+                gone.append(record.id)
+        if first not in found and await async_fs.path_exists(first):
+            found[first] = None
+        return found, gone
 
-    async def _refuse_a_shorter_video(
-        self, camera_safe_name: str, day: date, interval: int, images: int
-    ) -> None:
-        """Raise when the day's video was made from more images than there are now."""
-        async with get_db_context(read_only=True) as db:
-            made_from = await timelapse_crud.count_day_video_frames(
-                db, camera_safe_name=camera_safe_name, day=day, interval=interval
-            )
-        if made_from > images:
-            raise RuntimeError(
-                f"The day already has a video of {made_from:,} images, and this one would have "
-                f"{images:,}, so it was not made. Delete that video first to replace it."
-            )
+    async def find_day_video(
+        self, camera_safe_name: str, day: date, interval: int
+    ) -> Path | None:
+        """A day's video on disk, if it has one."""
+        found, _ = await self._day_videos(camera_safe_name, day, interval)
+        return next(iter(found), None)
 
-    def note_missing_images(self, frame_count: int) -> str | None:
-        """What to say of a video with fewer images than it was made from; None when it has all.
+    async def _choose_day_video(
+        self,
+        camera_safe_name: str,
+        day: date,
+        interval: int,
+        *,
+        images: int,
+        keep_images: bool,
+    ) -> Path:
+        """The name for a day's new video: of the video it replaces, or one of its own.
+
+        A video is replaced only while its images are still there to have gone into the new one. It
+        stays when they were deleted, when it has more of them than there are now, or when that is
+        not known.
+        """
+        found, self.replaced_records = await self._day_videos(
+            camera_safe_name, day, interval
+        )
+        for path, record in found.items():
+            if record is None or not record.frame_count or record.frame_count > images:
+                continue
+            deleted = record.images_deleted
+            if deleted is None:
+                deleted = not keep_images
+            if not deleted:
+                self.replaced_records.append(record.id)
+                return path
+        name = _day_video_name(camera_safe_name, day, interval)
+        folder = (
+            config.VIDEO_OUTPUT_PATH
+            / f"{day:%Y/%m}"
+            / camera_safe_name
+            / f"{interval}s"
+        )
+        if folder / name not in found:
+            return folder / name
+        made_by = (self._current_job_id or uuid4().hex)[:8]
+        return folder / f"{Path(name).stem}_{made_by}.mp4"
+
+    @property
+    def deletes_images(self) -> bool:
+        """Whether the video's images are deleted once it is recorded."""
+        return bool(self._spent_images)
+
+    def note_missing_images(self, frame_count: int, *, expected: int = 0) -> str | None:
+        """What to say of a video that lacks images; None when it has all of them.
 
         ffmpeg skips an image it cannot read and reports success. The images are then kept: which
-        of them the video lacks is not known.
+        of them the video lacks is not known. `expected` is how many the job was asked for.
         """
-        if frame_count >= self._encoded_images:
-            return None
-        kept = " The images were kept." if self._spent_images else ""
-        self._spent_images.clear()
-        if not frame_count:
-            return f"The video's images could not be counted.{kept}"
-        return (
-            f"The video has {frame_count:,} of {self._encoded_images:,} images.{kept}"
-        )
+        notes: list[str] = []
+        if frame_count < self._encoded_images:
+            notes.append(
+                f"The video has {frame_count:,} of {self._encoded_images:,} images."
+                if frame_count
+                else "The video's images could not be counted."
+            )
+            if self._spent_images:
+                notes.append("The images were kept.")
+            self._spent_images.clear()
+        if self._left_out:
+            notes.append(
+                f"Left out and kept: {self._left_out:,} images that are damaged, still being "
+                "written, or JPGs of a day that has PNGs."
+            )
+        if self._encoded_images + self._left_out < expected:
+            notes.append(
+                f"There were {expected:,} images when it was asked for; the others were "
+                "deleted before it was made."
+            )
+        return " ".join(notes) or None
+
+    def _not_written_since(
+        self, frames: list[tuple[int, str]]
+    ) -> list[tuple[int, str]]:
+        """The frames whose files are as they were when they were listed.
+
+        One fetched again since is a new image, which this video does not have.
+        """
+        same: list[tuple[int, str]] = []
+        for timestamp, file_path in frames:
+            path = Path(file_path)
+            try:
+                written = path.stat().st_mtime_ns
+            # swallowed-exceptions: its file is gone already, so only its row is left to delete
+            except FileNotFoundError:
+                same.append((timestamp, file_path))
+                continue
+            if written == self._written.get(path):
+                same.append((timestamp, file_path))
+        return same
 
     async def _refuse_if_images_went(
         self, image_files: list[Path], partial_path: Path
@@ -594,6 +702,7 @@ class TimelapseService:
             for batch, first, last in _delete_batches(
                 frames, first_timestamp, last_timestamp
             ):
+                batch = await asyncio.to_thread(self._not_written_since, batch)
                 async with get_db_context() as db:
                     count, captures = await CaptureCleanupCoreService(db).delete_frames(
                         camera_safe_name=camera_safe_name,
@@ -911,7 +1020,6 @@ class TimelapseService:
         # Collect frames from each day's directory
         all_frames: list[Path] = []
         frames_by_day: dict[date, list[Path]] = {}
-        left_out = 0
         cur = start_date
         while cur <= end_date:
             day_dir = (
@@ -923,10 +1031,9 @@ class TimelapseService:
                 / cur.strftime("%d")
             )
             if await async_fs.path_exists(day_dir):
-                files, day_left_out = await asyncio.to_thread(
+                files = await asyncio.to_thread(
                     self._find_image_files, day_dir, camera_safe_name
                 )
-                left_out += day_left_out
                 if files:
                     all_frames.extend(files)
                     frames_by_day[cur] = files
@@ -965,6 +1072,7 @@ class TimelapseService:
             f"{camera_safe_name}_{range_label}_{interval}s_{job_short}.mp4"
         )
         output_path = videos_path / output_filename
+        self.output_path = output_path
 
         logger.info(
             "Encoding combined timelapse",
@@ -972,7 +1080,7 @@ class TimelapseService:
                 "camera": camera_safe_name,
                 "interval": interval,
                 "frames": len(all_frames),
-                "left_out": left_out,
+                "left_out": self._left_out,
                 "start": start_date.isoformat(),
                 "end": end_date.isoformat(),
                 "output": str(output_path),

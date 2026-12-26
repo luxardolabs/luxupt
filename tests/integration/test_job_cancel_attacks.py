@@ -52,6 +52,7 @@ async def test_a_job_cancelled_while_its_video_is_checked_stays_cancelled(
     new_encode.write_bytes(b"new")
     service = TimelapseService()
     monkeypatch.setattr(service, "_unpublished", (new_encode, video))
+    service.output_path = video
 
     async def probe(*_: object) -> tuple[float, str, int]:
         return 1.0, "10x10", 30

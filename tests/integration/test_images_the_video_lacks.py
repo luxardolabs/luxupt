@@ -32,7 +32,7 @@ DAY = date(2026, 10, 1)
 FRAMES = 8
 
 
-def _draw(folder: Path, count: int, ext: str, size: str) -> list[bytes]:
+def draw(folder: Path, count: int, ext: str, size: str) -> list[bytes]:
     folder.mkdir(parents=True, exist_ok=True)
     source = f"testsrc=size={size}:rate=1"
     command = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", source]
@@ -54,7 +54,7 @@ class Archive:
         self, day: date, ext: str = "jpg", size: str = "64x48", first_hour: int = 12
     ) -> list[Path]:
         drawn = await asyncio.to_thread(
-            _draw, self.root / f"draw-{day}-{ext}-{first_hour}", FRAMES, ext, size
+            draw, self.root / f"draw-{day}-{ext}-{first_hour}", FRAMES, ext, size
         )
         start = datetime(day.year, day.month, day.day, first_hour, tzinfo=UTC)
         return [
@@ -188,7 +188,7 @@ async def test_a_video_that_lacks_an_unreadable_image_deletes_none(
     archive: Archive,
 ) -> None:
     images = await archive.fill(DAY)
-    await asyncio.to_thread(images[3].write_bytes, b"not an image at all")
+    await asyncio.to_thread(images[3].write_bytes, b"\xff\xd8\xff but no image")
 
     job = await archive.run()
 
@@ -222,7 +222,7 @@ async def test_an_image_still_being_written_waits_for_the_next_video(
     archive: Archive,
 ) -> None:
     now = datetime.now(UTC)
-    drawn = await asyncio.to_thread(_draw, archive.root / "draw", 4, "jpg", "64x48")
+    drawn = await asyncio.to_thread(draw, archive.root / "draw", 4, "jpg", "64x48")
     day = (now - timedelta(minutes=4)).date()
     for number, image in enumerate(drawn[:3]):
         await archive.add(now - timedelta(minutes=4, seconds=-number), image)
@@ -233,30 +233,6 @@ async def test_an_image_still_being_written_waits_for_the_next_video(
     assert job.status == JobStatus.COMPLETED
     assert await archive.videos() == [(day, 3)]
     assert await archive.images() == {half.name}
-
-
-@pytest.mark.parametrize("hours", [(0, 24), (12, 13)], ids=["control-day", "hour"])
-async def test_a_few_hours_of_recordings_do_not_replace_the_days_longer_video(
-    archive: Archive, hours: tuple[int, int]
-) -> None:
-    """The day's images were deleted once its video was made."""
-    await archive.fill(DAY, first_hour=2)
-    await archive.fill(DAY, first_hour=3)
-    await archive.run()
-    assert await archive.videos() == [(DAY, 2 * FRAMES)]
-    await archive.fill(DAY)
-
-    job = await archive.run(JobType.HISTORICAL, hours=hours)
-
-    if hours == (0, 24):
-        assert await archive.videos() == [(DAY, FRAMES)]
-        return
-    assert job.status == JobStatus.FAILED
-    assert job.error == (
-        "The day already has a video of 16 images, and this one would have 8, so it was "
-        "not made. Delete that video first to replace it."
-    )
-    assert await archive.videos() == [(DAY, 2 * FRAMES)]
 
 
 @pytest.mark.parametrize("keep", [True, False])

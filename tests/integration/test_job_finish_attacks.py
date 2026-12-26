@@ -112,7 +112,7 @@ async def stage(
         for number in range(FRAMES):
             at = datetime(2026, 10, 1, 17, number, tzinfo=UTC)
             path = stage.folder / f"cam_a_{int(at.timestamp())}.jpg"
-            path.write_bytes(b"x")
+            path.write_bytes(b"\xff\xd8\xff")
             db.add(
                 Capture(
                     camera_id="id-a",

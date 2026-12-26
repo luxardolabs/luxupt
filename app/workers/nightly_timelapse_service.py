@@ -32,7 +32,11 @@ from app.models.enum_model import (
     JobStatus,
     ScheduleSource,
 )
-from app.services.core.job_core_service import get_job_processor, record_failures
+from app.services.core.job_core_service import (
+    get_job_processor,
+    jobs_here,
+    record_failures,
+)
 from app.utils import ffmpeg
 from app.utils.nightly_schedule import day_made_by, due_runs
 from app.utils.timezones import display_zone, to_display
@@ -188,12 +192,13 @@ class NightlyTimelapseService:
         """Mark any running/pending jobs as failed on startup and kill orphaned FFmpeg processes.
 
         Jobs in these states at startup are stale from a previous run
-        that was interrupted (e.g., by a restart).
+        that was interrupted (e.g., by a restart). Those this process is making are not: another
+        process may have had the turn since it started.
         """
         # First, get all running jobs to kill their FFmpeg processes
         running_jobs = await job_crud.get_running_with_pids(db)
         for job in running_jobs:
-            if job.pid:
+            if job.pid and job.job_id not in jobs_here:
                 try:
                     os.kill(job.pid, signal.SIGTERM)
                     logger.info(
@@ -211,7 +216,9 @@ class NightlyTimelapseService:
                     )
 
         # Mark all stale jobs as failed and clear PIDs
-        count = await job_crud.mark_stale_failed(db, error="Killed on restart")
+        count = await job_crud.mark_stale_failed(
+            db, error="Killed on restart", but_not=jobs_here
+        )
 
         if count > 0:
             logger.info(

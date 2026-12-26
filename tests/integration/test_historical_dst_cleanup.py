@@ -59,7 +59,7 @@ class _Protect:
         _Protect.requested.append(ts)
         if len(_Protect.requested) % 4 == 1:
             raise ProtectRequestError("HTTP 404: Recording not found")
-        return b"img"
+        return b"\xff\xd8\xff"
 
 
 @pytest.fixture

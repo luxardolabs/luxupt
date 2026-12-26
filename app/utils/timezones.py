@@ -1,7 +1,7 @@
 """The business/display zone — the one place an instant becomes a human day."""
 
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -49,7 +49,5 @@ def start_of_business_day(day: date) -> datetime:
 
 
 def end_of_business_day(day: date) -> datetime:
-    """Return the aware UTC instant at which the given business day ends (exclusive)."""
-    return datetime.combine(day, datetime.max.time(), tzinfo=display_zone()).astimezone(
-        UTC
-    )
+    """Return the last aware UTC instant of the given business day, just before the next begins."""
+    return start_of_business_day(day + timedelta(days=1)) - timedelta.resolution

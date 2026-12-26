@@ -97,7 +97,7 @@ async def panel(
     return Panel(archive, client)
 
 
-async def _keep(panel: Panel, keep: bool) -> None:
+async def keep_images(panel: Panel, keep: bool) -> None:
     async with panel.archive.maker() as db:
         await scheduler_settings_crud.update_settings(db, obj_in={"keep_images": keep})
         await db.commit()
@@ -108,7 +108,7 @@ async def test_a_range_makes_one_video_and_follows_keep_source_images(
     panel: Panel, keep: bool
 ) -> None:
     """The middle day has no images, and the day after the range is not touched."""
-    await _keep(panel, keep)
+    await keep_images(panel, keep)
     images = await panel.archive.fill(DAY) + await panel.archive.fill(LAST)
     outside = await panel.archive.fill(LAST + timedelta(days=1))
 
@@ -147,7 +147,7 @@ async def test_the_preview_counts_the_images_and_says_what_happens_to_them(
         await db.commit()
     dates = {"start_date": str(DAY), "end_date": str(LAST)}
 
-    await _keep(panel, True)
+    await keep_images(panel, True)
     text = await panel.preview(**dates)
     assert f"Images {2 * FRAMES - 1} " in text
     assert "2026-10-01 to 2026-10-03" in text
@@ -155,7 +155,7 @@ async def test_the_preview_counts_the_images_and_says_what_happens_to_them(
     assert "The images are kept" in text
     assert f"Images {FRAMES - 1} " in await panel.preview(date=str(DAY))
 
-    await _keep(panel, False)
+    await keep_images(panel, False)
     for query in (dates, {"date": str(DAY)}):
         assert "deleted once the video is finished" in await panel.preview(**query)
     empty = {"start_date": "2026-01-01", "end_date": "2026-01-31"}
@@ -270,7 +270,7 @@ async def test_the_jobs_tab_shows_a_ranges_last_day_and_missing_images(
 ) -> None:
     images = await panel.archive.fill(DAY)
     await panel.archive.fill(LAST)
-    await asyncio.to_thread(images[2].write_bytes, b"not an image")
+    await asyncio.to_thread(images[2].write_bytes, b"\xff\xd8\xff but no image")
     await panel.create_range()
     await panel.finish()
     page = (await panel.client.get("/timelapses/partials/completed")).text

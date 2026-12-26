@@ -1,5 +1,6 @@
 """CRUD operations for Job model."""
 
+from collections.abc import Collection
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -71,12 +72,17 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         )
         return list(result.scalars().all())
 
-    async def mark_stale_failed(self, db: AsyncSession, error: str) -> int:
-        """Mark all running/pending jobs as failed and clear PIDs. Returns count."""
+    async def mark_stale_failed(
+        self, db: AsyncSession, error: str, *, but_not: Collection[str] = ()
+    ) -> int:
+        """Mark all running/pending jobs, `but_not` these, as failed and clear PIDs. Returns count."""
         return await execute_rowcount(
             db,
             update(Job)
-            .where(Job.status.in_([JobStatus.RUNNING, JobStatus.PENDING]))
+            .where(
+                Job.status.in_([JobStatus.RUNNING, JobStatus.PENDING]),
+                Job.job_id.not_in(but_not),
+            )
             .values(status=JobStatus.FAILED, error=error, pid=None),
         )
 
@@ -112,6 +118,7 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
         end_at: datetime | None = None,
         daily_window_start: time | None = None,
         daily_window_end: time | None = None,
+        total_frames: int = 0,
     ) -> Job:
         """Create a new timelapse job.
 
@@ -130,6 +137,7 @@ class CRUDJob(CRUDBase[Job, JobCreate, JobUpdate]):
             end_at=end_at,
             daily_window_start=daily_window_start,
             daily_window_end=daily_window_end,
+            total_frames=total_frames,
             status=JobStatus.PENDING,
             progress=0.0,
             created_at=datetime.now(UTC),

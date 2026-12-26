@@ -77,7 +77,10 @@ def fetch_windows(
     daily_start: time | None,
     daily_end: time | None,
 ) -> list[tuple[datetime, datetime]]:
-    """The [start, end) spans a historical job fetches: each day's window inside the range."""
+    """The [start, end) spans a historical job fetches: each day's window inside the range.
+
+    A day has two when the clock is set back inside its window's hours.
+    """
     windows: list[tuple[datetime, datetime]] = []
     # A daily window is a WALL CLOCK the user set ("capture 08:00-18:00"), so both the
     # day boundaries and the window bounds are resolved in the business zone and then
@@ -88,26 +91,53 @@ def fetch_windows(
     last_date = business_day(end_at)
 
     while cur_date <= last_date:
+        next_day = datetime.combine(cur_date + timedelta(days=1), time(0), tzinfo=zone)
+        spans = [(datetime.combine(cur_date, time(0), tzinfo=zone), next_day)]
         if daily_start is not None and daily_end is not None:
-            window_start = datetime.combine(cur_date, daily_start, tzinfo=zone)
-            window_end_naive = datetime.combine(cur_date, daily_end, tzinfo=zone)
-            # If end-of-day rolls past midnight, push to next day
-            if daily_end <= daily_start:
-                window_end_naive += timedelta(days=1)
-            window_end = window_end_naive
-        else:
-            window_start = datetime.combine(cur_date, time(0, 0), tzinfo=zone)
-            window_end = datetime.combine(
-                cur_date + timedelta(days=1), time(0, 0), tzinfo=zone
-            )
-
-        # As instants: two values in one zone compare by wall clock, wrong across DST.
-        cur = max(window_start, start_at, key=datetime.timestamp)
-        limit = min(window_end, end_at, key=datetime.timestamp)
-        if cur.timestamp() < limit.timestamp():
-            windows.append((cur, limit))
+            if spans[0][0].utcoffset() != next_day.utcoffset() and (
+                daily_start < daily_end
+            ):
+                spans = _spans_on_a_clock_change(spans[0], daily_start, daily_end)
+            else:
+                end_day = cur_date
+                # If end-of-day rolls past midnight, push to next day
+                if daily_end <= daily_start:
+                    end_day += timedelta(days=1)
+                spans = [
+                    (
+                        datetime.combine(cur_date, daily_start, tzinfo=zone),
+                        datetime.combine(end_day, daily_end, tzinfo=zone),
+                    )
+                ]
+        for span_start, span_end in spans:
+            # As instants: two values in one zone compare by wall clock, wrong across DST.
+            cur = max(span_start, start_at, key=datetime.timestamp)
+            limit = min(span_end, end_at, key=datetime.timestamp)
+            if cur.timestamp() < limit.timestamp():
+                windows.append((cur, limit))
         cur_date += timedelta(days=1)
     return windows
+
+
+def _spans_on_a_clock_change(
+    day: tuple[datetime, datetime], daily_start: time, daily_end: time
+) -> list[tuple[datetime, datetime]]:
+    """The spans of a day whose wall clock is inside the daily window, on a day it is changed.
+
+    An hour the clock skips is in none of them, and one it repeats is in them twice.
+    """
+    minute = timedelta(minutes=1)
+    zone = day[0].tzinfo
+    spans: list[tuple[datetime, datetime]] = []
+    cur, end = (at.astimezone(UTC) for at in day)
+    while cur < end:
+        if daily_start <= cur.astimezone(zone).time() < daily_end:
+            if spans and spans[-1][1] == cur:
+                spans[-1] = (spans[-1][0], cur + minute)
+            else:
+                spans.append((cur, cur + minute))
+        cur += minute
+    return spans
 
 
 def _frame_path(safe_name: str, interval: int, ts: datetime) -> Path:

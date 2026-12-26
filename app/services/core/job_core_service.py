@@ -6,7 +6,7 @@ import os
 import signal
 import subprocess
 from contextlib import nullcontext
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
 from weakref import WeakValueDictionary
@@ -40,8 +40,6 @@ from app.utils.error_text import shown_error
 from app.utils.timezones import (
     business_day,
     display_zone,
-    end_of_business_day,
-    start_of_business_day,
 )
 from app.workers.timelapse_service import EncodingSettings, TimelapseService
 
@@ -111,6 +109,7 @@ class JobCoreService:
         end_at: datetime | None = None,
         daily_window_start: time | None = None,
         daily_window_end: time | None = None,
+        total_frames: int = 0,
     ) -> JobRead:
         """Create a new timelapse job.
 
@@ -133,6 +132,7 @@ class JobCoreService:
             end_at=end_at,
             daily_window_start=daily_window_start,
             daily_window_end=daily_window_end,
+            total_frames=total_frames,
         )
         return JobRead.model_validate(job)
 
@@ -287,6 +287,10 @@ async def get_job_service(db: AsyncSession) -> JobCoreService:
 _unrecorded_failures: dict[str, str] = {}
 
 
+# The jobs this process is making. Any other that looks alive at a start was left by a restart.
+jobs_here: set[str] = set()
+
+
 async def record_failures() -> None:
     """Record the failed jobs that could not be recorded when they ended."""
     for job_id, error in list(_unrecorded_failures.items()):
@@ -310,15 +314,6 @@ async def _fail(
                 interval=job.interval,
                 error=error,
             )
-
-
-def _is_whole_day(day: date, windows: list[tuple[datetime, datetime]] | None) -> bool:
-    """Whether a job's fetch windows (None: it fetches nothing) cover the day to its last minute."""
-    return windows is None or any(
-        start <= start_of_business_day(day)
-        and end >= end_of_business_day(day) - timedelta(minutes=1)
-        for start, end in windows
-    )
 
 
 class JobProcessor:
@@ -387,6 +382,7 @@ class JobProcessor:
         interval: int,
     ) -> None:
         """Queue a job for processing in the background (respects concurrency limit)."""
+        jobs_here.add(job_id)
         task = asyncio.create_task(
             self._process_job(job_id, date_str, camera, interval)
         )
@@ -428,6 +424,20 @@ class JobProcessor:
             )
 
     async def _process_job(
+        self,
+        job_id: str,
+        date_str: str,
+        camera: str,
+        interval: int,
+    ) -> None:
+        """Make a job's video, known as this process's own until it ends."""
+        jobs_here.add(job_id)
+        try:
+            await self._make_video(job_id, date_str, camera, interval)
+        finally:
+            jobs_here.discard(job_id)
+
+    async def _make_video(
         self,
         job_id: str,
         date_str: str,
@@ -493,7 +503,7 @@ class JobProcessor:
                     and (
                         keep_images
                         or scheduler_settings.recreate_existing
-                        or not await timelapse_service.has_day_video(
+                        or not await timelapse_service.find_day_video(
                             camera, day, interval
                         )
                     )
@@ -590,7 +600,6 @@ class JobProcessor:
                             encoding_settings=encoding_settings,
                             recreate_existing=scheduler_settings.recreate_existing,
                             delete_windows=delete_windows,
-                            keep_longer_video=not _is_whole_day(day, delete_windows),
                         )
 
                     if not success:
@@ -641,42 +650,14 @@ class JobProcessor:
 
         False when the video turned out to be corrupt, and the job failed, or when the job was
         cancelled first. Its source images are then kept.
-
-        Filename layout depends on job_type:
-          live_daily / historical:   {camera_safe_name}_{YYYYMMDD}_{interval}s.mp4
-          either combined type:      {camera_safe_name}_{YYYYMMDD}_to_{YYYYMMDD}_{interval}s.mp4
         """
         # Pull the job upfront so we can branch on job_type
         async with get_db_context(read_only=True) as db:
             job = await job_crud.get_by_job_id(db, job_id)
 
-        if (
-            job is not None
-            and job.job_type in COMBINED_JOB_TYPES
-            and job.start_at
-            and job.end_at
-        ):
-            start_d = business_day(job.start_at)
-            end_d = business_day(job.end_at)
-            year = f"{start_d.year:04d}"
-            month = f"{start_d.month:02d}"
-            # Include job_id prefix so concurrent jobs with the same range produce different files
-            job_short = job.job_id[:8] if job.job_id else "x"
-            output_filename = f"{camera_safe_name}_{start_d.strftime('%Y%m%d')}_to_{end_d.strftime('%Y%m%d')}_{interval}s_{job_short}.mp4"
-        else:
-            year = f"{date_obj.year:04d}"
-            month = f"{date_obj.month:02d}"
-            output_filename = (
-                f"{camera_safe_name}_{year}{month}{date_obj.day:02d}_{interval}s.mp4"
-            )
-        output_path = (
-            config.VIDEO_OUTPUT_PATH
-            / year
-            / month
-            / camera_safe_name
-            / f"{interval}s"
-            / output_filename
-        )
+        output_path = timelapse_service.output_path
+        if output_path is None:
+            raise RuntimeError("The video has no name")
 
         checked_path = timelapse_service.video_to_check(output_path)
         encoded = checked_path != output_path
@@ -745,7 +726,9 @@ class JobProcessor:
                 output_path, duration_seconds, probe_timeout
             )
 
-        missing_images = timelapse_service.note_missing_images(frame_count)
+        missing_images = timelapse_service.note_missing_images(
+            frame_count, expected=(job.total_frames or 0) if job else 0
+        )
         if missing_images:
             logger.warning(
                 "The video lacks some of its images",
@@ -779,8 +762,12 @@ class JobProcessor:
             )
             thumbnail_path = await timelapse_service.publish()
 
-            if job.job_type not in COMBINED_JOB_TYPES:
-                if not encoded and await timelapse_crud.has_day_video(
+            if not encoded:
+                if not await async_fs.path_exists(output_path):
+                    raise RuntimeError(
+                        "The day's video was deleted while the job was checking it"
+                    )
+                if await timelapse_crud.get_day_videos(
                     db,
                     camera_safe_name=camera_safe_name,
                     day=date_obj.date(),
@@ -788,16 +775,7 @@ class JobProcessor:
                 ):
                     # The video there was is kept, and so is its record
                     return True
-                if not encoded and not await async_fs.path_exists(output_path):
-                    raise RuntimeError(
-                        "The day's video was deleted while the job was checking it"
-                    )
-                await timelapse_crud.delete_day_video(
-                    db,
-                    camera_safe_name=camera_safe_name,
-                    day=date_obj.date(),
-                    interval=interval,
-                )
+            await timelapse_crud.delete_by_ids(db, timelapse_service.replaced_records)
             await timelapse_crud.create_from_dict(
                 db,
                 data={
@@ -816,10 +794,13 @@ class JobProcessor:
                     "frame_rate": frame_rate,
                     "duration_seconds": duration_seconds,
                     "file_path": str(output_path) if output_exists else None,
-                    "file_name": output_filename,
+                    "file_name": output_path.name,
                     "file_size": file_size,
                     "resolution": resolution,
                     "thumbnail_path": thumbnail_path,
+                    "images_deleted": timelapse_service.deletes_images
+                    if encoded
+                    else None,
                     "status": "completed",
                     "completed_at": datetime.now(UTC),
                 },

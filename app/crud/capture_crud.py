@@ -182,13 +182,13 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         return [(row.camera_id, row.camera_safe_name, row.interval) for row in result]
 
     async def get_image_days(
-        self, db: AsyncSession, *, camera_id: str | None
+        self, db: AsyncSession, *, camera_safe_name: str | None
     ) -> list[date]:
         """The days a camera (None: any) has images of, newest first, from the totals."""
         query = (
             select(CaptureTotal.capture_date)
             .distinct()
-            .where(*_has_images(camera_id))
+            .where(*_has_images(camera_safe_name))
             .order_by(CaptureTotal.capture_date.desc())
         )
         return list((await db.execute(query)).scalars())
@@ -197,7 +197,7 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         self,
         db: AsyncSession,
         *,
-        camera_id: str | None,
+        camera_safe_name: str | None,
         start_date: date | None,
         end_date: date | None,
     ) -> list[int]:
@@ -205,7 +205,7 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         query = (
             select(CaptureTotal.interval)
             .distinct()
-            .where(*_has_images(camera_id, start_date, end_date))
+            .where(*_has_images(camera_safe_name, start_date, end_date))
             .order_by(CaptureTotal.interval)
         )
         return list((await db.execute(query)).scalars())
@@ -214,7 +214,7 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         self,
         db: AsyncSession,
         *,
-        camera_id: str,
+        camera_safe_name: str,
         start_date: date,
         end_date: date,
         interval: int,
@@ -222,7 +222,7 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
         """How many images a camera has for a range of days, both included, from the totals."""
         result = await db.execute(
             select(func.sum(CaptureTotal.captures)).where(
-                *_has_images(camera_id, start_date, end_date),
+                *_has_images(camera_safe_name, start_date, end_date),
                 CaptureTotal.interval == interval,
             )
         )
@@ -962,15 +962,20 @@ class CRUDCapture(CRUDBase[Capture, CaptureCreate, CaptureUpdate]):
 
 
 def _has_images(
-    camera_id: str | None, start_date: date | None = None, end_date: date | None = None
+    camera_safe_name: str | None,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> list[ColumnElement[bool]]:
-    """Match the totals of images, narrowed to what is given."""
+    """Match the totals of images, narrowed to what is given.
+
+    By the camera's name, as the image folders and the jobs are: two cameras of one name share both.
+    """
     matches: list[ColumnElement[bool]] = [
         CaptureTotal.status == CaptureStatus.SUCCESS,
         CaptureTotal.captures > 0,
     ]
-    if camera_id:
-        matches.append(CaptureTotal.camera_id == camera_id)
+    if camera_safe_name:
+        matches.append(CaptureTotal.camera_safe_name == camera_safe_name)
     if start_date:
         matches.append(CaptureTotal.capture_date >= start_date)
     if end_date:

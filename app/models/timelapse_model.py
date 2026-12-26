@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Date,
     Float,
     ForeignKey,
@@ -59,6 +60,8 @@ class Timelapse(Base, TimestampMixin):
         String(32), nullable=True
     )  # e.g., "1920x1080"
     thumbnail_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Whether its source images were deleted, so that it is their only copy; None: not known
+    images_deleted: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     # Status tracking
     status: Mapped[TimelapseStatus] = mapped_column(

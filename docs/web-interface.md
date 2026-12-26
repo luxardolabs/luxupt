@@ -359,7 +359,7 @@ The preview shows, before anything is made:
 - **Camera** and **Date**, or the first and last day
 - What happens to the images: they are kept, or, when **Keep Source Images** is off in the Scheduler Panel, deleted once the video is finished
 
-A day or range without images is refused.
+A range without images is refused.
 
 ### Step 5: Create
 
@@ -371,7 +371,8 @@ Click **Create Timelapse** to queue the job. The panel closes and you can:
 **Notes:**
 
 - Creating uses the encoding settings from the Scheduler Panel (frame rate, CRF, preset)
-- With **Recreate Existing** on, a day's existing video for the same camera and interval is replaced. A range's video is a file of its own and replaces nothing
+- With **Recreate Existing** on, a day's existing video for the same camera and interval is replaced, but only while its images are still there. When they were deleted, or the day has fewer images now, that video may be their only copy: it stays, and the new one is listed beside it
+- A range's video is a file of its own and replaces nothing
 - A range follows **Keep Source Images** exactly as a day does. With it off, the images of every day in the range are deleted after the video is checked and saved, and those days can then no longer get a video of their own
 - An image captured in the last 2 minutes may still be being written, so it is left for the next video
 - Large timelapses (thousands of images) may take several minutes to encode. Half a year at 60 seconds is about 260,000 images and takes hours: raise **Timeout** in the Scheduler Panel first if your machine encodes fewer than 18 images a second
@@ -416,7 +417,7 @@ Access via **Scheduler** button on the Timelapses page. Configures automatic dai
 | **Days Back**          | Which day to process. **1** = yesterday (most common), **2** = two days ago, etc. Using 1 ensures a full day of captures is available.                                                                                                                                                                                                                                                                                                                                                                         | 1        |
 | **Concurrent**         | Number of videos to encode simultaneously. Higher values finish faster but use more CPU/RAM.                                                                                                                                                                                                                                                                                                                                                                                                                   | 2        |
 | **Keep Source Images** | When enabled, images are preserved after video creation. When disabled, exactly the frames a video was built from are deleted after it is created, with their thumbnails, to save storage. Frames it did not use (another format, a folder from before a camera rename, or one captured during the encode) are kept. Each scheduled, on-demand or CLI job records this setting when it is created; a historical job uses its own **Keep images** choice and deletes only frames inside the windows it fetched. | On       |
-| **Recreate Existing**  | When enabled, existing videos for the same camera/date/interval are overwritten. When disabled, existing videos are skipped. Disable if you want to skip dates that already have videos.                                                                                                                                                                                                                                                                                                                       | On       |
+| **Recreate Existing**  | When enabled, existing videos for the same camera/date/interval are overwritten while their source images are still there; a video whose images were deleted stays, and the new one is listed beside it. When disabled, existing videos are skipped. Disable if you want to skip dates that already have videos.                                                                                                                                                                                               | On       |
 
 *Example: With Run Time at 01:00, Days Back at 1, and Concurrent at 2, LuxUPT creates yesterday's timelapses at 1 AM, encoding 2 videos at a time. A system with 8 cameras at one interval would create 8 videos, 2 at a time.*
 
@@ -517,7 +518,7 @@ Jobs are organized by status:
 - Finished jobs from the current session
 - Shows success or failure status
 - Failed jobs display error message
-- A finished video that has fewer images than it was made from says so, for example when an image file is damaged. Its source images are then kept, whatever **Keep Source Images** says
+- A finished video that lacks images says so. A damaged file, an image still being written, and the JPGs of a day that also has PNGs are left out and kept. When an image is missing from the video for another reason, all of its source images are kept, whatever **Keep Source Images** says
 - Successful jobs show file size and duration
 
 **Cancelling and removing:**
@@ -542,7 +543,6 @@ Jobs are organized by status:
 - FFmpeg timeout (increase timeout in Scheduler settings)
 - Images were deleted while the video was being made, for example by another job for the same day with **Keep Source Images** off. The images that are left are kept
 - Images corrupted or unreadable
-- The day already has a video made from more images, and the job is a **Historical** one for only some hours of it. Delete that video first to replace it
 
 ______________________________________________________________________
 

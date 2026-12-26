@@ -105,39 +105,24 @@ class CRUDTimelapse(CRUDBase[Timelapse, TimelapseCreate, TimelapseUpdate]):
         )
         return result.scalar_one_or_none()
 
-    async def has_day_video(
+    async def get_day_videos(
         self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
-    ) -> bool:
-        """Whether a day's video of this camera is recorded as completed."""
+    ) -> list[Timelapse]:
+        """A day's completed videos, oldest first. There is more than one when the images of an
+        earlier one were deleted before all of the day was in it."""
         result = await db.execute(
-            select(Timelapse.id)
+            select(Timelapse)
             .where(
                 *_day_video(camera_safe_name, day, interval),
                 Timelapse.status == TimelapseStatus.COMPLETED,
             )
-            .limit(1)
+            .order_by(Timelapse.id)
         )
-        return result.first() is not None
+        return list(result.scalars())
 
-    async def count_day_video_frames(
-        self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
-    ) -> int:
-        """How many images a day's completed video was made from; 0 when there is none."""
-        result = await db.execute(
-            select(func.max(Timelapse.frame_count)).where(
-                *_day_video(camera_safe_name, day, interval),
-                Timelapse.status == TimelapseStatus.COMPLETED,
-            )
-        )
-        return result.scalar() or 0
-
-    async def delete_day_video(
-        self, db: AsyncSession, *, camera_safe_name: str, day: date, interval: int
-    ) -> None:
-        """Delete the record of a day's video, which its file name allows only one of."""
-        await db.execute(
-            delete(Timelapse).where(*_day_video(camera_safe_name, day, interval))
-        )
+    async def delete_by_ids(self, db: AsyncSession, ids: list[int]) -> None:
+        """Delete these records; their files stay."""
+        await db.execute(delete(Timelapse).where(Timelapse.id.in_(ids)))
 
     async def get_latest_by_camera(
         self,

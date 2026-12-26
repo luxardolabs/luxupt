@@ -211,7 +211,7 @@ async def _setup(
                 at = noon + timedelta(minutes=number)
                 stamp = int(at.timestamp())
                 path = folder / f"cam_a_{stamp}.jpg"
-                path.write_bytes(b"x")
+                path.write_bytes(b"\xff\xd8\xff")
                 db.add(
                     Capture(
                         camera_id="id-cam_a",

@@ -62,7 +62,7 @@ async def _frame(
     name = f"cam_a_{ts}.jpg"
     if not failed:
         await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread((folder / name).write_bytes, b"img")
+        await asyncio.to_thread((folder / name).write_bytes, b"\xff\xd8\xff")
     db.add(
         Capture(
             camera_id="cam-1",
