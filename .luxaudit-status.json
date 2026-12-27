@@ -2,10 +2,10 @@
   "guard": "luxaudit",
   "guard_version": "0.24.0",
   "repo": "/repo",
-  "packages": 131,
+  "packages": 133,
   "source": "poetry.lock, package-lock.json",
   "summary": {
-    "PASS": 130,
+    "PASS": 132,
     "FAIL": 1,
     "XFAIL": 0
   },
@@ -38,14 +38,14 @@
   "by_public_version": [],
   "warnings": [],
   "image": {
-    "ref": "luxardolabs/luxupt:2026.12.7",
+    "ref": "luxardolabs/luxupt:2026.12.8",
     "inert": false,
     "inert_reason": "",
     "error": "",
     "not_released": [],
     "os": [
       {
-        "image": "luxardolabs/luxupt:2026.12.7",
+        "image": "luxardolabs/luxupt:2026.12.8",
         "declared": "luxardolabs/luxupt:{version}",
         "title": "luxupt",
         "family": "debian",
@@ -61,6 +61,6 @@
     "expired": [],
     "unjudged": []
   },
-  "commit": "0d22158d5462d35b7225b7ae8e069085d3d372e4",
-  "generated_at": "2026-12-25T21:26:19Z"
+  "commit": "4b8494c269ebc36915846f28975c091b62fec10b",
+  "generated_at": "2026-12-27T01:43:20Z"
 }

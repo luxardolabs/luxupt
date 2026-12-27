@@ -3,7 +3,7 @@ name: wrap-up
 description: Close out a piece of work the fleet way before calling it done — tests written and run for what changed, every red in touched files fixed, docs updated (stale advice removed), make land-gate green, committed in the issue's worktree, LuxPM fully closed out (issues, checklists, activities, commit links, sync receipt), then landed on the base branch, the worktree removed, and pushed as the repo declares. Every step reports evidence, not a tick.
 ---
 
-<!-- luxarch:wrap-up-skill asset v36 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit wrap-up-skill`. -->
+<!-- luxarch:wrap-up-skill asset v37 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit wrap-up-skill`. -->
 
 # Wrap up
 
@@ -94,7 +94,7 @@ A red can also be moved instead of fixed: the code goes to another layer, helper
 
 The report opens with the objective's outcome, one word of three (`luxarch --doc FLEET-AGENT-CONDUCT-STANDARD`, "Mandate and completion"): **delivered** (verified by the steps above, recorded in LuxPM), **blocked** (the blocker, by key), or **decision needed** (the one decision, asked in the ask-class form or escalated, by key).
 
-Three parts, in this order:
+Four parts, in this order:
 
 1. **What this session worked on**, in a short paragraph or a few bullets of plain sentences for someone who was not watching:
 
@@ -106,6 +106,8 @@ Three parts, in this order:
    Name issues by key. This is a summary of the work, not of the effort: no narrating how hard it was.
 
 1. **The evidence:** what shipped (with the evidence above), and what waits on the owner or an escalation, by key.
+
+1. **The release:** the repo's current release in LuxPM, its done count before and after this work, and the next item for your role. Work this session did outside it is named, with why it came first.
 
 1. **The compact line**, last, for the owner to paste if they choose to compact. It is an offer, never a prompt: agents never ask for a compact (`luxarch --doc FLEET-AGENT-CONDUCT-STANDARD`, "Compaction"). One line, built from this session's real state:
 

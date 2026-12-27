@@ -2565,7 +2565,7 @@ mypy: ## mypy — MOUNT-ONLY (fleet typed deps baked); applies the [mypy].baseli
 # Architecture guard (luxarch) — pinned. LUXARCH_REGISTRY comes from Makefile.local (gitignored);
 # empty on a clean public clone (guard-version-check + the guard runs skip cleanly when unset).
 LUXARCH_REGISTRY ?=
-LUXARCH_VERSION   := 0.391.0
+LUXARCH_VERSION   := 0.391.1
 LUXARCH_IMAGE    ?= $(LUXARCH_REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
 
 .PHONY: arch
@@ -2774,7 +2774,7 @@ status: ## Regenerate committed guard-status files (.lux*-status.json) — commi
 CHECK_LEGS := lint mypy test db-verify api-contract arch audit deps gitleaks
 
 .PHONY: check
-# luxarch:check-gate asset v16 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
+# luxarch:check-gate asset v17 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
 # ── The fleet gate: every leg runs, then the gate fails naming each red leg ───────────────────────
 # Emitted by `luxarch --emit check-gate`; it replaces a hand-written `check:` line. A gate written as a
 # prerequisite list (`check: … lint mypy test arch …`) stops at the FIRST failing leg: one ruff finding
@@ -2925,6 +2925,11 @@ CHECK_LEGS := lint mypy test db-verify api-contract arch audit deps gitleaks
 # the whole suite (`test`, or a `test-affected` whose first lines say it could not narrow) stands for any
 # selection. The names of the files git ignores in the checkout are in the key as well, caches aside: a
 # test may read one the queue's clean checkout does not hold. `make check` takes neither: its own `test` is kept for the whole tree alone.
+# v17: a landing runs each guard no more often than it needs. The land queue runs the guard legs (lint, mypy,
+# arch, audit) itself first, less the scan its ratchet makes, and names the ones that passed so in
+# LUXARCH_LAND_JUDGED: `make land-gate` does not run them again and says so. `.gate` names each one red,
+# never passed, so `ready` judges it itself, whoever set the variable, and a release runs it. Any other
+# name there is ignored, and `make check` reads none.
 
 # Setting: the legs, in order, set in the makefile. An app repo's are exactly these; a repo with more
 # legs (a guard's own parity suite) appends them. Removing one reds repo.makefile_canonical ----------
@@ -2999,7 +3004,7 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	t_at() { c=$$(head -n 1 "$$1" 2>/dev/null) && case "$$c" in ''|-*) return 1;; esac && c=$$(git rev-parse -q --verify "$$c^{commit}" 2>/dev/null) && d=$$(git -c core.quotepath=on diff --name-only --no-renames --no-ext-diff --no-textconv --no-relative "$$c" HEAD -- 2>/dev/null) && [ -z "$$(printf '%s\n' "$$d" | grep -vxE '[.]lux(arch|lint|audit)-status[.]json' | sed '/^$$/d')" ] && printf '%s %s\n' "$$c" "$$(printf '%s' "$$d" | grep -c . || :)"; }; \
 	t_same() { ! t_named || { a=$$(t_at "$$1") && [ "$${a#* }" = 0 ]; }; }; \
 	t_since() { [ "$$G" = land-gate ] && [ -n "$$T" ] && t_named || return 1; for m in $$(t_marks test-affected); do a=$$(t_at "$$m") || continue; printf '%s\n' "$${a% *}"; return 0; done; return 1; }; \
-	G=check; S=; W=; if [ '$(if $(and $(land_gate_alone),$(filter override,$(origin LUXARCH_LAND_GATE_RUN))),$(LUXARCH_LAND_GATE_RUN))' = 1 ]; then G=land-gate; lg_b='$(subst ','\'',$(LAND_GATE_BASE))'; lg_v=; lg_mb=; \
+	G=check; S=; W=; J=; lj=$${LUXARCH_LAND_JUDGED:-}; unset LUXARCH_LAND_JUDGED; if [ '$(if $(and $(land_gate_alone),$(filter override,$(origin LUXARCH_LAND_GATE_RUN))),$(LUXARCH_LAND_GATE_RUN))' = 1 ]; then G=land-gate; lg_b='$(subst ','\'',$(LAND_GATE_BASE))'; lg_v=; lg_mb=; \
 	  case "$$lg_b" in ''|-*) W="LAND_GATE_BASE ($$lg_b) is not a branch name";; *) \
 	    if lg_mb=$$(git rev-parse -q --verify "$$lg_b^{commit}" 2>/dev/null 8<&- 9<&-) && lg_mb=$$(git merge-base HEAD "$$lg_mb" 2>/dev/null 8<&- 9<&-) && lg_h=$$(git -c core.fsmonitor=false ls-files -v --full-name -- :/ 2>/dev/null 8<&- 9<&-) && lg_p=$$(git -c core.quotepath=on -c core.fsmonitor=false diff --raw --no-abbrev --no-renames --no-color --no-ext-diff --no-relative --ignore-submodules=none "$$lg_mb" -- 2>/dev/null 8<&- 9<&-) && lg_u=$$(git -c core.quotepath=on -c core.fsmonitor=false ls-files --others --exclude-standard --full-name -- :/ 2>/dev/null 8<&- 9<&-); then \
 	      lg_h=$$(printf '%s\n' "$$lg_h" | awk '/^(S|[abcdefghijklmnopqrstuvwxyz]) / { print substr($$0, 3); exit }'); \
@@ -3010,13 +3015,15 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	  case "$$lg_v" in docs\ *) lg_r=$$($(MAKE) -pRrq --no-print-directory -- .luxarch-land-gate-database < /dev/null 2>/dev/null | lg_i_mypy='$(subst ','\'',$(LUXLINT))' lg_i_audit='$(subst ','\'',$(LUXAUDIT))' lg_gr='$(origin GUARD_RUN)' awk 'BEGIN { want["mypy"] = "@$$(GUARD_RUN) $$(LUXLINT) --mypy"; want["audit"] = "@$$(GUARD_RUN) $$(LUXAUDIT)"; img["mypy"] = ENVIRON["lg_i_mypy"]; img["audit"] = ENVIRON["lg_i_audit"]; ok["@$$(GUARD_RUN) $$(LUXLINT)"] = 1; ok["@$$(GUARD_RUN) $$(LUXARCH)"] = 1; ok[want["mypy"]] = 1; ok[want["audit"]] = 1 } /^# Make data base/ { db = 1 } /^# No pattern-specific variable values/ { nopat = 1 } /^# Files/ { files = 1; next } !files { next } $$0 == "" { cur = ""; skip = 0; next } $$0 == "# Not a target:" { skip = 1; next } substr($$0, 1, 1) == "\t" { if (cur != "") { nr[cur]++; rec[cur] = substr($$0, 2) } next } substr($$0, 1, 1) == "#" { next } !skip && match($$0, /^[^:#= \t]+:/) { t = substr($$0, 1, RLENGTH - 1); lines[t]++; r = substr($$0, RLENGTH + 1); if (r ~ /^:/ || r ~ /=/) bad[t] = 1; else { pre[t] = r; cur = t } next } END { if (!db || !files) { print "unread"; exit } for (t in want) { why = ""; if (!nopat) why = "the makefile sets pattern-specific variables"; else if (lines[t] != 1 || bad[t] || nr[t] != 1 || rec[t] != want[t]) why = "its rule is not the emitted guard-run leg (" want[t] ", nothing else in its rule)"; else if (ENVIRON["lg_gr"] != "override") why = "GUARD_RUN is not the override of the guard-run block"; else if (img[t] !~ /^[A-Za-z0-9][A-Za-z0-9._:\/@-]*$$/) why = "its image is not one image reference"; else { n = split(pre[t], P, /[ \t|]+/); for (i = 1; i <= n; i++) { q = P[i]; if (q == "") continue; if (lines[q] != 1 || bad[q] || nr[q] != 1 || !(rec[q] in ok) || pre[q] ~ /[^ \t]/) why = "its prerequisite " q " is not an emitted guard-run leg" } } if (why == "") print "skip " t; else print "run " t " " why ", so nothing shows what it reads" } }'); lg_a=; if [ -e .luxaudit.toml ] || [ -L .luxaudit.toml ]; then lg_a=0; grep -qs -e vendored -e '\\' -- .luxaudit.toml < /dev/null 8<&- 9<&- || lg_a=$$?; case "$$lg_a" in 0) lg_a=".luxaudit.toml can declare vendored files (it names vendored, or holds an escape that can spell it), and luxaudit hashes every file a vendored manifest lists, a doc among them";; 1) lg_a=;; *) lg_a=".luxaudit.toml cannot be read, and it can declare vendored files, which luxaudit hashes, a doc among them";; esac; fi; [ -z "$$lg_a" ] || lg_r=$$(printf '%s\n' "$$lg_r" | awk -v w="$$lg_a" '$$1 == "skip" && $$2 == "audit" { print "run audit " w; next } { print }'); \
 	    case "$$lg_r" in skip\ *|run\ *) S=$$(printf '%s\n' "$$lg_r" | awk '$$1 == "skip" { printf " %s", $$2 }'); printf '%s\n' "$$lg_r" | awk '$$1 == "run" { l = $$2; $$1 = ""; $$2 = ""; sub(/^ +/, ""); printf "make land-gate: %s runs on this documentation-only change: %s (the table: check-gate v13)\n", l, $$0 }'; [ -n "$$S" ] || W="neither mypy nor audit can be skipped (above)";; *) W="make's database could not be read, so nothing shows what mypy and audit read";; esac;; other\ *) W="$$lg_f is not documentation, so any leg can read it";; none\ *) W="the branch changes nothing against $$lg_b, so nothing shows which legs it can reach";; esac; \
 	  if [ -n "$$S" ]; then printf 'make land-gate: the %s path(s) the branch changes against %s (merge base %s) are all documentation (*.md, *.rst, an image under docs/), which the emitted guard-run mypy and audit legs do not read: skipped:%s; every other leg runs (the table: check-gate v13)\n' "$$lg_n" "$$lg_b" "$$(printf '%s' "$$lg_mb" | cut -c1-12)" "$$S"; \
-	  else printf 'make land-gate: every leg runs: %s (the table: check-gate v13)\n' "$$W"; fi; fi; \
+	  else printf 'make land-gate: every leg runs: %s (the table: check-gate v13)\n' "$$W"; fi; \
+	  for l in lint mypy arch audit; do case " $$lj " in *" $$l "*) J="$$J $$l";; esac; done; \
+	  [ -z "$$J" ] || printf "make land-gate: the land queue has these legs judged on this tree, so they do not run here:%s (check-gate v17)\n" "$$J"; fi; \
 	first=; fran=; fpassed=; for fl in $(gate_first); do n=$$(printf '%s' "$$fl" | tr -c 'A-Za-z0-9_.-' '_'); fran="$$fran $$fl"; \
 	  if [ -n "$$R" ] && [ -n "$$(find "$$R/$$n" -mmin -1440 2>/dev/null)" ]; then printf '\n── make %s: passed on this tree, not run again\n' "$$fl"; continue; fi; \
 	  printf '\n── make %s (it runs first)\n' "$$fl"; if $(MAKE) --no-print-directory "$$fl" < /dev/null; then fpassed="$$fpassed $$n"; else first=" $$fl"; break; fi; done; \
 	i=0; for leg in $(check_legs); do [ -z "$$first" ] || break; \
 	  i=$$((i + 1)); n=$$(printf '%s' "$$leg" | tr -c 'A-Za-z0-9_.-' '_'); \
-	  case " $$S " in *" $$leg "*) slots="$$slots +"; continue;; esac; \
+	  case " $$S $$J " in *" $$leg "*) slots="$$slots +"; continue;; esac; \
 	  if [ -n "$$R" ] && [ -n "$$(passed_at "$$leg" "$$n")" ]; then slots="$$slots -"; continue; fi; \
 	  na=; [ "$$leg" != test-affected ] || [ -z "$$R" ] || na=$$(t_since) || na=; \
 	  ( unset LUXARCH_GATE_PASSED_AT; started=$$(date +%s); rc=0; : > "$$D/$$i.log"; if [ -n "$$na" ]; then printf '── make %s: its tests passed at %s, whose tree is this one but for the guards'"'"' status files: it runs what they reach (check-gate v15)\n' "$$leg" "$$na" > "$$D/$$i.log"; fi; $(if $(filter test-affected,$(check_legs)),if [ -n "$$na" ]; then LUXARCH_LAND_BASE="$$na" LUXARCH_GATE_PASSED_AT="$$na" $(MAKE) --no-print-directory test-affected >> "$$D/$$i.log" 2>&1 < /dev/null || rc=$$?; else )$(MAKE) --no-print-directory "$$leg" >> "$$D/$$i.log" 2>&1 < /dev/null || rc=$$?$(if $(filter test-affected,$(check_legs)),; fi); printf '%s %s\n' "$$rc" "$$(($$(date +%s) - started))" > "$$D/$$i.rc" ) & pids="$$pids $$!"; slots="$$slots $$!"; running="$$running $$i:$$!:$$leg"; \
@@ -3025,11 +3032,11 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	lg_alive() { [ ! -f "$$D/$$1.rc" ] || return 1; if [ -r "/proc/$$2/stat" ]; then [ "$$(sed 's/.*) [A-Za-z] //' "/proc/$$2/stat" 2>/dev/null | cut -d ' ' -f 1)" = "$$$$" ]; else kill -0 "$$2" 2>/dev/null; fi; }; \
 	progress() { now=$$(date +%s); for e in $$running; do ei=$${e%%:*}; ep=$${e#*:}; el=$${ep#*:}; ep=$${ep%%:*}; lg_alive "$$ei" "$$ep" || continue; et=$$((now - gs)); last=$$(tail -n 40 "$$D/$$ei.log" 2>/dev/null | tr -d '\r' | sed '/^[[:space:]]*$$/d' | tail -n 1 | cut -c 1-160); printf '── make %s: running %sm %ss · %s\n' "$$el" "$$((et / 60))" "$$((et % 60))" "$${last:-(no output yet)}"; done; }; \
 	if [ "$$gp" -gt 0 ] && [ -n "$$running" ]; then for e in $$running; do ei=$${e%%:*}; el=$${e#*:}; el=$${el#*:}; printf '── %s runs; its output so far: tail -f %s/%s.log\n' "$$el" "$$D" "$$ei"; done; fi; \
-	set -- $$slots; failed=$$first; passed=$$fpassed; tpassed=; reused=; skipped=; ran=$$fran; i=0; for leg in $(check_legs); do [ -z "$$first" ] || break; \
+	set -- $$slots; failed=$$first; passed=$$fpassed; tpassed=; reused=; skipped=; judged=; ran=$$fran; i=0; for leg in $(check_legs); do [ -z "$$first" ] || break; \
 	  i=$$((i + 1)); n=$$(printf '%s' "$$leg" | tr -c 'A-Za-z0-9_.-' '_'); p=$$1; shift; \
 	  case "$$p" in +|-) ;; *) if [ "$$gp" -gt 0 ]; then while lg_alive "$$i" "$$p"; do w=0; while [ "$$w" -lt "$$gp" ] && lg_alive "$$i" "$$p"; do sleep 1; w=$$((w + 1)); done; ! lg_alive "$$i" "$$p" || progress; done; fi;; esac; \
 	  printf '\n── make %s\n' "$$leg"; \
-	  if [ "$$p" = + ]; then skipped="$$skipped $$leg"; printf '── make %s: skipped: no path the branch changes can reach it (every one is documentation)\n' "$$leg"; continue; fi; ran="$$ran $$leg"; \
+	  if [ "$$p" = + ]; then case " $$J " in *" $$leg "*) judged="$$judged $$leg"; printf "── make %s: not run: the land queue has it judged on this tree\n" "$$leg"; continue;; esac; skipped="$$skipped $$leg"; printf '── make %s: skipped: no path the branch changes can reach it (every one is documentation)\n' "$$leg"; continue; fi; ran="$$ran $$leg"; \
 	  if [ "$$p" = - ]; then reused="$$reused $$leg"; printf '── make %s: passed on this tree at %s, not run again\n' "$$leg" "$$(date -r "$$(passed_at "$$leg" "$$n" | head -n 1)" '+%F %T' 2>/dev/null || echo 'an earlier run')"; continue; fi; \
 	  wait "$$p" 2>/dev/null || :; rc=; secs=; [ ! -f "$$D/$$i.rc" ] || read -r rc secs < "$$D/$$i.rc"; \
 	  cat "$$D/$$i.log" 2>/dev/null || :; \
@@ -3039,12 +3046,12 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	done; pids=; \
 	if [ -n "$$R" ] && [ -n "$$passed" ] && [ "$$(gate_key)" = "$$R" ] && mkdir -p "$$R"; then for n in $$passed; do : > "$$R/$$n"; done; fi; \
 	if [ -n "$$T" ] && [ -n "$$tpassed" ] && [ "$$(gate_key)" = "$$R" ] && [ "$$(test_key)" = "$$T" ] && { [ "$$tpassed" = test ] || [ "$$(pick_key)" = "$$tpassed" ]; } && mkdir -p "$$T"; then printf '%s\n' "$$gc" > "$$T/$$tpassed"; fi; \
-	case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) ;; *) gw=; gk=; if [ -z "$$R" ]; then gw='the checkout had uncommitted changes when it started'; elif [ -n '$(gate_narrowed)' ]; then gw='$(gate_narrowed) from the environment narrowed it: unset it'; elif [ "$$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$$gc" ]; then gw='HEAD moved while it ran'; elif ! gk=$$(gate_key) || [ -z "$$gk" ]; then gw="a leg left files git sees as changes (remove them, or add them to .gitignore): $$(git -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null 8<&- 9<&- | head -n 5 | tr '\n' ';')"; elif ! { mkdir -p "$$gk" && printf 'commit %s\nran%s\nfailed%s\n' "$$gc" "$$ran" "$$failed" > "$$gk/.gate.$$$$" && mv -f "$$gk/.gate.$$$$" "$$gk/.gate"; }; then gw='its record could not be written'; fi; [ -z "$$gw" ] || printf '\ngate: NOT RECORDED: %s. worktree.py ready and land will ask for this gate again\n' "$$gw" >&2; [ -z "$$R" ] || [ -z "$$gk" ] || [ "$$gk" = "$$R" ] || printf '\ngate: its passes were not kept, so the next gate on this tree runs every leg again: a guard image it found by its tag was removed or re-tagged while it ran\n' >&2;; esac; \
+	case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) ;; *) gw=; gk=; if [ -z "$$R" ]; then gw='the checkout had uncommitted changes when it started'; elif [ -n '$(gate_narrowed)' ]; then gw='$(gate_narrowed) from the environment narrowed it: unset it'; elif [ "$$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$$gc" ]; then gw='HEAD moved while it ran'; elif ! gk=$$(gate_key) || [ -z "$$gk" ]; then gw="a leg left files git sees as changes (remove them, or add them to .gitignore): $$(git -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null 8<&- 9<&- | head -n 5 | tr '\n' ';')"; elif ! { mkdir -p "$$gk" && printf 'commit %s\nran%s\nfailed%s\n' "$$gc" "$$ran$$judged" "$$failed$$judged" > "$$gk/.gate.$$$$" && mv -f "$$gk/.gate.$$$$" "$$gk/.gate"; }; then gw='its record could not be written'; fi; [ -z "$$gw" ] || printf '\ngate: NOT RECORDED: %s. worktree.py ready and land will ask for this gate again\n' "$$gw" >&2; [ -z "$$R" ] || [ -z "$$gk" ] || [ "$$gk" = "$$R" ] || printf '\ngate: its passes were not kept, so the next gate on this tree runs every leg again: a guard image it found by its tag was removed or re-tagged while it ran\n' >&2;; esac; \
 	if [ -n "$$R" ]; then for d in "$${R%/*}"/*/; do [ ! -d "$$d" ] || [ -n "$$(find "$$d" -type f -mmin -1440 2>/dev/null)" ] || find "$$d" -depth -delete 2>/dev/null || :; done; fi; \
 	if [ -n "$$first" ]; then printf '\n✗ make check FAILED:%s (every leg ran that runs first, up to this one; the others were not run)\n' "$$first"; exit 1; fi; \
 	if [ -n "$$failed" ]; then printf '\n✗ make check FAILED:%s (every leg ran%s; each one is above)\n' "$$failed" "$${skipped:+ that the change can reach; skipped:$$skipped}"; exit 1; fi; \
 	case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) printf '\nmake -n: the legs above were printed, not run, so make %s gives no verdict\n' "$$G"; exit 1;; esac; \
-	printf '\n✓ make %s: every leg passed (%s)%s%s\n' "$$G" "$${ran# }" "$${reused:+, on an earlier run on this tree:$$reused}" "$${skipped:+; skipped, as no path the change makes can reach them:$$skipped (make check runs them)}"
+	printf '\n✓ make %s: every leg passed (%s)%s%s%s\n' "$$G" "$${ran# }" "$${reused:+, on an earlier run on this tree:$$reused}" "$${skipped:+; skipped, as no path the change makes can reach them:$$skipped (make check runs them)}" "$${judged:+; judged by the land queue:$$judged}"
 
 # The close-out gate (v13): `make check` with only the legs the change can reach, its test leg the test
 # block's `test-affected`.
@@ -3194,7 +3201,7 @@ override sq = $(if $(findstring $(IB_NL),$(1)),$(error REFUSING: a value a block
 override sqw = $(foreach w,$(1),$(call sq,$(w)))
 # luxarch:build-core end - DO NOT edit this marker line: the image block's runtime guard reads its range.
 
-# luxarch:image-block asset v36 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
+# luxarch:image-block asset v37 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
 # ── Images: ONE naming scheme, and the NAME declares what the image IS ──────────────────────────
 # Emitted by `luxarch --emit image-block`. Two axes, both readable from the name alone:
 #
@@ -4020,10 +4027,10 @@ mt=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --f
 case "$$mt" in \
   *index*|*manifest.list*) \
     plats=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{range .Manifest.Manifests}}{{if index .Annotations "vnd.docker.reference.type"}}{{else if .Platform}}{{.Platform.OS}}/{{.Platform.Architecture}}{{if .Platform.Variant}}/{{.Platform.Variant}}{{end}} {{else}}none {{end}}{{end}}') && \
-    revs=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{range $$p, $$i := .Image}}{{or (index $$i.Config.Labels "org.opencontainers.image.revision") "-"}} {{end}}') ;; \
+    revs=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{if eq (slice (printf "%T" .Image) 0 3) "map"}}{{range $$p, $$i := .Image}}{{or (index $$i.Config.Labels "org.opencontainers.image.revision") "-"}} {{end}}{{else}}{{or (index .Image.Config.Labels "org.opencontainers.image.revision") "-"}}{{end}}') ;; \
   *) \
     plats=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{.Image.OS}}/{{.Image.Architecture}}{{if .Image.Variant}}/{{.Image.Variant}}{{end}}') && \
-    revs=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{or (index .Image.Config.Labels "org.opencontainers.image.revision") "-"}}') ;; \
+    revs=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{if eq (slice (printf "%T" .Image) 0 3) "map"}}{{range $$p, $$i := .Image}}{{or (index $$i.Config.Labels "org.opencontainers.image.revision") "-"}} {{end}}{{else}}{{or (index .Image.Config.Labels "org.opencontainers.image.revision") "-"}}{{end}}') ;; \
 esac || { echo "REFUSING: could not read the platforms and labels "$(call sq,$(1))" holds; nothing is promoted"; exit 1; }; \
 case " $$plats " in *" none "*|*" / "*|"  ") echo "REFUSING: "$(call sq,$(1))" holds an image whose platform cannot be read, so it cannot be rescanned; nothing is promoted"; exit 1 ;; esac; \
 [ "$$(echo $$plats | wc -w)" -eq "$$(echo $$revs | wc -w)" ] || { echo "REFUSING: "$(call sq,$(1))" holds $$(echo $$plats | wc -w) image(s) but $$(echo $$revs | wc -w) image config(s): nothing is promoted"; exit 1; }; \
@@ -5169,7 +5176,7 @@ PROD_VERSION_PATH := /health/live
 # alembic.ini is under app/, not at the build context (see DEV_MIGRATE).
 PROD_MIGRATE      := alembic -c app/alembic.ini upgrade head
 
-# luxarch:prod-deploy asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit prod-deploy`.
+# luxarch:prod-deploy asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit prod-deploy`.
 # ── Prod: deploy a RELEASED version to the prod node over SSH, then prove it is live ──────────────
 # Emitted by `luxarch --emit prod-deploy`; paste below the image block (it uses VERSION, RELEASE_IMAGE,
 # sq and pin_env_tag from there). `prod-sync` and `prod-deploy` are the fleet's target names
@@ -5476,17 +5483,17 @@ endef
 
 # v8: the image deployed is the commit `make check` judged: each image of :$(VERSION) (each platform's,
 # for an index) that carries an `org.opencontainers.image.revision` label names this checkout's HEAD
-# (short or full, at least 7 hex digits). One that names another commit refuses.
+# (short or full, at least 7 hex digits). One that names another commit refuses. What `.Image` is picks
+# how it is read: imagetools gives one image for an index of one platform (its attestation aside), as
+# for a plain manifest, and a map of them for an index of several. Each image an index lists is a `+`:
+# imagetools reads one image a platform, so more of them than labels is a second image nobody read.
 define prod_revision_line
 pv_match=; pv_bad=; pv_head=$$(git rev-parse -q --verify HEAD 2>/dev/null) || { echo "REFUSING: git cannot name this checkout's commit, so nothing ties the image to the gate that judged it"; exit 1; }; \
-pv_mt=$$(docker buildx imagetools inspect $(call sq,$(PROD_IMAGE):$(VERSION)) --format '{{.Manifest.MediaType}}' < /dev/null) || { echo "REFUSING: could not read what "$(call sq,$(PROD_IMAGE):$(VERSION))" holds, so nothing shows which commit it was built from"; exit 1; }; \
-case "$$pv_mt" in \
-  *index*|*manifest.list*) pv_revs=$$(docker buildx imagetools inspect $(call sq,$(PROD_IMAGE):$(VERSION)) --format '{{range $$p, $$i := .Image}}{{or (index $$i.Config.Labels "org.opencontainers.image.revision") "-"}} {{end}}' < /dev/null) ;; \
-  *) pv_revs=$$(docker buildx imagetools inspect $(call sq,$(PROD_IMAGE):$(VERSION)) --format '{{or (index .Image.Config.Labels "org.opencontainers.image.revision") "-"}}' < /dev/null) ;; \
-esac || { echo "REFUSING: could not read the labels of "$(call sq,$(PROD_IMAGE):$(VERSION)); exit 1; }; \
-for pv_x in $$pv_revs; do case "$$pv_x" in -) pv_bad=1; continue ;; *[!0-9a-f]*) echo "REFUSING: an image of "$(call sq,$(PROD_IMAGE):$(VERSION))" names its revision as '$$pv_x', not a commit"; exit 1 ;; esac; \
+pv_revs=$$(docker buildx imagetools inspect $(call sq,$(PROD_IMAGE):$(VERSION)) --format '{{if eq .Manifest.MediaType "application/vnd.oci.image.index.v1+json" "application/vnd.docker.distribution.manifest.list.v2+json"}}{{range .Manifest.Manifests}}{{if index .Annotations "vnd.docker.reference.type"}}{{else}}+ {{end}}{{end}}{{end}}{{if eq (slice (printf "%T" .Image) 0 3) "map"}}{{range $$p, $$i := .Image}}{{or (index $$i.Config.Labels "org.opencontainers.image.revision") "-"}} {{end}}{{else}}{{or (index .Image.Config.Labels "org.opencontainers.image.revision") "-"}}{{end}}' < /dev/null) || { echo "REFUSING: could not read the labels of "$(call sq,$(PROD_IMAGE):$(VERSION)); exit 1; }; \
+pv_n=0; for pv_x in $$pv_revs; do case "$$pv_x" in +) pv_n=$$((pv_n + 1)); continue ;; esac; pv_n=$$((pv_n - 1)); case "$$pv_x" in -) pv_bad=1; continue ;; *[!0-9a-f]*) echo "REFUSING: an image of "$(call sq,$(PROD_IMAGE):$(VERSION))" names its revision as '$$pv_x', not a commit"; exit 1 ;; esac; \
   case "$$pv_head" in "$$pv_x"*) [ $${#pv_x} -ge 7 ] || { echo "REFUSING: an image of "$(call sq,$(PROD_IMAGE):$(VERSION))" names its revision as '$$pv_x', too short to name a commit"; exit 1; }; pv_match=1 ;; \
     *) echo "REFUSING: "$(call sq,$(PROD_IMAGE):$(VERSION))" was built from commit $$pv_x, and make check judged this checkout at $$pv_head: deploy from a checkout of the commit the image was built from (git checkout v"$(call sq,$(VERSION))"), so the gate judged what ships"; exit 1 ;; esac; done; \
+[ "$$pv_n" -le 0 ] || { echo "REFUSING: "$(call sq,$(PROD_IMAGE):$(VERSION))" holds two images for one platform, or one whose revision label is blank, so nothing shows which commit a node would run: release a new version"; exit 1; }; \
 [ -z "$$pv_bad" ] || pv_match=
 endef
 
