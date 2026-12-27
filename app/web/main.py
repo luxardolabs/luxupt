@@ -295,8 +295,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     camera_manager = CameraManager(cm_settings)
     await camera_manager.__aenter__()
 
-    # Store in app state
-    app.state.camera_manager = camera_manager
     app.state.start_time = datetime.now(UTC)
 
     # Sync cameras from API to database

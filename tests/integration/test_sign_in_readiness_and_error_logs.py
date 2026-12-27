@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.services.core.admin_bootstrap_core_service as core_mod
 import app.web.main as web_main
+from app.clients.camera_manager import CameraManager
 from app.core.trusted_host import AllowedHostsMiddleware
 from app.crud.user_crud import user_crud
 from app.db.db_wait import Readiness
@@ -80,12 +81,13 @@ async def test_readiness_never_asks_protect(
     container healthcheck's route answers 200 without asking it."""
     asked: list[str] = []
 
-    class _Unreachable:
-        async def get_cameras(self) -> list[object]:
-            asked.append("get_cameras")
-            raise RuntimeError("Protect is unreachable")
+    async def unreachable(
+        self: CameraManager, force_refresh: bool = False
+    ) -> list[object]:
+        asked.append("get_cameras")
+        raise RuntimeError("Protect is unreachable")
 
-    monkeypatch.setattr(app.state, "camera_manager", _Unreachable(), raising=False)
+    monkeypatch.setattr(CameraManager, "get_cameras", unreachable)
 
     resp = await client.get("/health/ready")
 

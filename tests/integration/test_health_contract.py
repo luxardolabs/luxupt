@@ -16,7 +16,6 @@ from app.core import config
 from app.models import Camera
 from app.models.enum_model import HealthStatus
 from app.schemas.health_schema import HealthReport, LivenessReport, ReadinessReport
-from app.web.main import app
 
 
 async def test_health_matches_contract(client: AsyncClient) -> None:
@@ -79,17 +78,12 @@ async def test_a_console_that_never_answers_does_not_delay_health(
 ) -> None:
     asked: list[str] = []
 
-    class _Silent:
-        async def get_cameras(self) -> list[object]:
-            asked.append("get_cameras")
-            await asyncio.Event().wait()
-            return []
-
     async def silent(self: CameraManager, force_refresh: bool = False) -> list[object]:
-        return await _Silent().get_cameras()
+        asked.append("get_cameras")
+        await asyncio.Event().wait()
+        return []
 
     monkeypatch.setattr(CameraManager, "get_cameras", silent)
-    monkeypatch.setattr(app.state, "camera_manager", _Silent(), raising=False)
     db.add(_camera("gate", connected=True))
     await db.flush()
 
