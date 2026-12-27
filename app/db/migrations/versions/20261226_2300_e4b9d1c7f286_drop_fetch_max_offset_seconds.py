@@ -2,7 +2,8 @@
 
 Contract step (`luxarch --playbook alembic`, "Expand-contract"): c2e8f4a6b013's release stopped
 mapping the column. Removed by owner ruling, 2026-12-26. A downgrade gives every row the default,
-not the number it held.
+not the number it held, or its Min Offset where that is higher: 2026.12.8 and earlier refuse every
+save of the settings while Min Offset is above Max Offset.
 
 A plain DROP COLUMN (SQLite 3.35+), not a batch rebuild: the column is not indexed or constrained.
 
@@ -44,3 +45,8 @@ def downgrade() -> None:
                 server_default=sa.text("15"),
             ),
         )
+    # outside the check: a run that stopped after the ALTER still owes it
+    op.execute(
+        "UPDATE fetch_settings SET max_offset_seconds = min_offset_seconds "
+        "WHERE min_offset_seconds > max_offset_seconds"
+    )

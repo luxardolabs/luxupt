@@ -120,6 +120,7 @@ def test_the_column_goes_and_every_other_setting_stays(
     cfg, db_file = stored
     command.upgrade(cfg, AFTER)
     before = _settings(db_file)
+    _, *column = _read(db_file)[0][COLUMN]
     assert before[COLUMN] == 40
 
     command.upgrade(cfg, DROPPED)
@@ -127,6 +128,7 @@ def test_the_column_goes_and_every_other_setting_stays(
 
     command.downgrade(cfg, AFTER)
     assert _settings(db_file) == {**before, COLUMN: 15}
+    assert list(_read(db_file)[0][COLUMN][1:]) == column
     assert _insert_without_the_column(db_file) == 15
 
 
@@ -147,3 +149,22 @@ def test_a_drop_that_stops_halfway_can_run_again(
         command.downgrade(cfg, AFTER)
     command.downgrade(cfg, AFTER)
     assert _settings(db_file) == {**kept, COLUMN: 15}
+
+
+@pytest.mark.parametrize("stop", [None, "UPDATE fetch_settings"])
+def test_a_rollback_leaves_no_min_offset_above_the_max(
+    stored: tuple[Config, Path], stop: str | None
+) -> None:
+    """2026.12.8 refuses every save of the settings while it is."""
+    cfg, db_file = stored
+    with closing(sqlite3.connect(db_file)) as conn, conn:
+        conn.execute("UPDATE fetch_settings SET min_offset_seconds = 20")
+    command.upgrade(cfg, DROPPED)
+
+    if stop:
+        with _stopped_at(stop):
+            command.downgrade(cfg, BEFORE)
+    command.downgrade(cfg, BEFORE)
+
+    settings = _settings(db_file)
+    assert (settings["min_offset_seconds"], settings[COLUMN]) == (20, 20)
