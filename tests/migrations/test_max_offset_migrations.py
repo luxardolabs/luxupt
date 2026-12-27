@@ -1,7 +1,8 @@
-"""`c2e8f4a6b013` gives `fetch_settings.max_offset_seconds` a default and changes nothing else.
+"""The two steps that take `fetch_settings.max_offset_seconds` out of the database.
 
-The build that is running while a deploy migrates still reads the column, and the new build inserts
-its settings row without it.
+`c2e8f4a6b013` gives it a default and changes nothing else: the build that is running while that
+deploy migrates reads the column, and the new build inserts its settings row without it.
+`e4b9d1c7f286` drops it, once no running build reads it.
 """
 
 import sqlite3
@@ -17,6 +18,7 @@ from tests.migrations.test_column_migrations_rerun import _stopped_at
 
 BEFORE = "d3f7a1b8c5e2"
 AFTER = "c2e8f4a6b013"
+DROPPED = "e4b9d1c7f286"
 COLUMN = "max_offset_seconds"
 
 
@@ -103,3 +105,45 @@ def test_a_run_that_stops_halfway_keeps_the_settings_and_can_run_again(
     columns, rows = _read(db_file)
     assert rows == before[1]
     assert columns[COLUMN][3] == "15"
+
+
+def _settings(db_file: Path) -> dict[str, object]:
+    """The one stored row, by column."""
+    columns, rows = _read(db_file)
+    (row,) = rows
+    return dict(zip(columns, row, strict=True))
+
+
+def test_the_column_goes_and_every_other_setting_stays(
+    stored: tuple[Config, Path],
+) -> None:
+    cfg, db_file = stored
+    command.upgrade(cfg, AFTER)
+    before = _settings(db_file)
+    assert before[COLUMN] == 40
+
+    command.upgrade(cfg, DROPPED)
+    assert _settings(db_file) == {k: v for k, v in before.items() if k != COLUMN}
+
+    command.downgrade(cfg, AFTER)
+    assert _settings(db_file) == {**before, COLUMN: 15}
+    assert _insert_without_the_column(db_file) == 15
+
+
+@pytest.mark.parametrize("statement", ["ALTER TABLE", "UPDATE alembic_version"])
+def test_a_drop_that_stops_halfway_can_run_again(
+    stored: tuple[Config, Path], statement: str
+) -> None:
+    cfg, db_file = stored
+    command.upgrade(cfg, AFTER)
+    kept = {k: v for k, v in _settings(db_file).items() if k != COLUMN}
+
+    with _stopped_at(statement):
+        command.upgrade(cfg, DROPPED)
+    command.upgrade(cfg, DROPPED)
+    assert _settings(db_file) == kept
+
+    with _stopped_at(statement):
+        command.downgrade(cfg, AFTER)
+    command.downgrade(cfg, AFTER)
+    assert _settings(db_file) == {**kept, COLUMN: 15}

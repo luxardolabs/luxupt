@@ -129,11 +129,3 @@ push = "agent"
 [dev_host]
 front = "nginx"
 service = "nginx-dev"
-
-# The expand step of dropping a column: nothing in the app maps it, and the build before this release
-# still reads it while a deploy migrates. The next release's migration drops it, and this row with it.
-[[migrations.contract]]
-table = "fetch_settings"
-column = "max_offset_seconds"
-evidence = "the build before this release reads it; the next release drops it"
-added = "2026-12-26"
