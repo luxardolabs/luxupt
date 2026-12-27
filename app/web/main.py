@@ -358,6 +358,7 @@ async def health_check(request: Request, response: Response) -> HealthReport:
     services: ServiceSupervisor | None = getattr(request.app.state, "services", None)
     health_service = HealthCoreService(
         services_running=services.running if services else None,
+        start_time=get_start_time(request),
     )
 
     # Not read-only: taking the write lock makes SQLite read the file, where a read-only session

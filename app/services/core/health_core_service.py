@@ -38,9 +38,10 @@ class HealthCoreService:
     def __init__(
         self,
         services_running: dict[str, bool] | None = None,
+        start_time: datetime | None = None,
     ):
         self.services_running = services_running
-        self.start_time = datetime.now(UTC)
+        self.start_time = start_time or datetime.now(UTC)
 
     async def check_database(self, db: AsyncSession) -> dict[str, Any]:
         """Check database connectivity."""

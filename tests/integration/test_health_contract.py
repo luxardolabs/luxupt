@@ -6,6 +6,7 @@ match the schema and 503 must mean ``status == "unhealthy"``.
 """
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -16,6 +17,7 @@ from app.core import config
 from app.models import Camera
 from app.models.enum_model import HealthStatus
 from app.schemas.health_schema import HealthReport, LivenessReport, ReadinessReport
+from app.web.main import app
 
 
 async def test_health_matches_contract(client: AsyncClient) -> None:
@@ -61,6 +63,17 @@ async def test_liveness_names_the_release_for_prod_deploy(client: AsyncClient) -
     resp = await client.get("/health/live")
     assert resp.status_code == 200
     assert resp.json()["version"] == config.BUILD_VERSION
+
+
+async def test_health_reports_how_long_the_app_has_run(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = datetime.now(UTC) - timedelta(hours=2)
+    monkeypatch.setattr(app.state, "start_time", started, raising=False)
+
+    report = (await client.get("/health")).json()
+
+    assert 7200 <= report["uptime_seconds"] < 7260
 
 
 def _camera(name: str, *, connected: bool) -> Camera:
