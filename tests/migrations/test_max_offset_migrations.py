@@ -151,14 +151,15 @@ def test_a_drop_that_stops_halfway_can_run_again(
     assert _settings(db_file) == {**kept, COLUMN: 15}
 
 
+@pytest.mark.parametrize("min_offset", [20, 60])
 @pytest.mark.parametrize("stop", [None, "UPDATE fetch_settings"])
 def test_a_rollback_leaves_no_min_offset_above_the_max(
-    stored: tuple[Config, Path], stop: str | None
+    stored: tuple[Config, Path], stop: str | None, min_offset: int
 ) -> None:
     """2026.12.8 refuses every save of the settings while it is."""
     cfg, db_file = stored
     with closing(sqlite3.connect(db_file)) as conn, conn:
-        conn.execute("UPDATE fetch_settings SET min_offset_seconds = 20")
+        conn.execute("UPDATE fetch_settings SET min_offset_seconds = ?", (min_offset,))
     command.upgrade(cfg, DROPPED)
 
     if stop:
@@ -167,4 +168,4 @@ def test_a_rollback_leaves_no_min_offset_above_the_max(
     command.downgrade(cfg, BEFORE)
 
     settings = _settings(db_file)
-    assert (settings["min_offset_seconds"], settings[COLUMN]) == (20, 20)
+    assert (settings["min_offset_seconds"], settings[COLUMN]) == (min_offset,) * 2
